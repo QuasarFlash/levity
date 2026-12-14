@@ -42,6 +42,13 @@ jobs:
       - name: Publish exact VSIX to Open VSX
         run: |
           VERSION="$(node -p "require('./package.json').version")"
-          npx ovsx publish "levity-${VERSION}.vsix" --no-dependencies
+          OUT="$(npx ovsx publish "levity-${VERSION}.vsix" --no-dependencies 2>&1)" || {
+            if echo "$OUT" | grep -qi "already published"; then
+              echo "Version ${VERSION} is already published on Open VSX."
+            else
+              echo "$OUT" >&2
+              exit 1
+            fi
+          }
         env:
           OVSX_PAT: ${{ secrets.OVSX_PAT }}

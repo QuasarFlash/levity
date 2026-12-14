@@ -1,0 +1,51 @@
+# Baut das VSIX-Paket und erstellt bzw. aktualisiert das GitHub Release inkl. Changelog & .vsix-Asset.
+# Start: automatisch bei Git-Tags v* oder manuell via Actions → "Create GitHub Release".
+name: Create GitHub Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - run: npm run package
+      - name: Extract release notes from CHANGELOG.md
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const ver = JSON.parse(fs.readFileSync("package.json", "utf8")).version;
+            const md = fs.readFileSync("CHANGELOG.md", "utf8").replace(/\r\n/g, "\n");
+            const re = new RegExp("^## " + ver.replace(/\./g, "\\.") + "\\b[^\\n]*\\n([\\s\\S]*?)(?=\\n## |$)", "m");
+            const m = re.exec(md);
+            const notes = m ? m[1].trim() : `Release v${ver}`;
+            fs.writeFileSync("release-notes.md", notes + "\n", "utf8");
+          '
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION="$(node -p "require('./package.json').version")"
+          TAG="v${VERSION}"
+          VSIX="levity-${VERSION}.vsix"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "Levity ${TAG}" --notes-file release-notes.md --latest
+            gh release upload "$TAG" "$VSIX" --clobber
+          else
+            gh release create "$TAG" "$VSIX" --title "Levity ${TAG}" --notes-file release-notes.md --latest
+          fi
