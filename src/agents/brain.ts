@@ -13,6 +13,7 @@ import type { AgentMessage, AgentNode, AgentState, AgentStep } from "../shared/p
 export const MAX_STEPS = 60;
 const MAX_TEXT = 1200;
 const RUNNING_WINDOW_MS = 20_000;
+const TOOL_RUNNING_WINDOW_MS = 45_000;
 
 export function defaultBrainRoot(home = os.homedir()): string {
   return path.join(home, ".gemini", "antigravity-cli", "brain");
@@ -51,8 +52,12 @@ export interface TranscriptState {
   lastOpen: boolean; // letzter Schritt nicht abgeschlossen (status != DONE)
   /** Letzter Schritt ist eine fertige Modell-Antwort ohne Werkzeugaufrufe: der Agent hat seinen Durchlauf beendet. */
   turnDone?: boolean;
+  /** Letzter Schritt war ein Werkzeugaufruf (längeres Aktivitätsfenster). */
+  lastWasTool?: boolean;
   /** Wie viele Schritte behalten werden (Replay: alle). */
   maxSteps?: number;
+  /** Anzahl verworfener/defekter JSON-Zeilen beim letzten Lesen. */
+  parseErrors?: number;
 }
 
 export function emptyTranscript(maxSteps?: number): TranscriptState {
@@ -60,13 +65,14 @@ export function emptyTranscript(maxSteps?: number): TranscriptState {
 }
 
 /** Wendet eine Transcript-Zeile auf den Zustand an. */
-export function applyTranscriptLine(st: TranscriptState, line: any): void {
+export function applyTranscriptLine(st: TranscriptState, line: Record<string, unknown>): void {
   if (!line || typeof line !== "object") return;
-  const at: string | undefined = line.created_at;
+  const at = typeof line.created_at === "string" ? line.created_at : undefined;
   if (at) { st.firstAt ??= at; st.lastAt = at; }
   st.lastOpen = line.status !== undefined && line.status !== "DONE";
-  st.turnDone = line.type === "PLANNER_RESPONSE" && line.status === "DONE" &&
-    !(Array.isArray(line.tool_calls) && line.tool_calls.length > 0);
+  const toolCalls = Array.isArray(line.tool_calls) ? line.tool_calls : [];
+  st.turnDone = line.type === "PLANNER_RESPONSE" && line.status === "DONE" && toolCalls.length === 0;
+  st.lastWasTool = line.type === "PLANNER_RESPONSE" && toolCalls.length > 0;
   if (typeof line.input_tokens === "number") st.tokens.input += line.input_tokens;
   if (typeof line.output_tokens === "number") st.tokens.output += line.output_tokens;
   if (typeof line.cache_read_tokens === "number") st.tokens.cache += line.cache_read_tokens;
@@ -79,8 +85,9 @@ export function applyTranscriptLine(st: TranscriptState, line: any): void {
     push({ index: idx, kind: "message", at, text: clip(text) });
   } else if (line.type === "PLANNER_RESPONSE") {
     if (typeof line.content === "string" && line.content.trim()) push({ index: idx, kind: "text", at, text: clip(line.content.trim()) });
-    for (const tc of Array.isArray(line.tool_calls) ? line.tool_calls : []) {
-      push({ index: idx, kind: "tool", at, tool: String(tc?.name ?? "tool"), args: decodeArgs(tc?.args) });
+    for (const rawTc of toolCalls) {
+      const tc = (rawTc && typeof rawTc === "object" ? rawTc : {}) as { name?: unknown; args?: unknown };
+      push({ index: idx, kind: "tool", at, tool: String(tc.name ?? "tool"), args: decodeArgs(tc.args) });
     }
   } else if (typeof line.content === "string" && line.content.trim()) {
     // Werkzeug-Ergebnis: Kopfzeilen "Created At/Completed At" entfernen
@@ -93,6 +100,7 @@ export function applyTranscriptLine(st: TranscriptState, line: any): void {
 
 /** Liest neue Bytes einer JSONL-Datei ab dem gemerkten Offset (wächst nur an). */
 export function readTranscriptIncremental(file: string, st: TranscriptState): TranscriptState {
+  st.parseErrors = 0;
   let size: number;
   try { size = fs.statSync(file).size; } catch { return st; }
   if (size < st.offset) st = emptyTranscript(st.maxSteps); // neu geschrieben → von vorn
@@ -109,7 +117,12 @@ export function readTranscriptIncremental(file: string, st: TranscriptState): Tr
     for (const l of lines) {
       const s = l.trim();
       if (!s) continue;
-      try { applyTranscriptLine(st, JSON.parse(s)); } catch { /* halbe/kaputte Zeile ignorieren */ }
+      try {
+        const parsed: unknown = JSON.parse(s);
+        if (parsed && typeof parsed === "object") applyTranscriptLine(st, parsed as Record<string, unknown>);
+      } catch {
+        st.parseErrors = (st.parseErrors ?? 0) + 1;
+      }
     }
   } finally {
     fs.closeSync(fd);
@@ -141,56 +154,80 @@ export function readSubagents(dir: string): SubagentRecord[] {
 
 export interface MessageRecord extends AgentMessage {
   toolCallId?: string; toolName?: string; prompt?: string;
+  /** Ungekürzter Inhalt als Fallback, falls `argumentsJson.Prompt` fehlt. */
+  fullText?: string;
   model?: string; workspace?: string; // Model/Workspace des invoke_subagent-Aufrufs
 }
 
-export function readMessages(dir: string): MessageRecord[] {
+function parseMessageFile(file: string, fallbackId: string): MessageRecord | undefined {
+  const j = JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, unknown>;
+  const sm = j.sourceMetadata as { tool?: { toolCall?: { id?: string; name?: string; argumentsJson?: string } } } | undefined;
+  const tc = sm?.tool?.toolCall;
+  let a: Record<string, unknown> = {};
+  if (tc?.argumentsJson) { try { a = (JSON.parse(tc.argumentsJson) as Record<string, unknown>) ?? {}; } catch { /* egal */ } }
+  const str = (v: unknown) => (typeof v === "string" && v ? v : undefined);
+  const rd = j.renderDetails as { messageTitle?: string } | undefined;
+  const rawContent = String(j.content ?? "");
+  return {
+    id: String(j.id ?? fallbackId),
+    from: String(j.sender ?? ""),
+    to: String(j.recipient ?? ""),
+    title: rd?.messageTitle,
+    text: clip(rawContent),
+    fullText: rawContent || undefined,
+    at: String(j.timestamp ?? ""),
+    toolCallId: tc?.id,
+    toolName: tc?.name,
+    prompt: str(a.Prompt),
+    model: str(a.Model),
+    workspace: str(a.Workspace),
+  };
+}
+
+export function readMessages(dir: string, cache?: Map<string, { mtimeMs: number; rec: MessageRecord }>): MessageRecord[] {
   let files: string[];
   try { files = fs.readdirSync(dir).filter((f) => f.endsWith(".json") && f !== "read.json"); } catch { return []; }
   const out: MessageRecord[] = [];
   for (const f of files) {
+    const full = path.join(dir, f);
     try {
-      const j = JSON.parse(fs.readFileSync(path.join(dir, f), "utf8"));
-      const tc = j.sourceMetadata?.tool?.toolCall;
-      let a: Record<string, unknown> = {};
-      if (tc?.argumentsJson) { try { a = JSON.parse(tc.argumentsJson) ?? {}; } catch { /* egal */ } }
-      const str = (v: unknown) => (typeof v === "string" && v ? v : undefined);
-      out.push({
-        id: String(j.id ?? f),
-        from: String(j.sender ?? ""),
-        to: String(j.recipient ?? ""),
-        title: j.renderDetails?.messageTitle,
-        text: clip(String(j.content ?? "")),
-        at: String(j.timestamp ?? ""),
-        toolCallId: tc?.id,
-        toolName: tc?.name,
-        prompt: str(a.Prompt),
-        model: str(a.Model),
-        workspace: str(a.Workspace),
-      });
+      if (cache) {
+        const mtimeMs = fs.statSync(full).mtimeMs;
+        const hit = cache.get(full);
+        if (hit && hit.mtimeMs === mtimeMs) { out.push(hit.rec); continue; }
+        const rec = parseMessageFile(full, f);
+        if (rec) { cache.set(full, { mtimeMs, rec }); out.push(rec); }
+      } else {
+        const rec = parseMessageFile(full, f);
+        if (rec) out.push(rec);
+      }
     } catch { /* ignorieren */ }
   }
   return out.sort((a, b) => a.at.localeCompare(b.at));
 }
 
-export function mapState(raw: string | undefined, lastAt: string | undefined, lastOpen: boolean, now = Date.now(), turnDone = false): AgentState {
+export function mapState(raw: string | undefined, lastAt: string | undefined, lastOpen: boolean, now = Date.now(), turnDone = false, lastWasTool = false): AgentState {
   const r = (raw ?? "").toUpperCase();
   if (/FAIL|ERROR/.test(r)) return "failed";
   if (/KILL/.test(r)) return "killed";
   if (/DEAD|TERMINAT|DONE|COMPLETE|FINISH|STOP/.test(r)) return "done";
   // agy lässt Unteragenten dauerhaft auf ALIVE; das Ende erkennt man an der letzten Transcript-Zeile.
   if (turnDone && !lastOpen) return r.includes("ALIVE") ? "idle" : "done";
-  const recent = lastAt ? now - new Date(lastAt).getTime() < RUNNING_WINDOW_MS : false;
+  const win = lastWasTool ? TOOL_RUNNING_WINDOW_MS : RUNNING_WINDOW_MS;
+  const recent = lastAt ? now - new Date(lastAt).getTime() < win : false;
   if (lastOpen || recent) return "running";
   return r.includes("ALIVE") ? "idle" : "unknown";
 }
 
 /**
- * Liest den Baum ab der Hauptsitzung. Transcript-Zustände werden in `cache` gehalten,
- * damit bei jedem Aufruf nur neue Zeilen gelesen werden.
+ * Liest den Baum ab der Hauptsitzung. Transcript-Zustände und unveränderliche Nachrichten werden in Caches gehalten,
+ * damit bei jedem Aufruf nur neue Zeilen/Dateien gelesen werden.
  */
 export class BrainReader {
   private cache = new Map<string, TranscriptState>();
+  private msgCache = new Map<string, { mtimeMs: number; rec: MessageRecord }>();
+  /** Anzahl der Parse-Fehler beim letzten `readTree`-Durchlauf (für AgentWatcher-Fehlererkennung). */
+  lastReadErrors = 0;
 
   constructor(readonly root: string = defaultBrainRoot(), private readonly maxSteps?: number) {}
 
@@ -202,13 +239,26 @@ export class BrainReader {
     return fs.existsSync(path.join(this.root, sessionId));
   }
 
+  /** Gibt gecachte Transcripts und Nachrichten für geschlossene Sitzungen/Unteragenten wieder frei. */
+  evict(ids: Iterable<string>): void {
+    for (const id of ids) {
+      this.cache.delete(id);
+      const prefix = this.sys(id, "messages");
+      for (const k of [...this.msgCache.keys()]) {
+        if (k.startsWith(prefix)) this.msgCache.delete(k);
+      }
+    }
+  }
+
   private transcript(id: string): TranscriptState {
     const st = readTranscriptIncremental(this.sys(id, "logs", "transcript.jsonl"), this.cache.get(id) ?? emptyTranscript(this.maxSteps));
     this.cache.set(id, st);
+    this.lastReadErrors += st.parseErrors ?? 0;
     return st;
   }
 
   readTree(sessionId: string, opts: { rootBusy?: boolean; rootTitle?: string; now?: number } = {}): AgentNode[] {
+    this.lastReadErrors = 0;
     const now = opts.now ?? Date.now();
     const nodes: AgentNode[] = [];
     const rootT = this.transcript(sessionId);
@@ -217,7 +267,7 @@ export class BrainReader {
       state: opts.rootBusy ? "running" : "idle",
       startedAt: rootT.firstAt, lastActivityAt: rootT.lastAt, model: rootT.model,
       tokens: { ...rootT.tokens }, stepCount: rootT.stepCount, steps: [...rootT.steps],
-      messages: readMessages(this.sys(sessionId, "messages")).map(stripMsg),
+      messages: readMessages(this.sys(sessionId, "messages"), this.msgCache).map(stripMsg),
     });
     const seen = new Set([sessionId]);
     const walk = (parentId: string, depth: number) => {
@@ -226,13 +276,15 @@ export class BrainReader {
         if (seen.has(sub.id)) continue;
         seen.add(sub.id);
         const t = this.transcript(sub.id);
-        const msgs = readMessages(this.sys(sub.id, "messages"));
+        const msgs = readMessages(this.sys(sub.id, "messages"), this.msgCache);
         const spawn = msgs.find((m) => m.toolName === "invoke_subagent" && m.from === parentId) ?? msgs.find((m) => m.toolCallId);
+        // Vollständigen Prompt bewahren (nicht die auf 1.200 Zeichen gekürzte Anzeige `spawn.text`)
+        const prompt = spawn?.prompt ?? spawn?.fullText;
         nodes.push({
           id: sub.id, parentId, toolCallId: spawn?.toolCallId,
           typeName: sub.typeName, role: sub.role,
-          state: mapState(sub.rawState, t.lastAt, t.lastOpen, now, t.turnDone), rawState: sub.rawState,
-          prompt: spawn?.prompt ?? spawn?.text,
+          state: mapState(sub.rawState, t.lastAt, t.lastOpen, now, t.turnDone, t.lastWasTool), rawState: sub.rawState,
+          prompt,
           requestedModel: spawn?.model, workspaceMode: spawn?.workspace,
           startedAt: t.firstAt ?? spawn?.at, lastActivityAt: t.lastAt, model: t.model,
           tokens: { ...t.tokens }, stepCount: t.stepCount, steps: [...t.steps],

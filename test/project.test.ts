@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -7,7 +7,9 @@ import { pathToFileURL } from "node:url";
 import { agentMarkdown, ancestorDirs, cleanStepText, findAgyProject, findCustomizations, readBrainContents } from "../src/agents/project";
 import type { AgentNode } from "../src/shared/protocol";
 
-function tmp(): string { return fs.mkdtempSync(path.join(os.tmpdir(), "levity-project-")); }
+const tmpDirs: string[] = [];
+function tmp(): string { const d = fs.mkdtempSync(path.join(os.tmpdir(), "levity-project-")); tmpDirs.push(d); return d; }
+after(() => { for (const d of tmpDirs) fs.rmSync(d, { recursive: true, force: true }); });
 function write(file: string, text = "x"): void { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text); }
 
 test("project: rules, skills, workflows and config from the folder up to the repo root and global", () => {

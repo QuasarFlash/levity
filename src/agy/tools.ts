@@ -6,23 +6,29 @@ import os from "node:os";
 import path from "node:path";
 import { execFile } from "node:child_process";
 import type { McpServerInfo, PluginInfo, ScheduleInfo } from "../shared/protocol";
+import { hasLeadingDash } from "../util/security";
 
 export function agyConfigDir(): string {
   return path.join(os.homedir(), ".gemini", "config");
 }
 
-function readJson(file: string): any {
-  try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return undefined; }
+function readJson(file: string): Record<string, unknown> | undefined {
+  try {
+    const v: unknown = JSON.parse(fs.readFileSync(file, "utf8"));
+    return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined;
+  } catch { return undefined; }
 }
 
 /** mcp_config.json → Liste ohne Header- und Umgebungswerte (die können Geheimnisse enthalten). */
-export function parseMcpConfig(json: any): McpServerInfo[] {
-  const servers = json?.mcpServers;
-  if (!servers || typeof servers !== "object") return [];
-  return Object.entries<any>(servers).map(([name, s]) => {
-    const url = s?.serverUrl ?? s?.url ?? s?.httpUrl;
-    const target = url ? String(url) : [s?.command, ...(Array.isArray(s?.args) ? s.args : [])].filter(Boolean).join(" ");
-    return { name, type: url ? "http" : "stdio", target, disabled: !!s?.disabled } satisfies McpServerInfo;
+export function parseMcpConfig(json: unknown): McpServerInfo[] {
+  const servers = (json as { mcpServers?: unknown } | undefined)?.mcpServers;
+  if (!servers || typeof servers !== "object" || Array.isArray(servers)) return [];
+  return Object.entries(servers as Record<string, unknown>).map(([name, raw]) => {
+    const s = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+    const url = s.serverUrl ?? s.url ?? s.httpUrl;
+    const args = Array.isArray(s.args) ? s.args : [];
+    const target = url ? String(url) : [s.command, ...args].filter(Boolean).map(String).join(" ");
+    return { name, type: url ? "http" : "stdio", target, disabled: !!s.disabled } satisfies McpServerInfo;
   }).sort((a, b) => a.name.localeCompare(b.name));
 }
 
@@ -70,22 +76,26 @@ export function runAgy(agyPath: string, args: string[], timeout = 60_000): Promi
 
 export async function readPlugins(agyPath: string): Promise<PluginInfo[]> {
   const out = await runAgy(agyPath, ["plugin", "list", "--json"]);
-  const list = JSON.parse(out.slice(out.indexOf("[")) || "[]");
+  const idx = out.indexOf("[");
+  const list: unknown = idx >= 0 ? JSON.parse(out.slice(idx)) : [];
   if (!Array.isArray(list)) return [];
-  return list.map((p: any) => ({
-    name: String(p?.name ?? ""),
-    enabled: p?.enabled !== false,
-    version: p?.version ? String(p.version) : undefined,
-    source: p?.source ? String(p.source) : undefined,
-    skills: Array.isArray(p?.skills) ? p.skills.map(String) : [],
-  })).filter((p) => p.name);
+  return list.map((raw) => {
+    const p = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+    return {
+      name: String(p.name ?? ""),
+      enabled: p.enabled !== false,
+      version: p.version ? String(p.version) : undefined,
+      source: p.source ? String(p.source) : undefined,
+      skills: Array.isArray(p.skills) ? p.skills.map(String) : [],
+    };
+  }).filter((p) => p.name);
 }
 
 /** Befehlszeile für "MCP-Server hinzufügen": Name + Befehl oder URL (Leerzeichen trennen Argumente). */
 export function mcpAddArgs(name: string, commandOrUrl: string, opts: { headers?: string[]; env?: string[] } = {}): string[] | undefined {
   const n = name.trim();
   const parts = commandOrUrl.trim().match(/"[^"]*"|\S+/g)?.map((s) => s.replace(/^"(.*)"$/, "$1")) ?? [];
-  if (!/^[\w.-]+$/.test(n) || !parts.length) return undefined;
+  if (!/^[\w.-]+$/.test(n) || hasLeadingDash(n) || !parts.length) return undefined;
   const http = parts.length === 1 && /^https?:\/\//i.test(parts[0]);
   // Optionen müssen vor dem Namen stehen; Kopfzeilen nur für http, Umgebungsvariablen nur für Befehle
   const flags = http

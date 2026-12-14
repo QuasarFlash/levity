@@ -1,5 +1,6 @@
 // Schwarm-Replay: baut aus dem brain-Ordner eine vollständige Zeitleiste einer Sitzung
 // (alle Agenten mit allen Schritten, Nachrichten zwischen Agenten), bereinigt um lokale Pfade.
+import crypto from "node:crypto";
 import os from "node:os";
 import type { AgentNode, AgentStep, ReplayAgent, ReplayData, ReplayStep } from "../shared/protocol";
 import { BrainReader } from "./brain";
@@ -18,22 +19,46 @@ export function plainText(s: string): string {
     .replace(/^\s*[-*]\s+/gm, "• ");
 }
 
-/** Ersetzt Arbeitsbereich- und Home-Pfade, damit ein geteiltes Replay keine lokalen Pfade verrät. */
+/** Ersetzt Arbeitsbereich-, Home-Pfade (inkl. Windows-8.3-Kurznamen) und offensichtliche Secrets/Tokens. */
 export function scrubber(workspace: string | undefined, home = os.homedir()): (s: string) => string {
   const variants = (p: string) => {
     const f = p.replace(/\\/g, "/").replace(/\/+$/, "");
-    return [...new Set([f, f.replace(/\//g, "\\"), f.replace(/\//g, "\\\\"), "/" + f])];
+    const out = [f, f.replace(/\//g, "\\"), f.replace(/\//g, "\\\\"), "/" + f];
+    // Windows 8.3-Kurzname für Home-Benutzerordner (z. B. C:\Users\KM-RUF~1)
+    const winUser = /^([A-Za-z]:\/Users\/)([^/]+)$/i.exec(f);
+    if (winUser) {
+      const user = winUser[2].replace(/[^A-Za-z0-9]/g, "");
+      if (user.length > 6) {
+        const shortBase = `${winUser[1]}${user.slice(0, 6).toUpperCase()}~`;
+        out.push(shortBase, shortBase.replace(/\//g, "\\"), shortBase.replace(/\//g, "\\\\"));
+      }
+    }
+    return [...new Set(out)];
   };
   const rules: [RegExp, string][] = [];
   const add = (p: string | undefined, to: string) => {
     if (!p) return;
     for (const v of variants(p).sort((a, b) => b.length - a.length)) {
-      rules.push([new RegExp(v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(?=[\\\\/]|\\b|$)", /^[A-Za-z]:/.test(v) || /^\/[A-Za-z]:/.test(v) ? "gi" : "g"), to]);
+      const escaped = v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const suffix = v.endsWith("~") ? "\\d+(?=[\\\\/'\"\\s,;:|)\\]]|$)" : "(?=[\\\\/'\"\\s,;:|)\\]]|$)";
+      rules.push([new RegExp(escaped + suffix, /^[A-Za-z]:/.test(v) || /^\/[A-Za-z]:/.test(v) ? "gi" : "g"), to]);
     }
   };
   add(workspace, ".");
   add(home, "~");
-  return (s: string) => rules.reduce((t, [re, to]) => t.replace(re, to), s);
+  // Secrets/Tokens in Befehlszeilen, URLs und Headern redigieren
+  const secretRules: [RegExp, string][] = [
+    [/\b(Bearer|Basic|Token)\s+[A-Za-z0-9._~+/=-]{12,}/gi, "$1 [REDACTED]"],
+    [/\b((?:sk|ghp|gho|ghu|ghs|ghr|glpat|xox[baprs]|AIza)[A-Za-z0-9_-]{12,})\b/g, "[REDACTED]"],
+    [/([?&](?:token|api_?key|key|secret|password|auth|access_token)=)[^&\s"'<>]+/gi, "$1[REDACTED]"],
+    [/(https?:\/\/[^/\s:@]+:)[^@\s/]+@/gi, "$1[REDACTED]@"],
+    [/(\b(?:TOKEN|SECRET|API_KEY|PASSWORD|AUTH_TOKEN|ACCESS_TOKEN)=)[^\s"'&;]+/gi, "$1[REDACTED]"],
+  ];
+  return (s: string) => {
+    let out = rules.reduce((t, [re, to]) => t.replace(re, to), s);
+    out = secretRules.reduce((t, [re, to]) => t.replace(re, to), out);
+    return out;
+  };
 }
 
 export function stepLabel(s: AgentStep): string {
@@ -81,16 +106,29 @@ export function buildReplay(root: string, sessionId: string, opts: { title: stri
   };
 }
 
-/** Eigenständige HTML-Datei: Replay-Oberfläche + Daten, ohne Netzwerkzugriffe. */
+/** Eigenständige HTML-Datei: Replay-Oberfläche + Daten, ohne Netzwerkzugriffe und mit Hash-CSP. */
 /** `i18n` = Skript mit der Übersetzungstabelle (siehe i18nScript), leer = Englisch. */
 export function replayHtml(data: ReplayData, js: string, css: string, themeVars: string, i18n = ""): string {
   const json = JSON.stringify(data).replace(/</g, "\\u003c").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
   const safeJs = js.replace(/<\/script/gi, "<\\/script");
+  const bootScript = `${i18n.replace(/<\/script/gi, "<\\/script")}window.__LEVITY_REPLAY__=${json};window.acquireVsCodeApi=function(){return{postMessage:function(){},getState:function(){},setState:function(){}}};`;
+  const sha256 = (s: string) => `'sha256-${crypto.createHash("sha256").update(s, "utf8").digest("base64")}'`;
+  const csp = [
+    "default-src 'none'",
+    "base-uri 'none'",
+    "form-action 'none'",
+    "object-src 'none'",
+    "connect-src 'none'",
+    "img-src data:",
+    "style-src 'unsafe-inline'",
+    `script-src ${sha256(bootScript)} ${sha256(safeJs)}`,
+  ].join("; ");
   const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
   return `<!DOCTYPE html>
 <html lang="${esc(data.locale)}">
 <head>
 <meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="${csp}">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="generator" content="Levity ${esc(data.version)}">
 <title>${esc(data.title)} – Levity replay</title>
@@ -99,7 +137,7 @@ export function replayHtml(data: ReplayData, js: string, css: string, themeVars:
 </head>
 <body>
 <div id="root"></div>
-<script>${i18n.replace(/<\/script/gi, "<\\/script")}window.__LEVITY_REPLAY__=${json};window.acquireVsCodeApi=function(){return{postMessage:function(){},getState:function(){},setState:function(){}}};</script>
+<script>${bootScript}</script>
 <script>${safeJs}</script>
 </body>
 </html>

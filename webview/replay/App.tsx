@@ -8,10 +8,53 @@ import { Icon } from "../shared/Icon";
 
 declare global { interface Window { __LEVITY_REPLAY__?: ReplayData } }
 
-const MARKETPLACE = "https://marketplace.visualstudio.com/items?itemName=Levity.levity";
+const GITHUB_URL = "https://github.com/YoutscheenDerEchte/levity";
+const SPONSOR_URL = "https://ko-fi.com/levity_youtscheen";
 const ROW_H = 34;
 const LABEL_W = 260;
 const PLAY_SECONDS = 24; // so lange dauert ein ganzer Durchlauf bei 1×
+const LOD_STEP_THRESHOLD = 600; // ab so vielen Schritten werden überlappende Pixel geclustert
+
+/** Binäre Suche: letzter Schritt mit Zeitpunkt <= now (O(log N) statt O(N) bei 60 fps). */
+function lastStepAt(steps: ReplayStep[], times: number[], now: number): ReplayStep | undefined {
+  let lo = 0, hi = times.length - 1, ans = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    if (times[mid] <= now) { ans = mid; lo = mid + 1; }
+    else hi = mid - 1;
+  }
+  return ans >= 0 ? steps[ans] : undefined;
+}
+
+interface DotCluster { sx: number; atMs: number; step: ReplayStep; count: number; kind: ReplayStep["kind"] }
+
+/** Gruppiert Schritte bei sehr großen Timelines in 4px-Buckets, damit SVG auch bei 20.000 Schritten flüssig bleibt. */
+function clusterSteps(steps: ReplayStep[], times: number[], t0: number, dur: number, width: number, lod: boolean): DotCluster[] {
+  if (!lod) {
+    const out: DotCluster[] = [];
+    for (let i = 0; i < steps.length; i++) {
+      const tm = times[i];
+      if (!Number.isFinite(tm)) continue;
+      out.push({ sx: ((tm - t0) / dur) * width, atMs: tm, step: steps[i], count: 1, kind: steps[i].kind });
+    }
+    return out;
+  }
+  const buckets = new Map<number, DotCluster>();
+  for (let i = 0; i < steps.length; i++) {
+    const tm = times[i];
+    if (!Number.isFinite(tm)) continue;
+    const sx = ((tm - t0) / dur) * width;
+    const key = Math.round(sx / 4);
+    const prev = buckets.get(key);
+    if (!prev) {
+      buckets.set(key, { sx, atMs: tm, step: steps[i], count: 1, kind: steps[i].kind });
+    } else {
+      prev.count++;
+      if (steps[i].kind === "tool") { prev.kind = "tool"; prev.step = steps[i]; }
+    }
+  }
+  return [...buckets.values()];
+}
 
 const send = (m: ReplayToHost) => post(m);
 const ms = (iso?: string) => (iso ? Date.parse(iso) : NaN);
@@ -93,14 +136,21 @@ function Replay({ data, canExport, standalone }: { data: ReplayData; canExport: 
 
   const x = (iso?: string) => ((ms(iso) - t0) / dur) * width;
   const now = t0 + cursor;
-  const totalTokens = data.agents.reduce((s, a) => s + a.tokens, 0);
+  const totalTokens = useMemo(() => data.agents.reduce((s, a) => s + a.tokens, 0), [data]);
+  const totalSteps = useMemo(() => data.agents.reduce((s, a) => s + a.steps.length, 0), [data]);
+  const useLod = totalSteps > LOD_STEP_THRESHOLD;
+  const stepTimes = useMemo(() => new Map(rows.map(({ a }) => [a.id, a.steps.map((s) => ms(s.at))])), [rows]);
+  const clustersByAgent = useMemo(
+    () => new Map(rows.map(({ a }) => [a.id, clusterSteps(a.steps, stepTimes.get(a.id) ?? [], t0, dur, width, useLod)])),
+    [rows, stepTimes, t0, dur, width, useLod],
+  );
   const sub = data.agents.filter((a) => a.parentId).length;
 
-  // Was tat jeder Agent zum gewählten Zeitpunkt?
+  // Was tat jeder Agent zum gewählten Zeitpunkt? (O(log N) via Binärsuche)
   const activity = rows.map(({ a, depth }) => {
-    let last: ReplayStep | undefined;
-    for (const s of a.steps) { if (ms(s.at) <= now) last = s; else break; }
-    const started = (ms(a.start) || ms(a.steps[0]?.at)) <= now;
+    const times = stepTimes.get(a.id) ?? [];
+    const last = lastStepAt(a.steps, times, now);
+    const started = (ms(a.start) || times[0] || Infinity) <= now;
     const ended = ms(a.end) < now - 30_000;
     return { a, depth, last, active: started && !ended };
   }).filter((r) => r.last);
@@ -127,7 +177,13 @@ function Replay({ data, canExport, standalone }: { data: ReplayData; canExport: 
         </div>
         <span className="rp-spacer" />
         {canExport && <button className="lv-btn secondary" onClick={() => send({ type: "export" })}><Icon name="download" size={12} /> {t("Export as HTML")}</button>}
-        {standalone && <a className="rp-made" href={MARKETPLACE} target="_blank" rel="noreferrer">{t("Made with Levity for VS Code")}</a>}
+        {standalone && (
+          <span className="rp-made-links">
+            <a className="rp-made" href={GITHUB_URL} target="_blank" rel="noreferrer">{t("Made with Levity for VS Code")}</a>
+            <span className="rp-sep">·</span>
+            <a className="rp-made" href={SPONSOR_URL} target="_blank" rel="noreferrer">{t("Support Levity")}</a>
+          </span>
+        )}
       </header>
 
       <div className="rp-controls">
@@ -167,16 +223,15 @@ function Replay({ data, canExport, standalone }: { data: ReplayData; canExport: 
               return (
                 <g key={a.id}>
                   {Number.isFinite(s) && Number.isFinite(e) && <rect x={s} y={y - 5} width={Math.max(3, e - s)} height={10} rx={5} className={`rp-span ${a.parentId ? "" : "main"}`} />}
-                  {a.steps.map((st, k) => {
-                    const sx = x(st.at);
-                    if (!Number.isFinite(sx)) return null;
-                    const future = ms(st.at) > now;
-                    const sel = picked?.step === st;
+                  {(clustersByAgent.get(a.id) ?? []).map((cl, k) => {
+                    const future = cl.atMs > now;
+                    const sel = picked?.step === cl.step;
+                    const r = sel ? 5 : cl.count > 1 ? Math.min(5.2, 3.2 + Math.log2(cl.count) * 0.6) : cl.kind === "tool" ? 3.2 : 2.6;
                     return (
-                      <circle key={k} cx={sx} cy={y} r={sel ? 5 : st.kind === "tool" ? 3.2 : 2.6}
-                        className={`rp-step ${st.kind} ${future ? "future" : ""} ${sel ? "sel" : ""}`}
-                        onClick={() => { setPlaying(false); setCursor(ms(st.at) - t0); setPicked({ agent: a, step: st }); }}>
-                        <title>{`${fmtOffset(ms(st.at) - t0)} · ${st.label}`}</title>
+                      <circle key={k} cx={cl.sx} cy={y} r={r}
+                        className={`rp-step ${cl.kind} ${future ? "future" : ""} ${sel ? "sel" : ""}`}
+                        onClick={() => { setPlaying(false); setCursor(cl.atMs - t0); setPicked({ agent: a, step: cl.step }); }}>
+                        <title>{cl.count > 1 ? `${fmtOffset(cl.atMs - t0)} · ${cl.count} steps · ${cl.step.label}` : `${fmtOffset(cl.atMs - t0)} · ${cl.step.label}`}</title>
                       </circle>
                     );
                   })}

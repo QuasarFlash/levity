@@ -1,15 +1,20 @@
 // Übersetzung für die Webviews. Der Host wählt die Sprache (Einstellung levity.language oder
 // VS-Code-Sprache) und legt die passende Tabelle aus l10n/webview/<sprache>.json ins HTML.
 // Englisch ist der Schlüssel selbst.
+import { format } from "../../src/shared/lang";
+
 declare global { interface Window { __LEVITY_I18N__?: { lang: string; strings: Record<string, string> } } }
 
 const injected = typeof window !== "undefined" ? window.__LEVITY_I18N__ : undefined;
 const table: Record<string, string> = injected?.strings ?? {};
 let locale = injected?.lang ?? "en";
 /** Setzt die Sprache für Datums- und Zahlenformate (die Texte kommen aus der Tabelle des Hosts). */
-export function setLocale(l: string | undefined): void { locale = (injected?.lang ?? l ?? "en").toLowerCase(); }
+export function setLocale(l: string | undefined): void { locale = (l ?? injected?.lang ?? "en").toLowerCase(); }
 export function getLocale(): string { return locale; }
-export function t(key: string): string { return table[key] ?? key; }
+export function t(key: string, ...args: (string | number)[]): string {
+  const s = table[key] ?? key;
+  return args.length ? format(s, args) : s;
+}
 
 export function relativeTime(iso: string | undefined): string {
   if (!iso) return "";

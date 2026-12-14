@@ -351,7 +351,7 @@ export type HostToChat =
   | { type: "hint"; message: string } // kurzer Hinweis, z. B. automatisch gewähltes Modell
   | { type: "insertText"; text: string; mentions?: Mention[] }
   | { type: "files"; requestId: number; files: Mention[] }
-  | { type: "agents"; nodes: AgentNode[] }
+  | { type: "agents"; nodes: AgentNode[]; definitions?: Record<string, AgentDefinition> }
   | { type: "swarm"; swarm: SwarmState | null }
   | { type: "agentSupport"; support: AgentSupport }
   | { type: "controlPrompt"; text: string } // von Levity selbst an den Hauptagenten gesendet
@@ -366,6 +366,7 @@ export type HostToChat =
   | { type: "watchAlert"; alert: WatchAlert }
   | { type: "quotaWait"; wait: QuotaWait | null }
   | { type: "budgetHit"; used: number; budget: number }
+  | { type: "supportBanner"; reason: "subagents" | "watchdog" | "replay"; count?: number }
   | { type: "sendPrompt"; text: string; mentions?: Mention[] } // wie vom Nutzer abgeschickt (z. B. „Mit agy beheben“)
   | ThemeMessage;
 
@@ -377,7 +378,7 @@ export interface ThemeMessage { type: "theme"; brand: string; brand2: string }
 
 export type HostToAgentMap =
   | { type: "init"; title: string; locale: string; workspace?: string }
-  | { type: "agents"; nodes: AgentNode[]; title: string }
+  | { type: "agents"; nodes: AgentNode[]; definitions?: Record<string, AgentDefinition>; title: string }
   | { type: "agentSupport"; support: AgentSupport }
   | ThemeMessage;
 
@@ -418,6 +419,10 @@ export type ChatToHost =
   | { type: "savePrompt"; text: string }
   | { type: "deletePrompt"; id: string }
   | { type: "showCommandLog" }
+  | { type: "reconnect" }
+  | { type: "dismissSupport" }
+  | { type: "openSponsor" }
+  | { type: "openStudio"; focus?: StudioFocus }
   | { type: "runCommand"; command: LevityCommandId };
 
 /** Befehle, die das Slash-Menü im Host auslösen darf. */
@@ -638,4 +643,5 @@ export type SidebarToHost =
   | { type: "scheduleRemove"; id: string; name: string }
   | { type: "skillOpen"; path: string }
   | { type: "skillRemove"; path: string; name: string }
+  | { type: "previewDemoReplay" }
   | { type: "whatsNew" };

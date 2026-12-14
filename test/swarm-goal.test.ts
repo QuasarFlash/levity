@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -6,9 +6,13 @@ import path from "node:path";
 import { memberActivity, parseBoard, readSwarm, swarmKey } from "../src/agents/swarm";
 import { currentGoal, goalText, stripGoalMarkers } from "../src/shared/goal";
 
+const tmpDirs: string[] = [];
+after(() => { for (const d of tmpDirs) fs.rmSync(d, { recursive: true, force: true }); });
+
 // Aufbau wie in agy 1.5.27 gemessen (Schwarm "Testaufgabe")
 function fixture(): { root: string; lead: string; worker: string } {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "levity-swarm-"));
+  tmpDirs.push(root);
   const lead = "lead-conv", worker = "worker-conv";
   const dir = path.join(root, lead, ".system_generated", "swarm");
   fs.mkdirSync(dir, { recursive: true });

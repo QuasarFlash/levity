@@ -14,23 +14,70 @@ export const APPLIED_SCHEME = "levity-applied";
 /** Höchstens so viele virtuelle Dokumente behalten (die ältesten fallen weg). */
 const MAX_DOCS = 200;
 
-interface Proposal { key: string; decide: (accept: boolean) => void }
+interface Proposal { key: string; leftKey: string; rightKey: string; decide: (accept: boolean) => void }
+interface AppliedEntry { owner?: number; leftKey: string; rightKey: string; undo: () => Promise<boolean> }
 
-export class DiffContentProvider implements vscode.TextDocumentContentProvider {
+export class DiffContentProvider implements vscode.TextDocumentContentProvider, vscode.Disposable {
   private contents = new Map<string, string>();
   private counter = 0;
   private proposals = new Map<string, Proposal>(); // rechte URI → Vorschlag
-  private applied = new Map<string, () => Promise<boolean>>(); // rechte URI → Rückgängig
+  private applied = new Map<string, AppliedEntry>(); // rechte URI → Rückgängig
+  private readonly tabSub: vscode.Disposable;
+
+  constructor() {
+    this.tabSub = vscode.window.tabGroups.onDidChangeTabs((e) => {
+      for (const tab of e.closed) {
+        if (!(tab.input instanceof vscode.TabInputTextDiff)) continue;
+        const modUri = tab.input.modified.toString();
+        const app = this.applied.get(modUri);
+        if (app) {
+          this.applied.delete(modUri);
+          this.contents.delete(app.leftKey);
+          this.contents.delete(app.rightKey);
+        }
+      }
+    });
+  }
+
+  dispose(): void {
+    this.tabSub.dispose();
+    this.proposals.clear();
+    this.applied.clear();
+    this.contents.clear();
+  }
+
+  /** Bereinigt alle Einträge eines geschlossenen Chat-Tabs (verhindert Closure-Leaks). */
+  clearOwner(owner: number): void {
+    for (const [uri, entry] of [...this.applied.entries()]) {
+      if (entry.owner !== owner) continue;
+      this.applied.delete(uri);
+      this.contents.delete(entry.leftKey);
+      this.contents.delete(entry.rightKey);
+    }
+  }
 
   provideTextDocumentContent(uri: vscode.Uri): string {
     return this.contents.get(uri.query) ?? "";
   }
 
+  private pinnedKeys(): Set<string> {
+    const pinned = new Set<string>();
+    for (const p of this.proposals.values()) { pinned.add(p.leftKey); pinned.add(p.rightKey); }
+    for (const a of this.applied.values()) { pinned.add(a.leftKey); pinned.add(a.rightKey); }
+    return pinned;
+  }
+
   private put(text: string, fileName: string, scheme = DIFF_SCHEME): vscode.Uri {
     const key = String(++this.counter);
     this.contents.set(key, text);
-    // Map behält die Einfügereihenfolge: vorne stehen die ältesten Dokumente
-    while (this.contents.size > MAX_DOCS) this.contents.delete(this.contents.keys().next().value!);
+    // Nur ungeschützte (nicht aktive Proposal-/Applied-) Einträge per FIFO verdrängen
+    if (this.contents.size > MAX_DOCS) {
+      const pinned = this.pinnedKeys();
+      for (const k of this.contents.keys()) {
+        if (this.contents.size <= MAX_DOCS) break;
+        if (!pinned.has(k)) this.contents.delete(k);
+      }
+    }
     // Dateiname im Pfad, damit VS Code die Sprache (Syntaxfarben) erkennt
     return vscode.Uri.from({ scheme, path: "/" + fileName, query: key });
   }
@@ -68,9 +115,10 @@ export class DiffContentProvider implements vscode.TextDocumentContentProvider {
     for (const [file, edits] of byFile) {
       const name = baseName(file);
       const { before, after } = await this.sides(file, edits, false);
+      const left = this.put(before, name);
       const right = this.put(after, name, PROPOSED_SCHEME);
-      this.proposals.set(right.toString(), { key, decide });
-      await vscode.commands.executeCommand("vscode.diff", this.put(before, name), right,
+      this.proposals.set(right.toString(), { key, leftKey: left.query, rightKey: right.query, decide });
+      await vscode.commands.executeCommand("vscode.diff", left, right,
         tr("{0} – agy's proposed change", name), { preview: false, viewColumn });
     }
   }
@@ -79,11 +127,12 @@ export class DiffContentProvider implements vscode.TextDocumentContentProvider {
    * Nach einer Antwort: geschriebene Änderung als ganze Datei vorher/nachher zeigen,
    * mit „Rückgängig“ in der Titelleiste. `undo` liefert true, wenn die Datei zurückgesetzt wurde.
    */
-  async showApplied(file: string, before: string | null, after: string, viewColumn: vscode.ViewColumn | undefined, undo: () => Promise<boolean>): Promise<void> {
+  async showApplied(file: string, before: string | null, after: string, viewColumn: vscode.ViewColumn | undefined, undo: () => Promise<boolean>, owner?: number): Promise<void> {
     const name = baseName(file);
+    const left = this.put(before ?? "", name);
     const right = this.put(after, name, APPLIED_SCHEME);
-    this.applied.set(right.toString(), undo);
-    await vscode.commands.executeCommand("vscode.diff", this.put(before ?? "", name), right,
+    this.applied.set(right.toString(), { owner, leftKey: left.query, rightKey: right.query, undo });
+    await vscode.commands.executeCommand("vscode.diff", left, right,
       tr("{0} – changed by agy", name), { preview: false, preserveFocus: true, viewColumn });
   }
 
@@ -92,10 +141,11 @@ export class DiffContentProvider implements vscode.TextDocumentContentProvider {
     const input = vscode.window.tabGroups.activeTabGroup.activeTab?.input;
     const target = uri?.scheme === APPLIED_SCHEME ? uri
       : input instanceof vscode.TabInputTextDiff && input.modified.scheme === APPLIED_SCHEME ? input.modified : undefined;
-    const undo = target && this.applied.get(target.toString());
-    if (!undo || !(await undo())) return;
+    const entry = target && this.applied.get(target.toString());
+    if (!entry || !(await entry.undo())) return;
     this.applied.delete(target.toString());
-    this.contents.delete(target.query);
+    this.contents.delete(entry.leftKey);
+    this.contents.delete(entry.rightKey);
     const tabs = vscode.window.tabGroups.all.flatMap((g) => g.tabs)
       .filter((t) => t.input instanceof vscode.TabInputTextDiff && t.input.modified.toString() === target.toString());
     if (tabs.length) void vscode.window.tabGroups.close(tabs, true);
@@ -115,9 +165,15 @@ export class DiffContentProvider implements vscode.TextDocumentContentProvider {
 
   /** Vorschlag erledigt (im Chat oder im Editor entschieden): Tabs schließen. */
   closeProposal(key: string): void {
-    const uris = new Set([...this.proposals].filter(([, p]) => p.key === key).map(([u]) => u));
-    if (!uris.size) return;
-    for (const u of uris) { this.proposals.delete(u); this.contents.delete(vscode.Uri.parse(u).query); }
+    const matched = [...this.proposals.entries()].filter(([, p]) => p.key === key);
+    if (!matched.length) return;
+    const uris = new Set<string>();
+    for (const [u, p] of matched) {
+      uris.add(u);
+      this.proposals.delete(u);
+      this.contents.delete(p.leftKey);
+      this.contents.delete(p.rightKey);
+    }
     const tabs = vscode.window.tabGroups.all.flatMap((g) => g.tabs)
       .filter((t) => t.input instanceof vscode.TabInputTextDiff && uris.has(t.input.modified.toString()));
     if (tabs.length) void vscode.window.tabGroups.close(tabs, true);

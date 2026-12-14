@@ -4,6 +4,7 @@ import { setWorkspaceRoot } from "../shared/paths";
 import type { AgentSupport } from "../../src/shared/protocol";
 import { unavailableText } from "../shared/agentKit";
 import type { AgentMapToHost, AgentMessage, AgentNode, HostToAgentMap, SubagentModel } from "../../src/shared/protocol";
+import { unpackAgentPayload } from "../../src/shared/agentPayload";
 import { onHostMessage, post } from "../shared/vscode";
 import { setLocale, t } from "../shared/i18n";
 import { Icon } from "../shared/Icon";
@@ -36,7 +37,7 @@ export function App() {
   useEffect(() => {
     const off = onHostMessage<HostToAgentMap>((m) => {
       if (m.type === "init") { setLocale(m.locale); setTitle(m.title); setWorkspaceRoot(m.workspace); }
-      if (m.type === "agents") { setNodes(m.nodes); setTitle(m.title); }
+      if (m.type === "agents") { setNodes(unpackAgentPayload(m.nodes, m.definitions)); setTitle(m.title); }
       if (m.type === "agentSupport") setSupport(m.support);
     });
     send({ type: "ready" });
@@ -230,11 +231,11 @@ function MessageRow({ m, name, toNode }: { m: AgentMessage; name: (id: string) =
   const [open, setOpen] = useState(false);
   const time = new Date(m.at);
   return (
-    <div className={`map-msg ${open ? "open" : ""}`} onClick={() => setOpen(!open)}>
+    <button type="button" className={`map-msg ${open ? "open" : ""}`} aria-expanded={open} onClick={() => setOpen(!open)}>
       <span className="map-msg-time lv-mono">{isNaN(+time) ? "" : time.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}</span>
       <span className="map-msg-who">{name(m.from)} → {name(toNode)}</span>
       <span className="map-msg-text">{m.title || m.text.split("\n")[0]}</span>
       {open && <div className="map-msg-full">{m.text}</div>}
-    </div>
+    </button>
   );
 }

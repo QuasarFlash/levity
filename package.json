@@ -2,7 +2,7 @@
   "name": "levity",
   "displayName": "Levity – Antigravity CLI (agy) Agent Chat",
   "description": "%ext.description%",
-  "version": "0.5.2",
+  "version": "0.6.0",
   "publisher": "Levity",
   "license": "MIT",
   "repository": {
@@ -21,14 +21,13 @@
     "color": "#0e1016",
     "theme": "dark"
   },
-  "private": true,
   "engines": {
-    "vscode": "^1.90.0"
+    "vscode": "^1.90.0",
+    "node": ">=20.0.0"
   },
   "categories": [
     "AI",
-    "Chat",
-    "Other"
+    "Chat"
   ],
   "keywords": [
     "agy",
@@ -62,7 +61,7 @@
         {
           "id": "levity",
           "title": "Levity",
-          "icon": "media/activity.png"
+          "icon": "media/activity.svg"
         }
       ]
     },
@@ -191,6 +190,12 @@
         "icon": "$(history)"
       },
       {
+        "command": "levity.previewDemoReplay",
+        "title": "%cmd.previewDemoReplay%",
+        "category": "Levity",
+        "icon": "$(play-circle)"
+      },
+      {
         "command": "levity.openStudio",
         "title": "%cmd.openStudio%",
         "category": "Levity",
@@ -267,6 +272,11 @@
           "group": "navigation@0"
         },
         {
+          "command": "levity.openAgentMap",
+          "when": "activeWebviewPanelId == 'levity.chat'",
+          "group": "navigation@0"
+        },
+        {
           "command": "levity.exportChat",
           "when": "activeWebviewPanelId == 'levity.chat'",
           "group": "navigation@1"
@@ -282,7 +292,7 @@
           "group": "levity@1"
         },
         {
-          "command": "levity.openAgentMap",
+          "command": "levity.openProject",
           "when": "activeWebviewPanelId == 'levity.chat'",
           "group": "levity@2"
         },
@@ -441,8 +451,7 @@
             "title": "%wt.install.title%",
             "description": "%wt.install.desc%",
             "media": {
-              "image": "media/icon.png",
-              "altText": "Levity"
+              "markdown": "media/walkthrough/install.md"
             },
             "completionEvents": [
               "onContext:levity.agyFound"
@@ -453,8 +462,7 @@
             "title": "%wt.signin.title%",
             "description": "%wt.signin.desc%",
             "media": {
-              "image": "media/icon.png",
-              "altText": "Levity"
+              "markdown": "media/walkthrough/signin.md"
             },
             "completionEvents": [
               "onContext:levity.signedIn"
@@ -465,11 +473,22 @@
             "title": "%wt.session.title%",
             "description": "%wt.session.desc%",
             "media": {
-              "image": "media/icon.png",
-              "altText": "Levity"
+              "markdown": "media/walkthrough/session.md"
             },
             "completionEvents": [
               "onCommand:levity.newSession"
+            ]
+          },
+          {
+            "id": "shape",
+            "title": "%wt.shape.title%",
+            "description": "%wt.shape.desc%",
+            "media": {
+              "markdown": "media/walkthrough/shape.md"
+            },
+            "completionEvents": [
+              "onCommand:levity.openStudio",
+              "onCommand:levity.previewDemoReplay"
             ]
           }
         ]
@@ -479,10 +498,11 @@
   "scripts": {
     "build": "node build.mjs && vite build && node build.mjs --replay",
     "build:host": "node build.mjs",
-    "build:webview": "vite build",
+    "build:webview": "vite build && node build.mjs --replay",
     "watch:host": "node build.mjs --watch",
     "watch:webview": "vite build --watch",
-    "typecheck": "tsc --noEmit -p .",
+    "typecheck": "tsc --noEmit -p . && tsc --noEmit -p tsconfig.test.json",
+    "lint": "node scripts/lint.mjs",
     "test": "tsx --test test/*.test.ts",
     "tour": "node scripts/tour.mjs",
     "check:brain": "tsx scripts/check-brain.ts",

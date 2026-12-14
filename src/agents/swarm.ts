@@ -12,8 +12,11 @@ import type { SwarmMember, SwarmPost, SwarmState } from "../shared/protocol";
 const BOARD_LIMIT = 300;
 const WORKING_WINDOW_MS = 20_000;
 
-function readJson(file: string): any {
-  try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return undefined; }
+function readJson(file: string): Record<string, unknown> | undefined {
+  try {
+    const parsed: unknown = JSON.parse(fs.readFileSync(file, "utf8"));
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : undefined;
+  } catch { return undefined; }
 }
 
 function mtime(file: string): number | undefined {
@@ -24,10 +27,14 @@ export function parseBoard(text: string): SwarmPost[] {
   const out: SwarmPost[] = [];
   for (const line of text.split(/\r?\n/)) {
     if (!line.trim()) continue;
-    let p: any;
-    try { p = JSON.parse(line); } catch { continue; }
-    if (typeof p?.seq !== "number" || typeof p?.text !== "string") continue;
-    const body = p.text as string;
+    let p: Record<string, unknown>;
+    try {
+      const parsed: unknown = JSON.parse(line);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) continue;
+      p = parsed as Record<string, unknown>;
+    } catch { continue; }
+    if (typeof p.seq !== "number" || typeof p.text !== "string") continue;
+    const body = p.text;
     out.push({
       seq: p.seq,
       agent: String(p.agent ?? "?"),
@@ -56,25 +63,31 @@ export function readSwarm(brainRoot: string, sessionId: string, now = Date.now()
   let board: SwarmPost[] = [];
   try { board = parseBoard(fs.readFileSync(path.join(dir, "board.jsonl"), "utf8")); } catch { /* noch leer */ }
   const plan = readJson(path.join(dir, "plan.json"));
-  const tasks: Record<string, string> = plan?.tasks && typeof plan.tasks === "object" ? plan.tasks : {};
-  const members: SwarmMember[] = Object.entries<any>(roster?.members ?? {}).map(([name, m]) => {
-    const conv = m?.conversation_id ? String(m.conversation_id) : undefined;
+  const tasks: Record<string, string> = plan?.tasks && typeof plan.tasks === "object" && !Array.isArray(plan.tasks)
+    ? (plan.tasks as Record<string, string>) : {};
+  const rawMembers = roster?.members && typeof roster.members === "object" && !Array.isArray(roster.members)
+    ? (roster.members as Record<string, unknown>) : {};
+  const members: SwarmMember[] = Object.entries(rawMembers).map(([name, raw]) => {
+    const m = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+    const conv = m.conversation_id ? String(m.conversation_id) : undefined;
     const lastWrite = conv ? mtime(path.join(brainRoot, conv, ".system_generated", "logs", "transcript.jsonl")) : undefined;
     const posts = board.filter((p) => p.agent === name);
+    const model = m.applied_model ?? m.model ?? m.desired_model;
     return {
       name,
-      role: String(m?.role ?? "worker"),
+      role: String(m.role ?? "worker"),
       conversationId: conv,
-      model: m?.applied_model ?? m?.model ?? m?.desired_model,
-      phase: m?.phase ? String(m.phase) : undefined,
-      killed: !!m?.killed,
-      activity: memberActivity(m ?? {}, lastWrite, now),
+      model: model ? String(model) : undefined,
+      phase: m.phase ? String(m.phase) : undefined,
+      killed: !!m.killed,
+      activity: memberActivity({ killed: !!m.killed, desired_state: m.desired_state ? String(m.desired_state) : undefined }, lastWrite, now),
       lastActiveAt: lastWrite ? new Date(lastWrite).toISOString() : undefined,
       posts: posts.length,
       done: posts.some((p) => p.done),
       task: typeof tasks[name] === "string" ? tasks[name] : undefined,
     };
   }).sort((a, b) => (a.role === "coordinator" ? -1 : b.role === "coordinator" ? 1 : a.name.localeCompare(b.name)));
+  const goal = plan?.goal && typeof plan.goal === "object" ? (plan.goal as { title?: unknown; line?: unknown }) : undefined;
   return {
     id: String(meta?.swarm_id ?? sessionId),
     title: roster?.title ? String(roster.title) : undefined,
@@ -82,9 +95,17 @@ export function readSwarm(brainRoot: string, sessionId: string, now = Date.now()
     members,
     board: board.slice(-BOARD_LIMIT),
     totalPosts: board.length,
-    goal: plan?.goal?.title ? { title: String(plan.goal.title), line: plan.goal.line ? String(plan.goal.line) : undefined } : undefined,
+    goal: goal?.title ? { title: String(goal.title), line: goal.line ? String(goal.line) : undefined } : undefined,
     threads: Array.isArray(plan?.threads)
-      ? plan.threads.map((t: any) => ({ id: String(t?.id ?? ""), title: String(t?.title ?? ""), goal: t?.goal ? String(t.goal) : undefined, tasks: Array.isArray(t?.tasks) ? t.tasks.map(String) : [] }))
+      ? plan.threads.map((rawT) => {
+        const t = (rawT && typeof rawT === "object" ? rawT : {}) as Record<string, unknown>;
+        return {
+          id: String(t.id ?? ""),
+          title: String(t.title ?? ""),
+          goal: t.goal ? String(t.goal) : undefined,
+          tasks: Array.isArray(t.tasks) ? t.tasks.map(String) : [],
+        };
+      })
       : [],
   };
 }

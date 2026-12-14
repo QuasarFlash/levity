@@ -1,10 +1,11 @@
 // Ein Chat-Tab im Editorbereich = eine agy-Sitzung.
 import * as vscode from "vscode";
-import type { ChatToHost, ConfigOption, EditorContext, HostToChat, Mention, PermissionOption, PromptExtras, SavedPrompt, SessionUpdate, SubagentModel, ToolCall, UsageGroup } from "../shared/protocol";
+import type { ChatToHost, ConfigOption, EditorContext, HostToChat, Mention, PermissionOption, PromptExtras, SavedPrompt, SessionUpdate, StudioFocus, SubagentModel, ToolCall, UsageGroup } from "../shared/protocol";
 import { commandLogMarkdown, recordCommand, type CommandEntry } from "../shared/commandLog";
 import { isSubagentModel } from "../shared/restart";
 import { webviewHtml } from "./webviewHtml";
 import { baseName, normalizeAgyPath, parseFileLink, pathKey } from "../util/paths";
+import { isSafeExternalUrl, isUncPath } from "../util/security";
 import type { DiffContentProvider } from "../editor/diff";
 import { ChangeTracker, canonicalPath, readSnapshot, restoreFile, type RecordedChange } from "../editor/changes";
 import { tr, uiLanguage } from "../l10n";
@@ -43,9 +44,11 @@ async function findFiles(query: string): Promise<Mention[]> {
 
 /** So viele Antworten mit Dateiänderungen bleiben rückgängig zu machen. */
 const MAX_CHANGE_SETS = 30;
+/** Obergrenze für Befehlsprotokoll-Einträge je Chat-Tab. */
+const MAX_COMMANDS = 250;
 
 export interface ChatPanelHost {
-  prompt(panel: ChatPanel, text: string, mentions?: Mention[], extras?: PromptExtras): Promise<void>;
+  prompt(panel: ChatPanel, text: string, mentions?: Mention[], extras?: PromptExtras): Promise<boolean | void>;
   cancel(panel: ChatPanel): void;
   setConfig(panel: ChatPanel, configId: string, value: string): Promise<void>;
   disposed(panel: ChatPanel): void;
@@ -66,6 +69,9 @@ export interface ChatPanelHost {
   queueForQuota(panel: ChatPanel, text: string, mentions?: Mention[]): void;
   cancelQuotaWait(panel: ChatPanel): void;
   openReplay(panel: ChatPanel): Promise<void>;
+  reconnect(panel: ChatPanel): Promise<void>;
+  dismissSupportBanner(): void;
+  openStudio(focus?: StudioFocus): void;
 }
 
 type PermissionResult = { outcome: { outcome: "selected"; optionId: string } | { outcome: "cancelled" } };
@@ -80,6 +86,7 @@ export class ChatPanel {
   configOptions: ConfigOption[] = [];
   private ready = false;
   private closed = false; // Fenster geschlossen: nichts mehr senden
+  get isClosed(): boolean { return this.closed; }
   private queue: HostToChat[] = [];
   private permissionSeq = 1;
   private static seq = 0;
@@ -105,7 +112,11 @@ export class ChatPanel {
     });
     this.panel.iconPath = vscode.Uri.joinPath(extensionUri, "media", "icon.png");
     this.panel.webview.html = webviewHtml(this.panel.webview, extensionUri, "chat", title);
-    this.panel.webview.onDidReceiveMessage((m: ChatToHost) => this.onMessage(m), null, this.disposables);
+    this.panel.webview.onDidReceiveMessage((m: unknown) => {
+      void this.onMessage(m as ChatToHost).catch((e) => {
+        this.post({ type: "error", message: String((e as Error)?.message ?? e) });
+      });
+    }, null, this.disposables);
     this.panel.onDidDispose(() => this.dispose(), null, this.disposables);
   }
 
@@ -129,10 +140,14 @@ export class ChatPanel {
 
   onUpdate(update: SessionUpdate): void {
     if (update.sessionUpdate === "config_option_update") {
-      this.configOptions = (update as any).configOptions ?? this.configOptions;
+      const next = (update as { configOptions?: ConfigOption[] }).configOptions;
+      if (Array.isArray(next)) this.configOptions = next;
     }
     if (this.busy) this.changes.observe(update); // nur eigene Antworten, nicht das Wiederladen
-    if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") recordCommand(this.commands, update as unknown as ToolCall);
+    if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") {
+      recordCommand(this.commands, update as unknown as ToolCall);
+      while (this.commands.size > MAX_COMMANDS) this.commands.delete(this.commands.keys().next().value!);
+    }
     this.post({ type: "update", update });
   }
 
@@ -161,7 +176,7 @@ export class ChatPanel {
       .slice(0, 5); // bei vielen Dateien reicht die Karte im Chat
     for (const r of recs) {
       await this.host.diff.showApplied(r.file, r.before as string | null, r.after as string, this.panel.viewColumn,
-        () => this.undoChanges(setId, [r.file]));
+        () => this.undoChanges(setId, [r.file]), this.uid);
     }
   }
 
@@ -281,6 +296,7 @@ export class ChatPanel {
   }
 
   private async onMessage(m: ChatToHost): Promise<void> {
+    if (!m || typeof m !== "object" || typeof m.type !== "string") return;
     switch (m.type) {
       case "ready":
         this.ready = true;
@@ -312,6 +328,18 @@ export class ChatPanel {
         break;
       case "showCommandLog":
         await this.showCommandLog();
+        break;
+      case "reconnect":
+        await this.host.reconnect(this);
+        break;
+      case "dismissSupport":
+        this.host.dismissSupportBanner();
+        break;
+      case "openSponsor":
+        await vscode.commands.executeCommand("levity.sponsor");
+        break;
+      case "openStudio":
+        this.host.openStudio(m.focus);
         break;
       case "runCommand":
         switch (m.command) {
@@ -360,7 +388,7 @@ export class ChatPanel {
         await this.openLink(m.href);
         break;
       case "openUrl":
-        if (/^https:\/\//.test(m.url)) await vscode.env.openExternal(vscode.Uri.parse(m.url));
+        if (isSafeExternalUrl(m.url)) await vscode.env.openExternal(vscode.Uri.parse(m.url));
         break;
       case "copy":
         await vscode.env.clipboard.writeText(m.text);
@@ -383,11 +411,21 @@ export class ChatPanel {
   openLinkPublic(href: string): Promise<void> { return this.openLink(href); }
 
   private async openLink(href: string): Promise<void> {
-    if (/^https?:/i.test(href)) {
-      await vscode.env.openExternal(vscode.Uri.parse(href));
+    if (typeof href !== "string" || !href.trim()) return;
+    if (/^[a-z][a-z0-9+.-]*:/i.test(href) && !/^file:/i.test(href)) {
+      if (isSafeExternalUrl(href)) await vscode.env.openExternal(vscode.Uri.parse(href));
+      else void vscode.window.showWarningMessage(tr("Blocked unsafe link: {0}", href));
+      return;
+    }
+    if (isUncPath(href)) {
+      void vscode.window.showWarningMessage(tr("Blocked network path: {0}", href));
       return;
     }
     const { path, line } = parseFileLink(href);
+    if (isUncPath(path)) {
+      void vscode.window.showWarningMessage(tr("Blocked network path: {0}", path));
+      return;
+    }
     try {
       const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(path));
       const editor = await vscode.window.showTextDocument(doc, { viewColumn: vscode.ViewColumn.Beside, preview: true });
@@ -404,7 +442,10 @@ export class ChatPanel {
   private dispose(): void {
     this.closed = true;
     // Abmelden beim Host darf nie ausfallen – sonst bleibt ein totes Panel zurück, an das weiter gesendet wird
-    try { this.cancelPendingPermissions(); }
+    try {
+      this.cancelPendingPermissions();
+      this.host.diff.clearOwner(this.uid);
+    }
     finally {
       this.host.disposed(this);
       for (const d of this.disposables) d.dispose();

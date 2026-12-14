@@ -3,12 +3,31 @@ import * as vscode from "vscode";
 import fs from "node:fs";
 import path from "node:path";
 import type { HostToStudio, StudioAgent, StudioFocus, StudioToHost, TeamLiveInfo, TeamPreset, ThemeMessage } from "../shared/protocol";
-import { agentDir, agentFileContent, listAgentResources, listStudioAgents, validateAgent } from "../agents/studio";
+import { agentDir, agentFileContent, listAgentResources, listStudioAgents, mcpDefinitions, mcpRef, validateAgent } from "../agents/studio";
+import { insideRoot, isUncPath } from "../util/security";
 import { webviewHtml } from "./webviewHtml";
 import { tr, uiLanguage } from "../l10n";
 
 export const TEAMS_KEY = "levity.teams";
 const BUILTINS = ["self", "research", "browser"];
+
+export function defaultTeams(): TeamPreset[] {
+  return [
+    {
+      id: "review", name: tr("Review squad"), members: [
+        { agent: "research", model: "flash_lite", brief: tr("Collect the context: relevant files, conventions and docs for the change.") },
+        { agent: "self", model: "pro", brief: tr("Review the change for bugs, risks and missing edge cases.") },
+        { agent: "self", model: "flash", brief: tr("Check the tests: what is covered, what is missing, and run them.") },
+      ],
+    },
+    {
+      id: "research", name: tr("Research team"), members: [
+        { agent: "research", model: "flash", brief: tr("Research the question on the web and in the docs; cite sources.") },
+        { agent: "research", model: "flash_lite", brief: tr("Search this codebase for everything related to the question.") },
+      ],
+    },
+  ];
+}
 
 export const DEFAULT_TEAMS: TeamPreset[] = [
   {
@@ -45,12 +64,20 @@ export class StudioPanel {
   private static current?: StudioPanel;
   readonly panel: vscode.WebviewPanel;
   private ready = false;
+  private closed = false;
   private pendingFocus?: StudioFocus;
+  private readonly disposables: vscode.Disposable[] = [];
 
   /** Live-Stand an ein offenes Studio schicken. */
   static live(lives: TeamLiveInfo[]): void {
     const cur = StudioPanel.current;
     if (cur?.ready) cur.post({ type: "teamLive", lives });
+  }
+
+  /** Akzentfarbe live an ein offenes Studio senden. */
+  static broadcastTheme(theme: ThemeMessage): void {
+    const cur = StudioPanel.current;
+    if (cur?.ready) cur.post(theme);
   }
 
   static show(extensionUri: vscode.Uri, deps: StudioDeps, focus?: StudioFocus): void {
@@ -72,15 +99,22 @@ export class StudioPanel {
     });
     this.panel.iconPath = vscode.Uri.joinPath(extensionUri, "media", "icon.png");
     this.panel.webview.html = webviewHtml(this.panel.webview, extensionUri, "studio", "Levity – Agent Studio");
-    this.panel.webview.onDidReceiveMessage((m: StudioToHost) => this.onMessage(m));
-    this.panel.onDidChangeViewState(() => { if (this.panel.visible) this.pushState(); });
-    this.panel.onDidDispose(() => { StudioPanel.current = undefined; });
+    this.panel.webview.onDidReceiveMessage((m: unknown) => void this.onMessage(m as StudioToHost), null, this.disposables);
+    this.panel.onDidChangeViewState(() => { if (this.panel.visible) this.pushState(); }, null, this.disposables);
+    this.panel.onDidDispose(() => {
+      this.closed = true;
+      StudioPanel.current = undefined;
+      for (const d of this.disposables) d.dispose();
+    }, null, this.disposables);
   }
 
-  private post(m: HostToStudio): void { void this.panel.webview.postMessage(m); }
+  private post(m: HostToStudio): void {
+    if (this.closed) return;
+    try { void this.panel.webview.postMessage(m).then(undefined, () => {}); } catch { /* geschlossen */ }
+  }
 
   private teams(): TeamPreset[] {
-    return this.deps.context.globalState.get<TeamPreset[]>(TEAMS_KEY) ?? DEFAULT_TEAMS;
+    return this.deps.context.globalState.get<TeamPreset[]>(TEAMS_KEY) ?? defaultTeams();
   }
 
   private pushState(): void {
@@ -88,7 +122,22 @@ export class StudioPanel {
     this.post({ type: "state", agents: listStudioAgents(ws), teams: this.teams(), builtins: BUILTINS, resources: listAgentResources(ws) });
   }
 
+  private allowedAgentRoots(): string[] {
+    const ws = this.deps.workspace();
+    const roots = [agentDir("global", ws), agentDir("workspace", ws)];
+    for (const f of vscode.workspace.workspaceFolders ?? []) {
+      roots.push(agentDir("workspace", f.uri.fsPath));
+    }
+    return [...new Set(roots.filter((r): r is string => !!r))];
+  }
+
+  private isAllowedAgentFile(file: string): boolean {
+    if (!file || isUncPath(file)) return false;
+    return this.allowedAgentRoots().some((root) => insideRoot(root, file));
+  }
+
   private async onMessage(m: StudioToHost): Promise<void> {
+    if (!m || typeof m !== "object" || typeof m.type !== "string") return;
     try {
       switch (m.type) {
         case "ready":
@@ -99,48 +148,91 @@ export class StudioPanel {
           this.post({ type: "teamLive", lives: this.deps.lives() });
           if (this.pendingFocus) { this.post({ type: "focus", focus: this.pendingFocus }); this.pendingFocus = undefined; }
           break;
-        case "saveAgent": this.saveAgent(m.agent, m.previousPath); break;
-        case "deleteAgent": await this.deleteAgent(m.path, m.name); break;
-        case "openFile": await vscode.window.showTextDocument(vscode.Uri.file(m.path), { preview: false, viewColumn: vscode.ViewColumn.Beside }); break;
-        case "tryAgent": await this.deps.tryAgent(m.name); break;
+        case "saveAgent": await this.saveAgent(m.agent, m.previousPath); break;
+        case "deleteAgent":
+          if (typeof m.path === "string" && typeof m.name === "string") await this.deleteAgent(m.path, m.name);
+          break;
+        case "openFile":
+          if (typeof m.path === "string" && !isUncPath(m.path)) {
+            await vscode.window.showTextDocument(vscode.Uri.file(m.path), { preview: false, viewColumn: vscode.ViewColumn.Beside });
+          }
+          break;
+        case "tryAgent":
+          if (typeof m.name === "string") await this.deps.tryAgent(m.name);
+          break;
         case "saveTeams":
+          if (!Array.isArray(m.teams)) break;
           await this.deps.context.globalState.update(TEAMS_KEY, m.teams);
           this.deps.onChange();
           this.pushState();
           break;
         case "runTeam": {
+          if (typeof m.teamId !== "string" || typeof m.task !== "string") break;
           const team = this.teams().find((t) => t.id === m.teamId);
           if (team && m.task.trim()) await this.deps.runTeam(team, m.task);
           break;
         }
-        case "openChat": await this.deps.openChat(m.sessionId, m.title); break;
-        case "openAgentMap": this.deps.openAgentMap(m.sessionId); break;
-        case "dismissLive": this.deps.dismissLive(m.teamId); break;
+        case "openChat":
+          if (typeof m.sessionId === "string") await this.deps.openChat(m.sessionId, String(m.title ?? ""));
+          break;
+        case "openAgentMap":
+          if (typeof m.sessionId === "string") this.deps.openAgentMap(m.sessionId);
+          break;
+        case "dismissLive":
+          if (typeof m.teamId === "string") this.deps.dismissLive(m.teamId);
+          break;
       }
     } catch (e) {
       this.post({ type: "error", message: String((e as Error)?.message ?? e) });
     }
   }
 
-  private saveAgent(agent: StudioAgent, previousPath?: string): void {
+  private async saveAgent(agent: StudioAgent, previousPath?: string): Promise<void> {
     const problem = validateAgent(agent);
     if (problem) { this.post({ type: "error", message: tr(problem) }); return; }
-    const dir = agentDir(agent.scope, this.deps.workspace());
+    const ws = this.deps.workspace();
+    const dir = agentDir(agent.scope, ws);
     if (!dir) { this.post({ type: "error", message: tr("Open a folder to save agents in the workspace.") }); return; }
+    // Warnung vor dem Schreiben von Klartext-MCP-Secrets in eine Projekt-Agentendatei (.agents/agents/*.md)
+    if (agent.scope === "workspace" && agent.mcpServers?.length) {
+      const cfg = mcpDefinitions(ws);
+      const secretServers = agent.mcpServers
+        .filter((s) => s.secrets || (cfg[s.name] && mcpRef(s.name, cfg[s.name]).secrets))
+        .map((s) => s.name);
+      if (secretServers.length) {
+        const cont = tr("Save anyway");
+        const detail = tr(
+          "The assigned MCP servers ({0}) contain headers or environment variables that agy stores inside the workspace agent file. Avoid committing secrets to Git, or save this agent globally instead.",
+          secretServers.join(", "),
+        );
+        const answer = await vscode.window.showWarningMessage(
+          tr("Save workspace agent \"{0}\" with MCP credentials?", agent.name),
+          { modal: true, detail },
+          cont,
+        );
+        if (answer !== cont) return;
+      }
+    }
+    const validPrev = previousPath && this.isAllowedAgentFile(previousPath) ? previousPath : undefined;
     // Bestehende Datei behalten, solange Name und Ort gleich bleiben (auch die Ordnerform <name>/agent.md)
-    const same = previousPath && path.dirname(previousPath).startsWith(dir) &&
-      (path.basename(previousPath, ".md") === agent.name || (path.basename(previousPath) === "agent.md" && path.basename(path.dirname(previousPath)) === agent.name));
-    const target = same ? previousPath! : path.join(dir, `${agent.name}.md`);
+    const same = !!validPrev && insideRoot(dir, validPrev) &&
+      (path.basename(validPrev, ".md") === agent.name || (path.basename(validPrev) === "agent.md" && path.basename(path.dirname(validPrev)) === agent.name));
+    const target = same ? validPrev : path.join(dir, `${agent.name}.md`);
+    if (!insideRoot(dir, target)) { this.post({ type: "error", message: tr("Invalid path.") }); return; }
     if (!same && fs.existsSync(target)) { this.post({ type: "error", message: tr("An agent named \"{0}\" already exists there.", agent.name) }); return; }
     fs.mkdirSync(path.dirname(target), { recursive: true });
-    fs.writeFileSync(target, agentFileContent(agent, target, previousPath, this.deps.workspace()), "utf8");
-    if (previousPath && !same && fs.existsSync(previousPath)) fs.unlinkSync(previousPath); // umbenannt oder verschoben
+    fs.writeFileSync(target, agentFileContent(agent, target, validPrev, ws), "utf8");
+    if (validPrev && !same && fs.existsSync(validPrev)) fs.unlinkSync(validPrev); // umbenannt oder verschoben
     this.post({ type: "saved", path: target });
     this.deps.onChange();
     this.pushState();
   }
 
   private async deleteAgent(file: string, name: string): Promise<void> {
+    if (!this.isAllowedAgentFile(file)) {
+      this.post({ type: "error", message: tr("Invalid path.") });
+      return;
+    }
     const ok = tr("Delete");
     if (await vscode.window.showWarningMessage(tr("Delete the agent \"{0}\"?", name), { modal: true, detail: file }, ok) !== ok) return;
     fs.unlinkSync(file);

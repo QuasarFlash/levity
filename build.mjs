@@ -26,6 +26,7 @@ const options = replay ? {
   format: "cjs",
   target: "node20",
   external: ["vscode"],
+  minify: !watch,
   sourcemap: true,
   logLevel: "info",
 };

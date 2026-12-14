@@ -99,3 +99,6 @@ html, body, #root { height: 100%; margin: 0; overflow: hidden; }
 .map-unavailable { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 32px; text-align: center; }
 .map-unavailable h2 { margin: 0; font-size: 15px; }
 .map-unavailable p { max-width: 460px; }
+
+button.map-msg { width: 100%; border: none; background: none; font: inherit; color: inherit; text-align: left; }
+button.map-msg:focus-visible { outline: 2px solid var(--lv-accent); outline-offset: -2px; border-radius: 4px; }

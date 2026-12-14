@@ -1,12 +1,16 @@
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { agentSupport, BRAIN_TESTED_VERSION, checkLayout, versionStatus } from "../src/agents/brainCompat";
 
+const tmpDirs: string[] = [];
+after(() => { for (const d of tmpDirs) fs.rmSync(d, { recursive: true, force: true }); });
+
 function brain(files: Record<string, string>): string {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "levity-brain-"));
+  tmpDirs.push(root);
   for (const [rel, content] of Object.entries(files)) {
     const p = path.join(root, "s1", ".system_generated", rel);
     fs.mkdirSync(path.dirname(p), { recursive: true });

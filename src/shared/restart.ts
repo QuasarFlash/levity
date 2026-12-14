@@ -23,15 +23,21 @@ export interface RestartRequest {
 export function buildRestartPrompt(r: RestartRequest): string {
   const args = [`TypeName ${JSON.stringify(r.typeName)}`, `Role ${JSON.stringify(r.role)}`, `Model "${r.model}"`];
   if (r.workspace && r.workspace !== "inherit") args.push(`Workspace ${JSON.stringify(r.workspace)}`);
+  // Delimiter eindeutig wählen, falls der Brief selbst "LEVITY_BRIEF>>>" enthält
+  let tag = "LEVITY_BRIEF";
+  let suffix = 1;
+  while (r.brief.includes(`${tag}>>>`) || r.brief.includes(`<<<${tag}`)) {
+    tag = `LEVITY_BRIEF_${suffix++}`;
+  }
   return [
     `[Levity] Restart subagent ${JSON.stringify(r.role)} with model ${r.model}.`,
     "This is an automated request from the Levity extension on behalf of the user. Do exactly this:",
     `1. Call manage_subagents with Action "kill" and ConversationIds [${JSON.stringify(r.id)}].`,
     `2. Call invoke_subagent with ${args.join(", ")} and Prompt set to the exact text between the markers below (without the markers).`,
     "3. Then carry on with that subagent as you normally would. Do not start anything else.",
-    "<<<LEVITY_BRIEF",
+    `<<<${tag}`,
     r.brief,
-    "LEVITY_BRIEF>>>",
+    `${tag}>>>`,
   ].join("\n");
 }
 
@@ -54,7 +60,7 @@ export interface PendingRestart {
 export function findReplacement(nodes: AgentNode[], p: PendingRestart, taken: Set<string> = new Set()): AgentNode | undefined {
   return nodes.find((n) =>
     n.id !== p.oldId && !taken.has(n.id) && n.parentId === p.parentId && n.role === p.role && n.typeName === p.typeName &&
-    (!n.startedAt || Date.parse(n.startedAt) >= p.since - 2000));
+    !!n.startedAt && Date.parse(n.startedAt) >= p.since - 2000);
 }
 
 /** Darf dieser Knoten neu gestartet werden? (nur direkte Kinder des Hauptagenten, nicht beendet/ersetzt) */

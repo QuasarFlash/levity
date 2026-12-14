@@ -5,12 +5,11 @@ import { locateAgy, versionAtLeast, type AgyLocation } from "../agy/locator";
 import { fetchUsage } from "../agy/usage";
 import { ChatPanel, type ChatPanelHost } from "../views/chatPanel";
 import { DiffContentProvider } from "../editor/diff";
-import type { CatalogPlugin, CatalogTab, CustomKind, HostToCatalog, SkillInfo } from "../shared/protocol";
+import type { CatalogTab, SkillInfo } from "../shared/protocol";
 import type { AccountInfo, AuthMethodInfo, SetupJobState } from "../shared/protocol";
 import type { AgentNode, AgyStatus, ConfigOption, EditorContext, Mention, PromptExtras, SavedPrompt, SessionListItem, SidebarState, SubagentModel, ToolsState, UsageGroup } from "../shared/protocol";
 import { accentColors } from "../shared/theme";
-import { mcpAddArgs, readMcpServers, readPlugins, readSchedules, runAgy } from "../agy/tools";
-import { installSkills, listSkills, skillRoot } from "../agy/skills";
+import { packAgentPayload } from "../shared/agentPayload";
 import { EditorContextTracker } from "../editor/context";
 import { contextTextBlocks } from "../shared/contextText";
 import { buildRestartPrompt, canRestart, findReplacement, type PendingRestart } from "../shared/restart";
@@ -21,15 +20,21 @@ import { BrainReader } from "../agents/brain";
 import { AgentDefinitions } from "../agents/definitions";
 import { AgentWatcher } from "../agents/watcher";
 import { AgentMapPanel } from "../views/agentMapPanel";
-import { CatalogPanel } from "../views/catalogPanel";
-import { RECOMMENDED_MCP, fetchPluginCatalog, mcpCatalogArgs, pluginInstallArgs } from "../agy/catalog";
+import { ToolsCatalogService } from "./toolsService";
+import { RemoteControlService } from "./remoteService";
+import { PromptLibraryService } from "./promptsService";
+import { demoReplayData } from "../agents/demoReplay";
+import { WhatsNewPanel } from "../views/whatsNewPanel";
 
 const TITLES_KEY = "levity.customTitles";
 const AUTH_METHOD_KEY = "levity.authMethod";
 const TIER_KEY = "levity.tier";
-const PROMPTS_KEY = "levity.savedPrompts";
+const SUPPORT_DISMISSED_KEY = "levity.supportDismissed";
+const SUBAGENT_RUNS_KEY = "levity.subagentRunsCount";
+const SPLASH_SHOWN_KEY = "levity.splashShown";
 const NOTIFY_AFTER_MS = 15_000;
 import { pathKey } from "../util/paths";
+import { ProjectPanel } from "../views/projectPanel";
 import { checkModelQuota } from "../shared/quota";
 import { provisionalTitle } from "../shared/title";
 import { issueUrl } from "../util/issue";
@@ -42,12 +47,10 @@ import { AgentMarks, fixPrompt } from "../editor/agentMarks";
 import type { RecordedChange } from "../editor/changes";
 import { buildReplay } from "../agents/replay";
 import { ReplayPanel } from "../views/replayPanel";
-import { DEFAULT_TEAMS, StudioPanel, TEAMS_KEY } from "../views/studioPanel";
+import { defaultTeams, StudioPanel, TEAMS_KEY } from "../views/studioPanel";
 import { listStudioAgents, teamPrompt } from "../agents/studio";
-import { searchSessions, type SearchHit } from "./search";
-import { daemonPid, parseRemoteStatus, runRemote } from "../agy/remote";
+import { searchSessionsAsync, type SearchHit } from "./search";
 import { eligibilityIssue } from "../shared/eligibility";
-import { REMOTE_CONTROL_URL } from "../shared/links";
 import type { RemoteControlInfo, StudioFocus, StudioSummary, TeamLiveInfo, TeamPreset, WatchAlert } from "../shared/protocol";
 import { matchTeamRun, withIds } from "../shared/team";
 import { tr, uiLanguage } from "../l10n";
@@ -88,35 +91,46 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
   private agyChecked = false;
   private usageTimer?: NodeJS.Timeout;
   private readonly brain = new BrainReader();
-  private readonly agentDefs = new AgentDefinitions(() => this.workspaceCwd);
+  private readonly agentDefs = new AgentDefinitions(() => this.workspaceFolders);
   private watchers = new Map<string, AgentWatcher>();
   private agentMaps = new Map<string, AgentMapPanel>();
   private restarts = new Map<string, PendingRestart[]>(); // je Sitzung: angefragte Neustarts
   private replaced = new Map<string, Map<string, { id: string; model: string }>>(); // je Sitzung: alt → neu
   private readonly changed = new vscode.EventEmitter<void>();
+  private readonly agentsChanged = new vscode.EventEmitter<void>();
   /** Gestartete Teams (je Vorlage der letzte Lauf) für die Live-Ansicht im Studio. */
   private teamRuns = new Map<string, { team: TeamPreset; sessionId: string; startedAt: string }>();
   private lastLive = "";
   readonly onDidChange = this.changed.event;
+  readonly onDidChangeAgents = this.agentsChanged.event;
+  private resolveInFlight?: Promise<AgyLocation | undefined>;
+  private usageInFlight?: Promise<void>;
+  private cancelTimers = new Map<ChatPanel, NodeJS.Timeout>();
   /** Eigene Agenten und Team-Vorlagen (für Seitenleiste und Projektansicht); bei Dateiänderungen neu gelesen. */
   private studioCache?: StudioSummary;
   private readonly studioChanged = new vscode.EventEmitter<void>();
   readonly onDidChangeStudio = this.studioChanged.event;
   private readonly editorCtx = new EditorContextTracker();
-  private tools?: ToolsState;
   private timers = new Set<NodeJS.Timeout>();
   private readonly meter: TurnMeter;
   private readonly quotaQueue: QuotaQueue;
   private watchdogs = new Map<string, Watchdog>();
   readonly marks: AgentMarks;
-  private remote?: RemoteControlInfo;
+  private readonly promptsService: PromptLibraryService;
+  private readonly toolsService: ToolsCatalogService;
+  private readonly remoteService: RemoteControlService;
+  private countedSubagentSessions = new Set<string>();
+  private supportPromptShownThisRun = false;
 
   constructor(
     private readonly context: vscode.ExtensionContext,
     private readonly output: vscode.LogOutputChannel,
   ) {
-    this.usageTimer = setInterval(() => void this.refreshUsage(), USAGE_INTERVAL_MS);
+    this.usageTimer = setInterval(() => {
+      if (this.agy && !this.needsLogin) void this.refreshUsage();
+    }, USAGE_INTERVAL_MS);
     this.changed.event(() => this.pushTeamLive());
+    this.agentsChanged.event(() => this.pushTeamLive());
     this.meter = new TurnMeter({
       freshUsage: () => this.freshUsage(),
       nodes: (id) => this.watchers.get(id)?.current ?? [],
@@ -132,6 +146,27 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
       this.notify(panel, tr("Quota is back – Levity sent your message in \"{0}\".", panel.title));
     });
     this.marks = new AgentMarks(context.extensionUri);
+    this.promptsService = new PromptLibraryService(context, (list) => {
+      for (const p of this.panels) p.post({ type: "prompts", list });
+    });
+    this.toolsService = new ToolsCatalogService({
+      extensionUri: context.extensionUri,
+      output,
+      resolveAgy: (force) => this.resolveAgy(force),
+      workspaceCwd: () => this.workspaceCwd,
+      workspaceFolders: () => this.workspaceFolders,
+      accent: () => this.accent(),
+      onChange: () => this.changed.fire(),
+      onDidChange: this.onDidChange,
+    });
+    this.remoteService = new RemoteControlService({
+      resolveAgy: (force) => this.resolveAgy(force),
+      currentAgy: () => this.agy,
+      needsLogin: () => this.needsLogin,
+      brainRoot: () => this.brain.root,
+      output,
+      onChange: () => this.changed.fire(),
+    });
     this.tier = context.globalState.get<string>(TIER_KEY);
     context.subscriptions.push(vscode.window.onDidCloseTerminal((t) => {
       if (t !== this.setupTerminal) return;
@@ -156,7 +191,10 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
       const theme = { type: "theme" as const, ...this.accent() };
       for (const p of this.panels) p.post(theme);
       for (const m of this.agentMaps.values()) m.post(theme);
-      this.catalogPanel?.post(theme);
+      this.toolsService.broadcastTheme(theme);
+      StudioPanel.broadcastTheme(theme);
+      ProjectPanel.broadcastTheme(theme);
+      ReplayPanel.broadcastTheme(theme);
       this.themeListeners.forEach((fn) => fn());
     }));
   }
@@ -178,39 +216,11 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
     return accentColors(vscode.workspace.getConfiguration("levity").get<string>("accent"));
   }
 
-  // ---------------- Prompt-Bibliothek ----------------
+  // ---------------- Prompt-Bibliothek (delegiert an PromptLibraryService) ----------------
 
-  savedPrompts(): SavedPrompt[] {
-    return this.context.globalState.get<SavedPrompt[]>(PROMPTS_KEY, []);
-  }
-
-  private async storePrompts(list: SavedPrompt[]): Promise<void> {
-    await this.context.globalState.update(PROMPTS_KEY, list);
-    for (const p of this.panels) p.post({ type: "prompts", list });
-  }
-
-  async savePrompt(text: string): Promise<void> {
-    const body = text.trim();
-    if (!body) return;
-    const name = await vscode.window.showInputBox({
-      title: tr("Save prompt"),
-      prompt: tr("Name for the saved prompt"),
-      value: body.split(/\r?\n/)[0].slice(0, 40),
-      validateInput: (v) => v.trim() ? undefined : tr("Please enter a name."),
-    });
-    if (!name?.trim()) return;
-    const list = this.savedPrompts().filter((p) => p.name !== name.trim());
-    await this.storePrompts([...list, { id: `p${Date.now().toString(36)}`, name: name.trim(), text: body }].sort((a, b) => a.name.localeCompare(b.name)));
-  }
-
-  async deletePrompt(id: string): Promise<void> {
-    const list = this.savedPrompts();
-    const hit = list.find((p) => p.id === id);
-    if (!hit) return;
-    const ok = tr("Delete");
-    if (await vscode.window.showWarningMessage(tr("Delete the saved prompt \"{0}\"?", hit.name), { modal: true }, ok) !== ok) return;
-    await this.storePrompts(list.filter((p) => p.id !== id));
-  }
+  savedPrompts(): SavedPrompt[] { return this.promptsService.list(); }
+  savePrompt(text: string): Promise<void> { return this.promptsService.save(text); }
+  deletePrompt(id: string): Promise<void> { return this.promptsService.remove(id); }
 
   // ---------------- Benachrichtigungen ----------------
 
@@ -220,233 +230,43 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
     void vscode.window.showInformationMessage(message, open).then((a) => { if (a === open) panel.reveal(); });
   }
 
-  // ---------------- MCP-Server, Plugins, Zeitpläne ----------------
+  // ---------------- Startanimation (nur beim echten Erststart) & Aha-Moment-Support ----------------
 
-  async refreshTools(): Promise<void> {
-    const agy = await this.resolveAgy();
-    const base: ToolsState = { mcp: readMcpServers(), schedules: readSchedules(), plugins: this.tools?.plugins ?? [], skills: listSkills(this.workspaceCwd) };
-    if (agy) {
-      try { base.plugins = await readPlugins(agy.path); base.pluginsError = undefined; }
-      catch (e) { base.pluginsError = errorText(e); }
-    }
-    this.tools = base;
-    this.changed.fire();
+  shouldShowSplash(): boolean {
+    if (!vscode.workspace.getConfiguration("levity").get<boolean>("startAnimation", true)) return false;
+    if (this.context.globalState.get<boolean>(SPLASH_SHOWN_KEY, false)) return false;
+    void this.context.globalState.update(SPLASH_SHOWN_KEY, true);
+    return true;
   }
 
-  /** Einen agy-CLI-Befehl für die Werkzeugliste ausführen, Fehler anzeigen, danach neu laden. */
-  private async toolCommand(label: string, args: string[], quiet = false): Promise<{ ok: boolean; message: string }> {
-    const agy = await this.resolveAgy();
-    if (!agy) return { ok: false, message: tr("agy was not found.") };
-    this.tools = { ...(this.tools ?? { mcp: [], plugins: [], schedules: [] }), busy: label };
-    this.changed.fire();
-    let res: { ok: boolean; message: string };
-    try {
-      const out = await runAgy(agy.path, args, 120_000);
-      this.output.info(`agy ${args.join(" ")}: ${out.trim()}`);
-      res = { ok: true, message: out.trim() };
-    } catch (e) {
-      const msg = tr("agy {0} failed: {1}", args.slice(0, 2).join(" "), errorText(e));
-      if (!quiet) void vscode.window.showErrorMessage(msg);
-      res = { ok: false, message: msg };
-    }
-    if (this.tools) this.tools.busy = undefined;
-    await this.refreshTools();
-    return res;
+  dismissSupportBanner(): void {
+    this.supportPromptShownThisRun = true;
+    void this.context.globalState.update(SUPPORT_DISMISSED_KEY, true);
   }
 
-  // ---------------- Eigene MCP-Server, Plugins und Skills (Katalog-Reiter „Eigene hinzufügen“) ----------------
-
-  private async addCustomMcp(name: string, target: string, headers: string[], env: string[]): Promise<void> {
-    const args = mcpAddArgs(name, target, { headers, env });
-    if (!args) return this.customResult("mcp", false, tr("Check name and URL or command."));
-    if (this.tools?.mcp.some((s) => s.name === name.trim())) return this.customResult("mcp", false, tr("An MCP server named \"{0}\" already exists.", name.trim()));
-    const r = await this.toolCommand(name.trim(), args, true);
-    this.customResult("mcp", r.ok, r.ok ? tr("MCP server \"{0}\" added. New chats can use it.", name.trim()) : r.message);
+  /** Einmalige, nicht-blockierende Support-Fußzeile nach echtem Nutzen (Zero Dark Patterns). */
+  private maybeOfferSupport(panel: ChatPanel | undefined, reason: "subagents" | "watchdog" | "replay", count?: number): void {
+    if (this.supportPromptShownThisRun) return;
+    if (this.context.globalState.get<boolean>(SUPPORT_DISMISSED_KEY, false)) return;
+    const target = panel ?? this.focusedPanel();
+    if (!target || target.isClosed) return;
+    this.supportPromptShownThisRun = true;
+    target.post({ type: "supportBanner", reason, count });
   }
 
-  private async installCustomPlugin(source: string): Promise<void> {
-    const src = source.trim();
-    if (!src) return;
-    const r = await this.toolCommand(src, ["plugin", "install", src], true);
-    this.customResult("plugin", r.ok, r.ok ? tr("Plugin installed. New chats can use it.") : r.message);
-  }
+  // ---------------- MCP-Server, Plugins, Zeitpläne (delegiert an ToolsCatalogService) ----------------
 
-  private async addSkill(source: string, scope: SkillInfo["scope"]): Promise<void> {
-    const root = skillRoot(scope, this.workspaceCwd);
-    if (!root) return this.customResult("skill", false, tr("Open a folder to add skills to this project."));
-    this.tools = { ...(this.tools ?? { mcp: [], plugins: [], schedules: [] }), busy: "skill" };
-    this.changed.fire();
-    try {
-      const { added, skipped } = await installSkills(source.trim(), root);
-      const parts = [added.length ? tr("Added: {0}", added.join(", ")) : "", skipped.length ? tr("Already there (unchanged): {0}", skipped.join(", ")) : ""].filter(Boolean);
-      this.customResult("skill", added.length > 0, parts.join(" · "));
-    } catch (e) {
-      this.customResult("skill", false, tr(errorText(e)));
-    }
-    if (this.tools) this.tools.busy = undefined;
-    await this.refreshTools();
-  }
-
-  private customResult(kind: CustomKind, ok: boolean, message: string): void {
-    this.catalogPanel?.post({ type: "customResult", kind, ok, message });
-  }
-
-  private async pickFolder(purpose: "plugin" | "skill"): Promise<void> {
-    const pick = await vscode.window.showOpenDialog({ canSelectFolders: true, canSelectFiles: false, canSelectMany: false,
-      title: purpose === "plugin" ? tr("Choose the plugin folder") : tr("Choose the skill folder") });
-    if (pick?.[0]) this.catalogPanel?.post({ type: "picked", purpose, path: pick[0].fsPath });
-  }
-
-  async skillOpen(file: string): Promise<void> {
-    await vscode.window.showTextDocument(vscode.Uri.file(file), { preview: true });
-  }
-
-  async skillRemove(file: string, name: string): Promise<void> {
-    const ok = tr("Delete");
-    const dir = path.dirname(file);
-    if (await vscode.window.showWarningMessage(tr("Delete the skill \"{0}\"?", name), { modal: true, detail: dir }, ok) !== ok) return;
-    try { await vscode.workspace.fs.delete(vscode.Uri.file(dir), { recursive: true, useTrash: true }); }
-    catch (e) { void vscode.window.showErrorMessage(errorText(e)); }
-    await this.refreshTools();
-  }
-
-  mcpToggle(name: string, enable: boolean): Promise<void> {
-    return this.toolCommand(name, ["mcp", enable ? "enable" : "disable", name]).then(() => undefined);
-  }
-
-  async mcpAdd(): Promise<void> {
-    const name = await vscode.window.showInputBox({
-      title: tr("Add MCP server (1/2)"),
-      prompt: tr("Unique name, e.g. github"),
-      validateInput: (v) => /^[\w.-]+$/.test(v.trim()) ? undefined : tr("Letters, digits, dot, dash and underscore only."),
-    });
-    if (!name) return;
-    const target = await vscode.window.showInputBox({
-      title: tr("Add MCP server (2/2)"),
-      prompt: tr("Command with arguments (stdio) or URL (http)"),
-      placeHolder: "npx -y @modelcontextprotocol/server-filesystem C:/work",
-      validateInput: (v) => v.trim() ? undefined : tr("Please enter a command or URL."),
-    });
-    const args = target ? mcpAddArgs(name, target) : undefined;
-    if (args) await this.toolCommand(name, args);
-  }
-
-  // ---------------- Katalog (empfohlene/verfügbare Plugins und MCP-Server) ----------------
-
-  private catalogPanel?: CatalogPanel;
-  private catalogData: { plugins: CatalogPlugin[]; errors: string[]; loading: boolean } = { plugins: [], errors: [], loading: false };
-
-  openCatalog(tab?: CatalogTab): void {
-    if (this.catalogPanel) { this.catalogPanel.reveal(tab); return; }
-    const sub = this.onDidChange(() => this.catalogPanel?.post(this.catalogInstalled()));
-    this.catalogPanel = new CatalogPanel(this.context.extensionUri, {
-      loadCatalog: (force) => this.loadCatalog(force),
-      installPlugin: (name, marketplace) => this.installCatalogPlugin(name, marketplace),
-      addCatalogMcp: (name) => this.addCatalogMcp(name),
-      addCustomMcp: (name, target, headers, env) => this.addCustomMcp(name, target, headers, env),
-      installCustomPlugin: (source) => this.installCustomPlugin(source),
-      addSkill: (source, scope) => this.addSkill(source, scope),
-      pickFolder: (purpose) => this.pickFolder(purpose),
-      catalogSnapshot: () => [{ type: "theme", ...this.accent() }, this.catalogMessage(), this.catalogInstalled()],
-    }, tab, () => { sub.dispose(); this.catalogPanel = undefined; });
-    if (!this.tools) void this.refreshTools();
-  }
-
-  private catalogMessage(): HostToCatalog {
-    return { type: "catalog", plugins: this.catalogData.plugins, mcp: RECOMMENDED_MCP, errors: this.catalogData.errors, loading: this.catalogData.loading, workspace: this.workspaceCwd };
-  }
-
-  private catalogInstalled(): HostToCatalog {
-    return { type: "installed", plugins: (this.tools?.plugins ?? []).map((p) => p.name), mcp: (this.tools?.mcp ?? []).map((s) => s.name), busy: this.tools?.busy };
-  }
-
-  private async loadCatalog(force: boolean): Promise<void> {
-    if (!force && this.catalogData.plugins.length) { this.catalogPanel?.post(this.catalogMessage()); return; }
-    this.catalogData = { ...this.catalogData, loading: true };
-    this.catalogPanel?.post(this.catalogMessage());
-    const res = await fetchPluginCatalog(force);
-    this.catalogData = { plugins: res.plugins.length ? res.plugins : this.catalogData.plugins, errors: res.errors, loading: false };
-    for (const e of res.errors) this.output.warn(`Plugin catalog: ${e}`);
-    this.catalogPanel?.post(this.catalogMessage());
-  }
-
-  private async installCatalogPlugin(name: string, marketplace: string): Promise<void> {
-    const hit = this.catalogData.plugins.find((p) => p.name === name && p.marketplace === marketplace);
-    if (!hit) return;
-    await this.toolCommand(name, pluginInstallArgs(hit));
-  }
-
-  private async addCatalogMcp(name: string): Promise<void> {
-    const m = RECOMMENDED_MCP.find((x) => x.name === name);
-    if (!m) return;
-    if (this.tools?.mcp.some((s) => s.name === name)) {
-      void vscode.window.showInformationMessage(tr("An MCP server named \"{0}\" already exists.", name));
-      return;
-    }
-    const args = mcpCatalogArgs(m, this.workspaceCwd);
-    if (!args) { void vscode.window.showWarningMessage(tr("Open a folder first – this server works inside the workspace folder.")); return; }
-    const ok = tr("Add");
-    const detail = `agy ${args.join(" ")}${m.requires ? `\n\n${tr("Requires {0}.", m.requires)}` : ""}`;
-    if (await vscode.window.showInformationMessage(tr("Add the MCP server \"{0}\"?", m.title), { modal: true, detail }, ok) !== ok) return;
-    await this.toolCommand(name, args);
-  }
-
-  /** Für /mcp und den Befehl „MCP-Server verwalten“: Auswahlmenü statt nur Seitenleiste. */
-  async mcpPick(): Promise<void> {
-    await this.refreshTools();
-    const servers = this.tools?.mcp ?? [];
-    type Pick = vscode.QuickPickItem & { action: "add" | "sidebar" | "server" | "catalog"; name?: string; disabled?: boolean };
-    const items: Pick[] = [
-      ...servers.map<Pick>((s) => ({
-        label: `$(${s.disabled ? "circle-slash" : "pass-filled"}) ${s.name}`,
-        description: s.disabled ? tr("disabled") : tr("enabled"),
-        detail: `${s.type} · ${s.target}`,
-        action: "server", name: s.name, disabled: s.disabled,
-      })),
-      { label: "", kind: vscode.QuickPickItemKind.Separator, action: "sidebar" },
-      { label: `$(star-full) ${tr("Recommended MCP servers & plugins…")}`, action: "catalog" },
-      { label: `$(add) ${tr("Add MCP server…")}`, action: "add" },
-      { label: `$(layout-sidebar-left) ${tr("Plugins & schedules in the sidebar")}`, action: "sidebar" },
-    ];
-    const pick = await vscode.window.showQuickPick(items, {
-      title: tr("MCP servers"),
-      placeHolder: servers.length ? tr("Choose a server to enable, disable or remove") : tr("No MCP servers configured yet"),
-    });
-    if (!pick) return;
-    if (pick.action === "add") return this.mcpAdd();
-    if (pick.action === "catalog") return this.openCatalog("mcp");
-    if (pick.action === "sidebar") { await vscode.commands.executeCommand("levity.sidebar.focus"); return; }
-    const toggle = pick.disabled ? tr("Enable") : tr("Disable");
-    const remove = tr("Remove");
-    const what = await vscode.window.showQuickPick([toggle, remove], { title: pick.name });
-    if (what === toggle) await this.mcpToggle(pick.name!, !!pick.disabled);
-    else if (what === remove) await this.mcpRemove(pick.name!);
-  }
-
-  async mcpRemove(name: string): Promise<void> {
-    const ok = tr("Remove");
-    if (await vscode.window.showWarningMessage(tr("Remove the MCP server \"{0}\"?", name), { modal: true }, ok) !== ok) return;
-    await this.toolCommand(name, ["mcp", "remove", name]);
-  }
-
-  pluginToggle(name: string, enable: boolean): Promise<void> {
-    return this.toolCommand(name, ["plugin", enable ? "enable" : "disable", name]).then(() => undefined);
-  }
-
-  async pluginInstall(): Promise<void> {
-    const target = await vscode.window.showInputBox({
-      title: tr("Install plugin"),
-      prompt: tr("Plugin folder or marketplace ID"),
-      placeHolder: "antigravity-plugins-official/plugin/<name>",
-    });
-    if (target?.trim()) await this.toolCommand(target.trim(), ["plugin", "install", target.trim()]);
-  }
-
-  async pluginRemove(name: string): Promise<void> {
-    const ok = tr("Uninstall");
-    if (await vscode.window.showWarningMessage(tr("Uninstall the plugin \"{0}\"?", name), { modal: true }, ok) !== ok) return;
-    await this.toolCommand(name, ["plugin", "uninstall", name]);
-  }
+  refreshTools(): Promise<void> { return this.toolsService.refreshTools(); }
+  skillOpen(file: string): Promise<void> { return this.toolsService.skillOpen(file); }
+  skillRemove(file: string, name: string): Promise<void> { return this.toolsService.skillRemove(file, name); }
+  mcpToggle(name: string, enable: boolean): Promise<void> { return this.toolsService.mcpToggle(name, enable); }
+  mcpAdd(): Promise<void> { return this.toolsService.mcpAdd(); }
+  openCatalog(tab?: CatalogTab): void { this.toolsService.openCatalog(tab); }
+  mcpPick(): Promise<void> { return this.toolsService.mcpPick(); }
+  mcpRemove(name: string): Promise<void> { return this.toolsService.mcpRemove(name); }
+  pluginToggle(name: string, enable: boolean): Promise<void> { return this.toolsService.pluginToggle(name, enable); }
+  pluginInstall(): Promise<void> { return this.toolsService.pluginInstall(); }
+  pluginRemove(name: string): Promise<void> { return this.toolsService.pluginRemove(name); }
 
   /** Neuer Zeitplan: agy's eigener Befehl /schedule führt durch die Einrichtung. */
   async scheduleNew(): Promise<void> {
@@ -454,18 +274,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
     panel.insertText("/schedule ");
   }
 
-  async scheduleRemove(id: string, name: string): Promise<void> {
-    const hit = this.tools?.schedules.find((s) => s.id === id);
-    if (!hit) return;
-    const ok = tr("Delete");
-    if (await vscode.window.showWarningMessage(tr("Delete the schedule \"{0}\"?", name), { modal: true, detail: hit.path }, ok) !== ok) return;
-    try {
-      await vscode.workspace.fs.delete(vscode.Uri.file(hit.path.replace(/[\\/]sidecar\.json$/, "")), { recursive: true, useTrash: true });
-    } catch (e) {
-      void vscode.window.showErrorMessage(errorText(e));
-    }
-    await this.refreshTools();
-  }
+  scheduleRemove(id: string, name: string): Promise<void> { return this.toolsService.scheduleRemove(id, name); }
 
   // ---------------- Was ist neu ----------------
 
@@ -491,26 +300,78 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
   }
 
   async showWhatsNew(): Promise<void> {
-    const uri = vscode.Uri.joinPath(this.context.extensionUri, "CHANGELOG.md");
-    await vscode.commands.executeCommand("markdown.showPreview", uri);
+    WhatsNewPanel.show({
+      extensionUri: this.context.extensionUri,
+      version: this.version,
+      accent: () => this.accent(),
+      openStudio: () => this.openStudio(),
+      openCatalog: () => this.openCatalog(),
+      openProject: () => {
+        const ws = this.workspaceFolder;
+        if (ws) this.openProjectPage(ws);
+        else void vscode.window.showInformationMessage(tr("Open a folder first."));
+      },
+      openDemoReplay: () => this.previewDemoReplay(),
+      openChangelog: async () => {
+        const uri = vscode.Uri.joinPath(this.context.extensionUri, "CHANGELOG.md");
+        await vscode.commands.executeCommand("markdown.showPreview", uri);
+      },
+      openSponsor: async () => {
+        await vscode.commands.executeCommand("levity.sponsor");
+      },
+    });
+  }
+
+  /** 1-Klick-Neuverbindung nach agy-Prozessabbruch. */
+  async reconnect(panel: ChatPanel): Promise<void> {
+    this.conn?.dispose();
+    this.conn = undefined;
+    try {
+      await this.connection();
+      panel.post({ type: "hint", message: tr("Reconnected to agy.") });
+      this.changed.fire();
+    } catch (e) {
+      panel.post({ type: "error", message: errorText(e) });
+    }
+  }
+
+  /** Demo-Replay öffnen (funktioniert auch vor agy-Installation/Anmeldung). */
+  previewDemoReplay(): void {
+    const data = demoReplayData(uiLanguage(), this.version);
+    ReplayPanel.show(this.context.extensionUri, data, { type: "theme", ...this.accent() });
   }
 
   dispose(): void {
+    this.diff.dispose();
     this.editorCtx.dispose();
     if (this.usageTimer) clearInterval(this.usageTimer);
     if (this.setupTimer) clearInterval(this.setupTimer);
     for (const t of this.timers) clearTimeout(t);
     this.timers.clear();
+    for (const t of this.cancelTimers.values()) clearTimeout(t);
+    this.cancelTimers.clear();
     this.meter.dispose();
     this.quotaQueue.dispose();
     this.marks.dispose();
     for (const w of this.watchers.values()) w.dispose();
     this.conn?.dispose();
     this.changed.dispose();
+    this.agentsChanged.dispose();
     this.studioChanged.dispose();
   }
 
+  /** Alle geöffneten Workspace-Ordner (Multi-Root-Unterstützung). */
+  get workspaceFolders(): string[] {
+    return (vscode.workspace.workspaceFolders ?? []).map((f) => f.uri.fsPath);
+  }
+
+  /** Aktiver Workspace-Ordner (bevorzugt der Ordner des aktiven Editors, sonst der erste Root). */
   private get workspaceCwd(): string | undefined {
+    const activeUri = vscode.window.activeTextEditor?.document.uri;
+    if (activeUri) {
+      const folder = vscode.workspace.getWorkspaceFolder(activeUri);
+      if (folder) return folder.uri.fsPath;
+    }
     return vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
   }
 
@@ -522,23 +383,32 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
 
   async resolveAgy(force = false): Promise<AgyLocation | undefined> {
     if (this.agy && !force) return this.agy;
-    const configured = vscode.workspace.getConfiguration("levity").get<string>("agyPath");
-    const loc = await locateAgy(configured);
-    this.outdatedAgy = undefined;
-    if (!loc) {
-      this.agy = undefined;
-      this.agyError = tr("agy was not found. Install the Antigravity CLI or set 'levity.agyPath'.");
-    } else if (!versionAtLeast(loc.version, MIN_AGY)) {
-      this.agy = undefined;
-      this.outdatedAgy = loc;
-      this.agyError = tr("agy {0} is too old – Levity needs {1} or newer.", loc.version ?? "?", MIN_AGY);
-    } else {
-      this.agy = loc;
-      this.agyError = undefined;
-      this.output.info(`agy ${loc.version} at ${loc.path}`);
+    if (this.resolveInFlight && !force) return this.resolveInFlight;
+    const run = (async () => {
+      const configured = vscode.workspace.getConfiguration("levity").get<string>("agyPath");
+      const loc = await locateAgy(configured);
+      this.outdatedAgy = undefined;
+      if (!loc) {
+        this.agy = undefined;
+        this.agyError = tr("agy was not found. Install the Antigravity CLI or set 'levity.agyPath'.");
+      } else if (!versionAtLeast(loc.version, MIN_AGY)) {
+        this.agy = undefined;
+        this.outdatedAgy = loc;
+        this.agyError = tr("agy {0} is too old – Levity needs {1} or newer.", loc.version ?? "?", MIN_AGY);
+      } else {
+        this.agy = loc;
+        this.agyError = undefined;
+        this.output.info(`agy ${loc.version} at ${loc.path}`);
+      }
+      if (!this.agyChecked) { this.agyChecked = true; this.changed.fire(); }
+      return this.agy;
+    })();
+    this.resolveInFlight = run;
+    try {
+      return await run;
+    } finally {
+      if (this.resolveInFlight === run) this.resolveInFlight = undefined;
     }
-    if (!this.agyChecked) { this.agyChecked = true; this.changed.fire(); }
-    return this.agy;
   }
 
   private async connection(): Promise<AcpConnection> {
@@ -596,10 +466,18 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
       id, this.brain, this.agentDefs,
       () => ({ busy: panel.busy, title: panel.title }),
       (nodes) => {
-        panel.post({ type: "agents", nodes });
+        const packed = packAgentPayload(nodes);
+        panel.post({ type: "agents", nodes: packed.nodes, definitions: packed.definitions });
         this.agentMaps.get(id)?.update(nodes, panel.title);
         this.watch(panel, id, nodes);
-        this.changed.fire();
+        // Subagenten-Nutzung für einmaligen Aha-Moment-Hinweis zählen
+        if (nodes.some((n) => n.parentId !== null) && !this.countedSubagentSessions.has(id)) {
+          this.countedSubagentSessions.add(id);
+          const next = this.context.globalState.get<number>(SUBAGENT_RUNS_KEY, 0) + 1;
+          void this.context.globalState.update(SUBAGENT_RUNS_KEY, next);
+          if (next >= 10) this.maybeOfferSupport(panel, "subagents", next);
+        }
+        this.agentsChanged.fire();
       },
       (s) => this.output.debug(s),
       (nodes) => this.decorateRestarts(id, nodes),
@@ -621,6 +499,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
     for (const alert of dog.check(nodes)) {
       this.output.info(`[watchdog] ${alert.kind} ${alert.role} (${alert.agentId}): ${alert.detail}`);
       panel.post({ type: "watchAlert", alert });
+      this.maybeOfferSupport(panel, "watchdog");
       if (!vscode.window.state.focused || !panel.panel.visible) this.notify(panel, watchText(alert, panel.title));
     }
   }
@@ -701,24 +580,33 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
       panel.post({ type: "error", message: tr("The restart of \"{0}\" could not be confirmed. Check the main agent's answer.", fresh.role) });
     }, 90_000);
     this.timers.add(timer);
-    await this.prompt(panel, text);
+    const okPrompt = await this.prompt(panel, text);
+    if (!okPrompt) {
+      clearTimeout(timer);
+      this.timers.delete(timer);
+      const pending = this.restarts.get(sessionId);
+      if (pending) this.restarts.set(sessionId, pending.filter((p) => p.oldId !== fresh.id));
+    }
   }
 
   private stopWatcher(sessionId: string): void {
     this.watchers.get(sessionId)?.dispose();
     this.watchers.delete(sessionId);
     this.watchdogs.delete(sessionId);
+    this.restarts.delete(sessionId);
+    this.replaced.delete(sessionId);
   }
 
-  openAgentMap(panel: ChatPanel): void {
+  openAgentMap(panel: ChatPanel, viewColumn?: vscode.ViewColumn): void {
     const id = panel.sessionId;
     if (!id) return;
     const existing = this.agentMaps.get(id);
-    if (existing) { existing.reveal(); return; }
+    if (existing) { existing.reveal(viewColumn); return; }
     const map = new AgentMapPanel(this.context.extensionUri, panel.title,
       () => this.agentMaps.delete(id),
       (href) => void panel.openLinkPublic(href),
-      (agentId, model) => void this.restartSubagent(panel, agentId, model));
+      (agentId, model) => void this.restartSubagent(panel, agentId, model),
+      () => this.workspaceCwd);
     this.agentMaps.set(id, map);
     map.post({ type: "theme", ...this.accent() });
     { const support = this.watchers.get(id)?.currentSupport; if (support) map.post({ type: "agentSupport", support }); }
@@ -806,6 +694,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
       configOptions = await this.applyDefaults(res.sessionId, configOptions);
       const auto = await this.avoidEmptyModel(res.sessionId, configOptions);
       if (auto) configOptions = auto.configOptions;
+      if (panel.isClosed) return panel;
       this.bySession.set(res.sessionId, panel);
       panel.attachSession(res.sessionId, configOptions);
       if (auto) panel.post({ type: "hint", message: tr("{0} has no quota left – this session uses {1}.", auto.from, auto.to) });
@@ -813,7 +702,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
       this.changed.fire();
     } catch (e) {
       this.noteAuthError(e);
-      panel.post({ type: "error", message: errorText(e) });
+      if (!panel.isClosed) panel.post({ type: "error", message: errorText(e) });
     }
     return panel;
   }
@@ -866,13 +755,18 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
       const res = await conn.request<any>("session/load", {
         sessionId, cwd: remote?.cwd ? remote.cwd.replace(/^\/([A-Za-z]:)/, "$1") : (this.workspaceCwd ?? process.cwd()), mcpServers: [],
       }, 120_000);
+      if (panel.isClosed) {
+        if (this.bySession.get(sessionId) === panel) this.bySession.delete(sessionId);
+        return;
+      }
       panel.attachSession(sessionId, res?.configOptions ?? []);
       panel.post({ type: "replayDone" });
       this.startWatcher(panel);
       this.changed.fire();
     } catch (e) {
+      if (this.bySession.get(sessionId) === panel) this.bySession.delete(sessionId);
       this.noteAuthError(e);
-      panel.post({ type: "error", message: errorText(e) });
+      if (!panel.isClosed) panel.post({ type: "error", message: errorText(e) });
     }
   }
 
@@ -928,8 +822,9 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
 
   // ---------------- ChatPanelHost ----------------
 
-  async prompt(panel: ChatPanel, text: string, mentions?: Mention[], extras?: PromptExtras): Promise<void> {
-    if (!panel.sessionId) { panel.post({ type: "error", message: tr("The session is not ready yet.") }); return; }
+  async prompt(panel: ChatPanel, text: string, mentions?: Mention[], extras?: PromptExtras): Promise<boolean> {
+    if (panel.isClosed) return false;
+    if (!panel.sessionId) { panel.post({ type: "error", message: tr("The session is not ready yet.") }); return false; }
     if (panel.autoTitle && !this.customTitle(panel.sessionId)) {
       const pt = provisionalTitle(text);
       if (pt) panel.setTitle(pt);
@@ -942,6 +837,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
     panel.post({ type: "turnStart" });
     this.watchers.get(panel.sessionId)?.poke();
     this.changed.fire();
+    let ok = false;
     // Die Änderungskarte muss VOR turnEnd ankommen: Mit turnEnd schickt der Chat sofort
     // die nächste Nachricht aus der Warteschlange ab, sonst landet die Karte darunter.
     let changesShown = false;
@@ -954,6 +850,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
       const conn = await this.connection();
       const blocks = promptBlocks(text, mentions, extras, this.editorCtx.current);
       const res = await conn.request<any>("session/prompt", { sessionId: panel.sessionId, prompt: blocks });
+      ok = true;
       if (this.eligibilityError) { this.eligibilityError = undefined; this.changed.fire(); }
       showChanges();
       panel.post({ type: "turnEnd", stopReason: res?.stopReason ?? "end_turn", usage: res?.usage });
@@ -966,6 +863,8 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
       showChanges();
       panel.post({ type: "turnEnd", stopReason: "error" });
     } finally {
+      const ct = this.cancelTimers.get(panel);
+      if (ct) { clearTimeout(ct); this.cancelTimers.delete(panel); }
       showChanges();
       panel.busy = false;
       this.changed.fire();
@@ -974,12 +873,25 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
         if (receipt && vscode.workspace.getConfiguration("levity").get<boolean>("quotaReceipts", true)) panel.post({ type: "receipt", receipt });
       }, (e) => this.output.warn(`receipt: ${errorText(e)}`));
     }
+    return ok;
   }
 
   cancel(panel: ChatPanel): void {
     if (!panel.sessionId || !this.conn) return;
     panel.cancelPendingPermissions();
     this.conn.notify("session/cancel", { sessionId: panel.sessionId });
+    // Sicherheits-Timeout: bleibt session/prompt nach cancel hängen, busy nach 5 s freigeben
+    if (!this.cancelTimers.has(panel) && panel.busy) {
+      const t = setTimeout(() => {
+        this.cancelTimers.delete(panel);
+        if (!panel.busy || panel.isClosed) return;
+        this.output.warn(`[acp] session/cancel grace timeout for ${panel.sessionId}`);
+        panel.busy = false;
+        panel.post({ type: "turnEnd", stopReason: "cancelled" });
+        this.changed.fire();
+      }, 5_000);
+      this.cancelTimers.set(panel, t);
+    }
   }
 
   async setConfig(panel: ChatPanel, configId: string, value: string): Promise<void> {
@@ -995,11 +907,18 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
 
   disposed(panel: ChatPanel): void {
     this.panels.delete(panel);
+    const ct = this.cancelTimers.get(panel);
+    if (ct) { clearTimeout(ct); this.cancelTimers.delete(panel); }
     this.meter.stop(panel);
     this.quotaQueue.cancel(panel, false);
     if (panel.sessionId) {
       if (panel.busy) this.conn?.notify("session/cancel", { sessionId: panel.sessionId });
-      this.bySession.delete(panel.sessionId);
+      if (this.bySession.get(panel.sessionId) === panel) this.bySession.delete(panel.sessionId);
+      const map = this.agentMaps.get(panel.sessionId);
+      if (map) {
+        this.agentMaps.delete(panel.sessionId);
+        map.dispose();
+      }
       this.stopWatcher(panel.sessionId);
     }
     this.changed.fire();
@@ -1035,7 +954,9 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
       const data = buildReplay(this.brain.root, sessionId, {
         title: this.customTitle(sessionId) ?? title, workspace: this.workspaceCwd, locale: uiLanguage(), version: this.version,
       });
-      ReplayPanel.show(this.context.extensionUri, data, { type: "theme", ...this.accent() });
+      ReplayPanel.show(this.context.extensionUri, data, { type: "theme", ...this.accent() }, () => {
+        this.maybeOfferSupport(undefined, "replay");
+      });
     } catch (e) {
       void vscode.window.showErrorMessage(tr("Could not read the session: {0}", errorText(e)));
     }
@@ -1044,7 +965,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
   private studioDirty: () => void = () => {};
 
   teams(): TeamPreset[] {
-    return this.context.globalState.get<TeamPreset[]>(TEAMS_KEY) ?? DEFAULT_TEAMS;
+    return this.context.globalState.get<TeamPreset[]>(TEAMS_KEY) ?? defaultTeams();
   }
 
   studioSummary(): StudioSummary {
@@ -1092,12 +1013,11 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
 
   private async runTeam(team: TeamPreset, task: string): Promise<void> {
     const panel = await this.newSession();
+    if (panel.isClosed || !panel.sessionId) return;
     panel.reveal();
     panel.post({ type: "sendPrompt", text: teamPrompt(team, task) });
-    if (panel.sessionId) {
-      this.teamRuns.set(team.id, { team: { ...team, members: withIds(team.members) }, sessionId: panel.sessionId, startedAt: new Date().toISOString() });
-      this.pushTeamLive();
-    }
+    this.teamRuns.set(team.id, { team: { ...team, members: withIds(team.members) }, sessionId: panel.sessionId, startedAt: new Date().toISOString() });
+    this.pushTeamLive();
   }
 
   /** Live-Stand aller gestarteten Teams: Unteragenten des Chats den Mitgliedern zuordnen. */
@@ -1128,54 +1048,14 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
     panel.post({ type: "sendPrompt", text, mentions: [{ rel: ref, path: uri.fsPath }] });
   }
 
-  searchSessions(query: string): SearchHit[] {
-    return searchSessions(this.brain.root, this.remoteSessions.map((s) => s.sessionId), query);
+  async searchSessions(query: string, signal?: AbortSignal): Promise<SearchHit[]> {
+    return searchSessionsAsync(this.brain.root, this.remoteSessions.map((s) => s.sessionId), query, { signal });
   }
 
-  // ---------------- Remote Control (agy remote-control) ----------------
+  // ---------------- Remote Control (delegiert an RemoteControlService) ----------------
 
-  async refreshRemote(): Promise<void> {
-    if (!this.agy || this.needsLogin) { this.remote = undefined; return; }
-    try {
-      const info = parseRemoteStatus(await runRemote(this.agy.path, ["status"], 20_000));
-      // Mit --session gestartet: status sagt „not registered“, der Dienst läuft aber
-      if (info.status !== "running" && daemonPid(path.dirname(this.brain.root))) info.status = "running";
-      this.remote = info;
-    }
-    catch (e) { this.remote = { status: "unknown", error: errorText(e) }; }
-    this.changed.fire();
-  }
-
-  async remoteControl(action: "start" | "stop"): Promise<void> {
-    const agy = await this.resolveAgy();
-    if (!agy) return;
-    if (action === "start") {
-      const ok = tr("Connect");
-      const detail = tr("agy starts a background service that connects this computer to Antigravity Remote Control. Then open antigravity.google.com in any browser – also on your phone –, sign in with the same Google account as agy and pick this computer. The service keeps running when you close VS Code, until you click Stop here or sign out of your computer.");
-      if (await vscode.window.showInformationMessage(tr("Continue your sessions in the browser?"), { modal: true, detail }, ok) !== ok) return;
-    }
-    this.remote = { ...(this.remote ?? { status: "unknown" }), busy: true, error: undefined };
-    this.changed.fire();
-    try {
-      const out = await runRemote(agy.path, action === "start" ? ["start", "--session"] : ["stop"]);
-      this.output.info(`[remote-control] ${action}: ${out}`);
-      if (action === "stop") {
-        // `stop` meldet nur den registrierten Dienst ab; einen mit --session gestarteten selbst beenden
-        const pid = daemonPid(path.dirname(this.brain.root));
-        if (pid) { try { process.kill(pid); this.output.info(`[remote-control] stopped daemon pid ${pid}`); } catch (e) { this.output.warn(`[remote-control] could not stop pid ${pid}: ${errorText(e)}`); } }
-      }
-    } catch (e) {
-      this.remote = { ...(this.remote ?? { status: "unknown" }), busy: false, error: errorText(e) };
-      this.changed.fire();
-      return;
-    }
-    await this.refreshRemote();
-    if (action === "start" && this.remote?.status === "running") {
-      const open = tr("Open antigravity.google.com");
-      const msg = tr("Remote Control is on. Open antigravity.google.com, sign in with the same Google account and pick this computer.");
-      if (await vscode.window.showInformationMessage(msg, open) === open) await vscode.env.openExternal(vscode.Uri.parse(REMOTE_CONTROL_URL));
-    }
-  }
+  refreshRemote(): Promise<void> { return this.remoteService.refresh(); }
+  remoteControl(action: "start" | "stop"): Promise<void> { return this.remoteService.control(action); }
 
   // ---------------- Sidebar-Daten ----------------
 
@@ -1205,23 +1085,32 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
   }
 
   async refreshUsage(): Promise<void> {
-    const agy = await this.resolveAgy();
-    if (!agy) return;
+    if (this.usageInFlight) return this.usageInFlight;
+    const run = (async () => {
+      const agy = await this.resolveAgy();
+      if (!agy) return;
+      try {
+        this.usage = await fetchUsage(agy.path);
+        this.usageError = undefined;
+        this.needsLogin = false;
+        this.loginError = undefined;
+      } catch (e) {
+        this.usageError = errorText(e);
+        this.noteAuthError(e);
+      }
+      // außerhalb von try: ein Fehler beim Senden ist kein Verbrauchs- oder Anmeldefehler
+      if (!this.usageError) {
+        for (const p of this.panels) p.post({ type: "quota", groups: this.usage! });
+        void this.fetchTierQuietly();
+      }
+      this.changed.fire();
+    })();
+    this.usageInFlight = run;
     try {
-      this.usage = await fetchUsage(agy.path);
-      this.usageError = undefined;
-      this.needsLogin = false;
-      this.loginError = undefined;
-    } catch (e) {
-      this.usageError = errorText(e);
-      this.noteAuthError(e);
+      await run;
+    } finally {
+      if (this.usageInFlight === run) this.usageInFlight = undefined;
     }
-    // außerhalb von try: ein Fehler beim Senden ist kein Verbrauchs- oder Anmeldefehler
-    if (!this.usageError) {
-      for (const p of this.panels) p.post({ type: "quota", groups: this.usage! });
-      void this.fetchTierQuietly();
-    }
-    this.changed.fire();
   }
 
   // ---------------- Einstiegs-Assistent ----------------
@@ -1369,13 +1258,13 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
         authUrl: this.authUrl,
       },
       account: this.accountInfo(),
-      remote: this.remote,
+      remote: this.remoteService.info,
       eligibility: this.eligibilityError ? { ...eligibilityIssue(this.eligibilityError)!, message: this.eligibilityError } : undefined,
       tier: this.tier, usage: this.usage, usageError: this.usageError,
       sessions, sessionsError: this.sessionsError,
       workspaceCwd: this.workspaceCwd ? pathKey(this.workspaceCwd) : undefined,
       loading: this.loading, locale: uiLanguage(),
-      tools: this.tools,
+      tools: this.toolsService.tools,
       studio: this.studioSummary(),
     };
   }
@@ -1385,7 +1274,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
 
   // Für die Projektseite
   get brainRoot(): string { return this.brain.root; }
-  get toolsState(): ToolsState | undefined { return this.tools; }
+  get toolsState(): ToolsState | undefined { return this.toolsService.tools; }
   get workspaceFolder(): string | undefined { return this.workspaceCwd; }
   sessionItems(): SessionListItem[] { return this.sidebarState().sessions; }
 
@@ -1521,13 +1410,18 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
     if (switchAccount) await this.login();
   }
 
-  /** Ausweichweg: Anmeldung im Terminal (agy acp --login). */
+  /** Ausweichweg: Anmeldung im Terminal (direkt per shellPath/shellArgs ohne Shell-Injection). */
   async loginInTerminal(): Promise<void> {
     const agy = await this.resolveAgy(true);
     if (!agy) { void vscode.window.showErrorMessage(this.agyError ?? "agy not found"); return; }
-    const term = this.openSetupTerminal("Levity – agy login");
-    // PowerShell braucht den Aufruf-Operator "&" vor einem Pfad in Anführungszeichen
-    term.sendText(process.platform === "win32" ? `& "${agy.path}" acp --login` : `"${agy.path}" acp --login`);
+    this.setupTerminal?.dispose();
+    const term = vscode.window.createTerminal({
+      name: "Levity – agy login",
+      shellPath: agy.path,
+      shellArgs: ["acp", "--login"],
+    });
+    term.show();
+    this.setupTerminal = term;
     this.conn?.dispose();
     this.conn = undefined;
     this.waitForSetup("login");

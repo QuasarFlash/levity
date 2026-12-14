@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { BrainReader } from "../agents/brain";
 import { agentMarkdown } from "../agents/project";
+import { insideRoot, isValidSessionId } from "../util/security";
 import { tr } from "../l10n";
 
 export const TRANSCRIPT_SCHEME = "levity-brain";
@@ -25,8 +26,12 @@ export class TranscriptDocs implements vscode.TextDocumentContentProvider {
     const [, sessionId, agentId] = uri.path.split("/");
     const title = new URLSearchParams(uri.query).get("title") ?? tr("Main agent");
     const root = this.brainRoot();
-    if (!sessionId || !fs.existsSync(path.join(root, sessionId))) return `# ${title}\n\n${tr("agy has not saved files for this session yet")}\n`;
+    if (!isValidSessionId(sessionId) || !agentId || !isValidSessionId(agentId)) {
+      return `# ${title}\n\n${tr("agy has not saved files for this session yet")}\n`;
+    }
+    const dir = path.join(root, sessionId);
+    if (!insideRoot(root, dir) || !fs.existsSync(dir)) return `# ${title}\n\n${tr("agy has not saved files for this session yet")}\n`;
     const nodes = new BrainReader(root, 5000).readTree(sessionId, { rootTitle: title, now: 0 });
-    return agentMarkdown(agentId, nodes);
+    return agentMarkdown(agentId, nodes, (s) => s, tr);
   }
 }

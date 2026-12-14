@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { HostToSidebar, SessionListItem, SetupInfo, SidebarState, SidebarToHost, StudioFocus, StudioSummary, ToolsState, UsageBucket, UsageGroup } from "../../src/shared/protocol";
 import { onHostMessage, post, getState, setState } from "../shared/vscode";
 import { formatReset, relativeTime, setLocale, t } from "../shared/i18n";
+import { pathKey } from "../../src/shared/paths";
 import { Icon } from "../shared/Icon";
 import { TeamRunDialog, type RunnableTeam } from "../shared/TeamRun";
 import logo from "../shared/logo.png?inline";
@@ -514,6 +515,18 @@ function Setup({ state }: { state: SidebarState }) {
         </li>
       </ol>
       <button className="sb-link sb-small sb-recheck" onClick={() => send({ type: "refresh" })}><Icon name="refresh" size={11} spin={state.loading} /> {t("Check again")}</button>
+      <div className="sb-demo-card">
+        <div className="sb-demo-card-title">{t("Explore Levity right away")}</div>
+        <div className="lv-muted sb-small">{t("Try the Swarm Replay timeline or build custom agents even before finishing setup.")}</div>
+        <div className="sb-demo-actions">
+          <button type="button" className="lv-btn secondary" onClick={() => send({ type: "previewDemoReplay" })}>
+            <Icon name="history" size={12} /> {t("Preview Swarm Replay demo")}
+          </button>
+          <button type="button" className="lv-btn secondary" onClick={() => send({ type: "openStudio" })}>
+            <Icon name="bot" size={12} /> {t("Explore Agent Studio")}
+          </button>
+        </div>
+      </div>
     </div>
   );
 }
@@ -547,9 +560,8 @@ function UsageGroupView({ group }: { group: UsageGroup }) {
 
 /** Die Sitzungen, die die Liste gerade zeigt (Bereich + Suche) – auch für die Zahl im Abschnittskopf. */
 function visibleSessions(state: SidebarState, ui: UiState, hits?: Map<string, string>): SessionListItem[] {
-  const key = (p?: string) => (p ?? "").replace(/^\/([A-Za-z]:)/, "$1").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
   let list = state.sessions;
-  if (ui.scope === "workspace" && state.workspaceCwd) list = list.filter((s) => s.open || key(s.cwd) === key(state.workspaceCwd));
+  if (ui.scope === "workspace" && state.workspaceCwd) list = list.filter((s) => s.open || pathKey(s.cwd) === pathKey(state.workspaceCwd));
   if (ui.query) list = list.filter((s) => s.title.toLowerCase().includes(ui.query.toLowerCase()) || hits?.has(s.sessionId));
   return list;
 }
@@ -599,7 +611,30 @@ function SessionList({ state, ui, setUi, hits }: { state: SidebarState; ui: UiSt
       {sessions.length === 0 && !state.sessionsError && (
         <div className="sb-empty">
           <div>{searching ? t("No matches.") : t("No sessions yet")}</div>
-          {!searching && <div className="lv-muted sb-small">{t("Start a new session to talk to agy.")}</div>}
+          {!searching && ui.scope === "workspace" && state.sessions.length > 0 ? (
+            <>
+              <div className="lv-muted sb-small">{t("No sessions in this folder yet.")}</div>
+              <div className="sb-empty-actions">
+                <button type="button" className="lv-btn secondary" onClick={() => setUi({ ...ui, scope: "all" })}>
+                  {t("Show {0} sessions from all folders", state.sessions.length)}
+                </button>
+                <button type="button" className="lv-btn primary" onClick={() => send({ type: "newSession" })}>
+                  <Icon name="plus" size={12} /> {t("New session")}
+                </button>
+              </div>
+            </>
+          ) : (
+            !searching && (
+              <>
+                <div className="lv-muted sb-small">{t("Start a new session to talk to agy.")}</div>
+                <div className="sb-empty-actions">
+                  <button type="button" className="lv-btn primary" onClick={() => send({ type: "newSession" })}>
+                    <Icon name="plus" size={12} /> {t("New session")}
+                  </button>
+                </div>
+              </>
+            )
+          )}
         </div>
       )}
       {groups.map((g) => (
@@ -627,14 +662,18 @@ function Snippet({ text, query }: { text: string; query: string }) {
 }
 
 function SessionRow({ s, snippet, query }: { s: SessionListItem; snippet?: string; query: string }) {
-  const rename = () => send({ type: "renameSession", sessionId: s.sessionId, title: s.title });
-  const remove = () => send({ type: "deleteSession", sessionId: s.sessionId, title: s.title });
+  const [menuOpen, setMenuOpen] = useState(false);
+  const rename = () => { setMenuOpen(false); send({ type: "renameSession", sessionId: s.sessionId, title: s.title }); };
+  const remove = () => { setMenuOpen(false); send({ type: "deleteSession", sessionId: s.sessionId, title: s.title }); };
+  const openProject = () => { setMenuOpen(false); send({ type: "openProject", sessionId: s.sessionId, cwd: s.cwd }); };
+  const openReplay = () => { setMenuOpen(false); send({ type: "replaySession", sessionId: s.sessionId, title: s.title }); };
   return (
-    <li className={`sb-row ${s.open ? "open" : ""}`} data-session={s.sessionId}>
-      <button className="sb-item" onClick={() => send({ type: "openSession", sessionId: s.sessionId, title: s.title })} title={s.cwd}
+    <li className={`sb-row ${s.open ? "open" : ""} ${menuOpen ? "menu-open" : ""}`} data-session={s.sessionId} onMouseLeave={() => setMenuOpen(false)}>
+      <button type="button" className="sb-item" onClick={() => send({ type: "openSession", sessionId: s.sessionId, title: s.title })} title={s.cwd}
         onKeyDown={(e) => {
           if (e.key === "F2") { e.preventDefault(); rename(); }
           if (e.key === "Delete") { e.preventDefault(); remove(); }
+          if (e.key === "Escape" && menuOpen) { e.preventDefault(); setMenuOpen(false); }
         }}>
         <span className={`lv-dot ${s.busy ? "run" : s.open ? "ok" : ""}`} />
         <span className="sb-item-title">{s.title}</span>
@@ -643,11 +682,20 @@ function SessionRow({ s, snippet, query }: { s: SessionListItem; snippet?: strin
         {snippet && <Snippet text={snippet} query={query} />}
       </button>
       <span className="sb-row-actions">
-        <button className="lv-btn sb-icon" title={t("Open project")} aria-label={`${t("Open project")}: ${s.title}`} onClick={() => send({ type: "openProject", sessionId: s.sessionId, cwd: s.cwd })}><Icon name="folder" size={13} /></button>
-        <button className="lv-btn sb-icon" title={t("Swarm replay")} onClick={() => send({ type: "replaySession", sessionId: s.sessionId, title: s.title })}><Icon name="history" size={13} /></button>
-        <button className="lv-btn sb-icon" title={`${t("Rename")} (F2)`} onClick={rename}><Icon name="edit" size={13} /></button>
-        <button className="lv-btn sb-icon" title={`${t("Delete")} (Del)`} onClick={remove} disabled={s.busy}><Icon name="trash" size={13} /></button>
+        <button type="button" className="lv-btn sb-icon sb-row-inline" title={t("Open project")} aria-label={`${t("Open project")}: ${s.title}`} onClick={openProject}><Icon name="folder" size={13} /></button>
+        <button type="button" className="lv-btn sb-icon sb-row-inline" title={t("Swarm replay")} aria-label={`${t("Swarm replay")}: ${s.title}`} onClick={openReplay}><Icon name="history" size={13} /></button>
+        <button type="button" className="lv-btn sb-icon sb-row-inline" title={`${t("Rename")} (F2)`} aria-label={`${t("Rename")}: ${s.title}`} onClick={rename}><Icon name="edit" size={13} /></button>
+        <button type="button" className="lv-btn sb-icon sb-row-inline" title={`${t("Delete")} (Del)`} aria-label={`${t("Delete")}: ${s.title}`} onClick={remove} disabled={s.busy}><Icon name="trash" size={13} /></button>
+        <button type="button" className="lv-btn sb-icon sb-row-more" title={t("More actions")} aria-label={`${t("More actions")}: ${s.title}`} aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>⋯</button>
       </span>
+      {menuOpen && (
+        <div className="sb-row-menu" role="menu">
+          <button type="button" role="menuitem" onClick={openProject}><Icon name="folder" size={12} /> {t("Open project")}</button>
+          <button type="button" role="menuitem" onClick={openReplay}><Icon name="history" size={12} /> {t("Swarm replay")}</button>
+          <button type="button" role="menuitem" onClick={rename}><Icon name="edit" size={12} /> {t("Rename")}</button>
+          <button type="button" role="menuitem" onClick={remove} disabled={s.busy}><Icon name="trash" size={12} /> {t("Delete")}</button>
+        </div>
+      )}
     </li>
   );
 }

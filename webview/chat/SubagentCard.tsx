@@ -62,22 +62,24 @@ function AgentCard({ node, agents, live, depth }: { node: AgentNode; agents: Age
       {depth === 0 && <Bullet tone={tone} />}
       <div className="tl-body">
         <div className={`sub-card ${node.state} ${team ? "team" : ""}`}>
-          <div className="sub-head" onClick={toggle}>
-            <Icon name={open ? "chev-down" : "chev-right"} size={12} />
-            <HoverInfo node={node} onOpenFile={(path) => post({ type: "openDefinition", path })} rootId={rootId} onRestart={onRestart}>
-              <Icon name={typeIcon(node.typeName)} size={14} />
-              <span className="sub-role">{node.role}</span>
-              {team
-                ? <span className="lv-pill sub-type team" title={t("agy's teamwork: a lead agent plans the work and hands it to team members")}><Icon name="agents" size={10} /> {t("Team")} · {t("experimental")}</span>
-                : <span className="lv-pill sub-type">{node.typeName}</span>}
-            </HoverInfo>
-            <span className="sub-meta">
-              <span className={`lv-dot ${tone}`} />
-              <span>{stateLabel(node.state)}</span>
-              {time && <span>· {time}</span>}
-              {tok > 0 && <span title={`${t("Input")} ${node.tokens.input} · ${t("Output")} ${node.tokens.output} · ${t("Cache")} ${node.tokens.cache}`}>· {tokens(tok)} tok</span>}
-              {children.length > 0 && <span title={team ? t("Team members") : t("Subagents")}>· <Icon name="agents" size={11} /> {children.length}{team ? ` ${t("members")}` : ""}</span>}
-            </span>
+          <div className="sub-head-wrap">
+            <button type="button" className="sub-head" aria-expanded={open} onClick={toggle}>
+              <Icon name={open ? "chev-down" : "chev-right"} size={12} />
+              <HoverInfo node={node} onOpenFile={(path) => post({ type: "openDefinition", path })} rootId={rootId} onRestart={onRestart}>
+                <Icon name={typeIcon(node.typeName)} size={14} />
+                <span className="sub-role">{node.role}</span>
+                {team
+                  ? <span className="lv-pill sub-type team" title={t("agy's teamwork: a lead agent plans the work and hands it to team members")}><Icon name="agents" size={10} /> {t("Team")} · {t("experimental")}</span>
+                  : <span className="lv-pill sub-type">{node.typeName}</span>}
+              </HoverInfo>
+              <span className="sub-meta">
+                <span className={`lv-dot ${tone}`} />
+                <span>{stateLabel(node.state)}</span>
+                {time && <span>· {time}</span>}
+                {tok > 0 && <span title={`${t("Input")} ${node.tokens.input} · ${t("Output")} ${node.tokens.output} · ${t("Cache")} ${node.tokens.cache}`}>· {tokens(tok)} tok</span>}
+                {children.length > 0 && <span title={team ? t("Team members") : t("Subagents")}>· <Icon name="agents" size={11} /> {children.length}{team ? ` ${t("members")}` : ""}</span>}
+              </span>
+            </button>
           </div>
           {node.replacedBy && (
             <div className="sub-replaced"><Icon name="refresh" size={11} /> {t("Restarted with")} {subagentModelLabel(node.replacedBy.model)}</div>

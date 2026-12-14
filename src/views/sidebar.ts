@@ -4,48 +4,88 @@ import type { HostToSidebar, SidebarToHost } from "../shared/protocol";
 import type { SessionManager } from "../sessions/manager";
 import { webviewHtml } from "./webviewHtml";
 import { normalizeAgyPath } from "../util/paths";
+import { isSafeExternalUrl, isUncPath } from "../util/security";
 import { tr } from "../l10n";
 
 export const SPONSOR_URL = "https://ko-fi.com/levity_youtscheen";
 export const INSTALL_HELP_URL = "https://antigravity.google/docs/cli/install";
 
-export class SidebarProvider implements vscode.WebviewViewProvider {
+export class SidebarProvider implements vscode.WebviewViewProvider, vscode.Disposable {
   private view?: vscode.WebviewView;
   private initialLoad = false;
+  private pushTimer?: NodeJS.Timeout;
+  private searchAbort?: AbortController;
+  private readonly disposables: vscode.Disposable[] = [];
+  private readonly viewDisposables: vscode.Disposable[] = [];
 
   constructor(private readonly extensionUri: vscode.Uri, private readonly manager: SessionManager) {
-    manager.onDidChange(() => this.push());
-    manager.themeListeners.add(() => this.pushTheme());
+    this.disposables.push(
+      manager.onDidChange(() => this.schedulePush()),
+      manager.onDidChangeAgents(() => this.schedulePush(250)),
+    );
+    const onTheme = () => this.pushTheme();
+    manager.themeListeners.add(onTheme);
+    this.disposables.push({ dispose: () => manager.themeListeners.delete(onTheme) });
+  }
+
+  dispose(): void {
+    if (this.pushTimer) clearTimeout(this.pushTimer);
+    this.searchAbort?.abort();
+    for (const d of this.viewDisposables.splice(0)) d.dispose();
+    for (const d of this.disposables.splice(0)) d.dispose();
   }
 
   resolveWebviewView(view: vscode.WebviewView): void {
+    for (const d of this.viewDisposables.splice(0)) d.dispose();
     this.view = view;
     view.webview.options = {
       enableScripts: true,
       localResourceRoots: [vscode.Uri.joinPath(this.extensionUri, "dist", "webview")],
     };
     view.webview.html = webviewHtml(view.webview, this.extensionUri, "sidebar", "Levity");
-    view.webview.onDidReceiveMessage((m: SidebarToHost) => this.onMessage(m));
-    view.onDidChangeVisibility(() => { if (view.visible) this.push(); });
+    this.viewDisposables.push(
+      view.webview.onDidReceiveMessage((m: unknown) => {
+        void this.onMessage(m as SidebarToHost).catch((e) => {
+          void vscode.window.showErrorMessage(String((e as Error)?.message ?? e));
+        });
+      }),
+      view.onDidChangeVisibility(() => { if (view.visible) this.push(); }),
+      view.onDidDispose(() => {
+        if (this.view === view) this.view = undefined;
+        for (const d of this.viewDisposables.splice(0)) d.dispose();
+      }),
+    );
+  }
+
+  private schedulePush(delayMs = 50): void {
+    if (!this.view) return;
+    if (this.pushTimer) return;
+    this.pushTimer = setTimeout(() => {
+      this.pushTimer = undefined;
+      this.push();
+    }, delayMs);
   }
 
   private push(): void {
     if (!this.view) return;
     const msg: HostToSidebar = { type: "state", state: this.manager.sidebarState() };
-    void this.view.webview.postMessage(msg);
+    try { void this.view.webview.postMessage(msg).then(undefined, () => {}); } catch { /* geschlossen */ }
   }
 
   private pushTheme(): void {
     if (!this.view) return;
     const msg: HostToSidebar = { type: "theme", ...this.manager.accent() };
-    void this.view.webview.postMessage(msg);
+    try { void this.view.webview.postMessage(msg).then(undefined, () => {}); } catch { /* geschlossen */ }
   }
 
   private async onMessage(m: SidebarToHost): Promise<void> {
+    if (!m || typeof m !== "object" || typeof m.type !== "string") return;
     switch (m.type) {
       case "ready":
         this.pushTheme();
-        if (!this.initialLoad && vscode.workspace.getConfiguration("levity").get<boolean>("startAnimation", true)) void this.view?.webview.postMessage({ type: "splash" } satisfies HostToSidebar);
+        if (!this.initialLoad && this.manager.shouldShowSplash()) {
+          try { void this.view?.webview.postMessage({ type: "splash" } satisfies HostToSidebar).then(undefined, () => {}); } catch { /* */ }
+        }
         this.push();
         if (!this.initialLoad) { this.initialLoad = true; void this.manager.refreshAll(); }
         break;
@@ -58,12 +98,16 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
       case "cancelLogin": this.manager.cancelLogin(); break;
       case "loginTerminal": await this.manager.loginInTerminal(); break;
       case "logout": await this.manager.logout(m.switchAccount); break;
-      case "openUrl": if (/^https:\/\//.test(m.url)) await vscode.env.openExternal(vscode.Uri.parse(m.url)); break;
+      case "openUrl": if (isSafeExternalUrl(m.url)) await vscode.env.openExternal(vscode.Uri.parse(m.url)); break;
       case "cancelSetupJob": this.manager.cancelSetupJob(); break;
       case "installTerminal": await this.manager.installInTerminal(); break;
       case "searchSessions": {
-        const hits = this.manager.searchSessions(m.query);
-        void this.view?.webview.postMessage({ type: "searchResults", query: m.query, hits } satisfies HostToSidebar);
+        this.searchAbort?.abort();
+        const ctrl = new AbortController();
+        this.searchAbort = ctrl;
+        const hits = await this.manager.searchSessions(m.query, ctrl.signal);
+        if (ctrl.signal.aborted) break;
+        try { void this.view?.webview.postMessage({ type: "searchResults", query: m.query, hits } satisfies HostToSidebar).then(undefined, () => {}); } catch { /* */ }
         break;
       }
       case "remoteControl": await this.manager.remoteControl(m.action); break;
@@ -71,7 +115,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
       case "runTeam": await this.manager.runTeamById(m.teamId, m.task); break;
       case "openProject": {
         const folder = m.cwd ?? this.manager.workspaceFolder;
-        if (folder) this.manager.openProjectPage(normalizeAgyPath(folder), m.sessionId);
+        if (folder && !isUncPath(folder)) this.manager.openProjectPage(normalizeAgyPath(folder), m.sessionId);
         else void vscode.window.showInformationMessage(tr("This session has no project folder."));
         break;
       }
@@ -81,7 +125,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
           { label: `$(watch) ${tr("New schedule (agy guides you)")}`, run: () => this.manager.scheduleNew() },
           { label: `$(star-empty) ${tr("Discover plugins & MCP servers")}`, run: async () => this.manager.openCatalog() },
         ];
-        const pick = await vscode.window.showQuickPick(items, { title: "Levity – MCP & plugins" });
+        const pick = await vscode.window.showQuickPick(items, { title: tr("Levity – MCP & plugins") });
         if (pick) await pick.run();
         break;
       }
@@ -105,8 +149,9 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
       case "pluginInstall": await this.manager.pluginInstall(); break;
       case "pluginRemove": await this.manager.pluginRemove(m.name); break;
       case "scheduleNew": await this.manager.scheduleNew(); break;
-      case "scheduleOpen": await vscode.window.showTextDocument(vscode.Uri.file(m.path), { preview: true }); break;
+      case "scheduleOpen": if (!isUncPath(m.path)) await vscode.window.showTextDocument(vscode.Uri.file(m.path), { preview: true }); break;
       case "scheduleRemove": await this.manager.scheduleRemove(m.id, m.name); break;
+      case "previewDemoReplay": this.manager.previewDemoReplay(); break;
       case "whatsNew": await this.manager.showWhatsNew(); break;
       case "reportIssue": await this.manager.reportIssue(); break;
     }

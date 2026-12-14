@@ -9,6 +9,7 @@ import { BrainReader } from "../agents/brain";
 import { findAgyProject, findCustomizations, readBrainContents } from "../agents/project";
 import { listStudioAgents } from "../agents/studio";
 import { pathKey } from "../util/paths";
+import { insideRoot, isUncPath, isValidSessionId } from "../util/security";
 import { webviewHtml } from "./webviewHtml";
 import type { TranscriptDocs } from "./transcriptDocs";
 import { tr, uiLanguage } from "../l10n";
@@ -51,7 +52,10 @@ export class ProjectPanel {
   private static open = new Map<string, ProjectPanel>();
   readonly panel: vscode.WebviewPanel;
   private ready = false;
+  private closed = false;
   private lastKey = "";
+  private pushTimer?: NodeJS.Timeout;
+  private readonly disposables: vscode.Disposable[] = [];
 
   /** Seite für den Ordner öffnen (oder nach vorne holen) und die Sitzung `focus` aufklappen. */
   static show(extensionUri: vscode.Uri, folder: string, deps: ProjectDeps, focus?: string): void {
@@ -61,8 +65,17 @@ export class ProjectPanel {
     ProjectPanel.open.set(key, new ProjectPanel(extensionUri, folder, deps, focus));
   }
 
-  /** Alle offenen Seiten aktualisieren (nur wenn sich etwas geändert hat). */
-  static refreshAll(force = false): void { for (const p of ProjectPanel.open.values()) p.push(force); }
+  /** Alle offenen Seiten aktualisieren (entprellt, nur wenn sich etwas geändert hat). */
+  static refreshAll(force = false): void {
+    for (const p of ProjectPanel.open.values()) p.schedulePush(force);
+  }
+
+  /** Akzentfarbe live an alle offenen Projektseiten senden. */
+  static broadcastTheme(theme: ThemeMessage): void {
+    for (const p of ProjectPanel.open.values()) {
+      if (p.ready) p.post(theme);
+    }
+  }
 
   private constructor(extensionUri: vscode.Uri, private readonly folder: string, private readonly deps: ProjectDeps, private focus?: string) {
     this.panel = vscode.window.createWebviewPanel("levity.project", `${tr("Project")} · ${path.basename(folder) || folder}`, vscode.ViewColumn.Active, {
@@ -72,11 +85,23 @@ export class ProjectPanel {
     });
     this.panel.iconPath = vscode.Uri.joinPath(extensionUri, "media", "icon.png");
     this.panel.webview.html = webviewHtml(this.panel.webview, extensionUri, "project", "Levity – Project");
-    this.panel.webview.onDidReceiveMessage((m: ProjectToHost) => void this.onMessage(m));
-    this.panel.onDidDispose(() => ProjectPanel.open.delete(pathKey(this.folder)));
+    this.panel.webview.onDidReceiveMessage((m: unknown) => {
+      void this.onMessage(m as ProjectToHost).catch((e) => {
+        void vscode.window.showErrorMessage(String((e as Error)?.message ?? e));
+      });
+    }, null, this.disposables);
+    this.panel.onDidDispose(() => {
+      this.closed = true;
+      if (this.pushTimer) clearTimeout(this.pushTimer);
+      ProjectPanel.open.delete(pathKey(this.folder));
+      for (const d of this.disposables) d.dispose();
+    }, null, this.disposables);
   }
 
-  private post(m: HostToProject): void { void this.panel.webview.postMessage(m); }
+  private post(m: HostToProject): void {
+    if (this.closed) return;
+    try { void this.panel.webview.postMessage(m).then(undefined, () => {}); } catch { /* geschlossen */ }
+  }
 
   private sessions(): ProjectData["sessions"] {
     const want = pathKey(this.folder);
@@ -101,8 +126,22 @@ export class ProjectPanel {
     };
   }
 
+  private schedulePush(force = false): void {
+    if (!this.ready || this.closed) return;
+    if (force) {
+      if (this.pushTimer) { clearTimeout(this.pushTimer); this.pushTimer = undefined; }
+      this.push(true);
+      return;
+    }
+    if (this.pushTimer) return;
+    this.pushTimer = setTimeout(() => {
+      this.pushTimer = undefined;
+      this.push(false);
+    }, 250);
+  }
+
   push(force = false): void {
-    if (!this.ready) return;
+    if (!this.ready || this.closed) return;
     const data = this.data();
     const key = JSON.stringify({ ...data, focus: undefined });
     if (!force && key === this.lastKey) return;
@@ -112,6 +151,9 @@ export class ProjectPanel {
 
   private brain(sessionId: string): BrainInfo {
     const root = this.deps.brainRoot();
+    if (!isValidSessionId(sessionId) || !insideRoot(root, path.join(root, sessionId))) {
+      return { dir: "", exists: false, agents: [], messages: 0, steps: [], scratch: [], uploads: [] };
+    }
     const b = readBrainContents(root, sessionId);
     let agents: BrainInfo["agents"] = [];
     if (b.exists) {
@@ -126,6 +168,7 @@ export class ProjectPanel {
   }
 
   private async onMessage(m: ProjectToHost): Promise<void> {
+    if (!m || typeof m !== "object" || typeof m.type !== "string") return;
     switch (m.type) {
       case "ready":
         this.ready = true;
@@ -134,14 +177,37 @@ export class ProjectPanel {
         this.push(true);
         break;
       case "refresh": this.push(true); break;
-      case "openFile": await vscode.commands.executeCommand("vscode.open", vscode.Uri.file(m.path), { preview: true, viewColumn: vscode.ViewColumn.Beside }); break;
-      case "openLog": await this.deps.docs.open(m.sessionId, m.agentId, m.title, m.name); break;
-      case "loadBrain": this.post({ type: "brain", sessionId: m.sessionId, brain: this.brain(m.sessionId) }); break;
-      case "openSession": await this.deps.openSession(m.sessionId, m.title); break;
-      case "replay": await this.deps.replay(m.sessionId, m.title); break;
-      case "revealBrain": await vscode.commands.executeCommand("revealFileInOS", vscode.Uri.file(path.join(this.deps.brainRoot(), m.sessionId))); break;
+      case "openFile":
+        if (typeof m.path === "string" && !isUncPath(m.path)) {
+          await vscode.commands.executeCommand("vscode.open", vscode.Uri.file(m.path), { preview: true, viewColumn: vscode.ViewColumn.Beside });
+        }
+        break;
+      case "openLog":
+        if (isValidSessionId(m.sessionId) && isValidSessionId(m.agentId)) {
+          await this.deps.docs.open(m.sessionId, m.agentId, String(m.title ?? ""), typeof m.name === "string" ? m.name : undefined);
+        }
+        break;
+      case "loadBrain":
+        if (isValidSessionId(m.sessionId)) this.post({ type: "brain", sessionId: m.sessionId, brain: this.brain(m.sessionId) });
+        break;
+      case "openSession":
+        if (isValidSessionId(m.sessionId)) await this.deps.openSession(m.sessionId, String(m.title ?? ""));
+        break;
+      case "replay":
+        if (isValidSessionId(m.sessionId)) await this.deps.replay(m.sessionId, String(m.title ?? ""));
+        break;
+      case "revealBrain": {
+        if (!isValidSessionId(m.sessionId)) break;
+        const root = this.deps.brainRoot();
+        const dir = path.join(root, m.sessionId);
+        if (!insideRoot(root, dir)) break;
+        await vscode.commands.executeCommand("revealFileInOS", vscode.Uri.file(dir));
+        break;
+      }
       case "openStudio": this.deps.openStudio(m.focus); break;
-      case "runTeam": await this.deps.runTeam(m.teamId, m.task); break;
+      case "runTeam":
+        if (typeof m.teamId === "string") await this.deps.runTeam(m.teamId, typeof m.task === "string" ? m.task : undefined);
+        break;
       case "openCatalog": this.deps.openCatalog(); break;
       case "openFolder": await vscode.commands.executeCommand("vscode.openFolder", vscode.Uri.file(this.folder), { forceNewWindow: true }); break;
       case "createRules": {

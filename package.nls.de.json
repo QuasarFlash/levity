@@ -6,7 +6,7 @@
   "cmd.addSelection": "Auswahl zum Chat hinzufügen",
   "cmd.login": "Bei agy anmelden",
   "cfg.agyPath": "Pfad zur `agy`-Programmdatei. Leer lassen für automatische Erkennung (PATH, `%LOCALAPPDATA%\\agy\\bin`, `~/.gemini/bin`, `~/.local/bin`).",
-  "cfg.defaultModel": "Modell für neue Sitzungen (z. B. `claude-sonnet-5-5`). Leer lassen für die agy-Voreinstellung.",
+  "cfg.defaultModel": "Modell für neue Sitzungen (z. B. `claude-sonnet-4-5` oder `gemini-2.5-pro`). Leer lassen für die agy-Voreinstellung.",
   "cfg.defaultMode": "Berechtigungsmodus für neue Sitzungen.",
   "cmd.installAgy": "agy (Antigravity CLI) installieren",
   "cmd.updateAgy": "agy aktualisieren",
@@ -55,5 +55,8 @@
   "cmd.openProject": "Projektseite öffnen",
   "cfg.startAnimation": "Beim ersten Öffnen der Seitenleiste nach dem Start von VS Code die Levity-Logo-Animation zeigen.",
   "cfg.language": "Sprache der Levity-Oberfläche. **Automatisch** folgt der Anzeigesprache von VS Code. Befehlsnamen und diese Einstellungen folgen immer VS Code.",
-  "cfg.language.auto": "Automatisch (Sprache von VS Code)"
+  "cfg.language.auto": "Automatisch (Sprache von VS Code)",
+  "cmd.previewDemoReplay": "Swarm-Replay-Demo ansehen",
+  "wt.shape.title": "Agenten gestalten & Schwärme inspizieren",
+  "wt.shape.desc": "Erstelle eigene Subagenten aus 1-Klick-Starter-Vorlagen, baue visuelle Team-Vorlagen, entdecke geprüfte MCP-Server & Plugins oder teste die interaktive Swarm-Replay-Demo.\n[Agent Studio öffnen](command:levity.openStudio) · [Swarm-Replay-Demo ansehen](command:levity.previewDemoReplay) · [Katalog öffnen](command:levity.openCatalog) · [Projektseite öffnen](command:levity.openProject)"
 }

@@ -208,6 +208,28 @@ export function App() {
               <img className="hero-mark" src={logo} alt="" />
               <h1>{t("What should we build?")}</h1>
               <p className="lv-muted">{t("Levity talks to the Antigravity CLI (agy). Files, commands and diffs show up right here.")}</p>
+              {!starting && (
+                <>
+                  <div className="hero-starters">
+                    <button type="button" className="lv-btn secondary hero-chip" onClick={() => onSend({ text: t("Explain the architecture and key entry points of this workspace.") })}>
+                      {t("Explain this codebase")}
+                    </button>
+                    <button type="button" className="lv-btn secondary hero-chip" onClick={() => onSend({ text: t("Review my recent changes for bugs, risks, and missing tests.") })}>
+                      {t("Review recent changes")}
+                    </button>
+                    <button type="button" className="lv-btn secondary hero-chip" onClick={() => send({ type: "openStudio", focus: { tab: "teams" } })}>
+                      <Icon name="agents" size={12} /> {t("Run a team preset…")}
+                    </button>
+                  </div>
+                  <div className="hero-shortcuts lv-muted">
+                    <span><code>@</code> {t("file")}</span>
+                    <span>·</span>
+                    <span><code>/</code> {t("commands")}</span>
+                    <span>·</span>
+                    <span>{t("drag image")}</span>
+                  </div>
+                </>
+              )}
               {starting && <p className="hero-status"><span className="lv-dot run" /> {t("Starting session…")}</p>}
             </div>
           )}
@@ -349,6 +371,39 @@ export function App() {
         </div>
       </div>
       <div className="chat-bottom">
+        {state.lastTurnError && !state.busy && (
+          <div className="recovery-bar" role="status">
+            <Icon name="warn" size={12} />
+            <span>{t("The last answer ended with an error.")}</span>
+            <span className="cb-spacer" />
+            <button type="button" className="lv-btn secondary" onClick={() => send({ type: "reconnect" })}>
+              <Icon name="refresh" size={11} /> {t("Reconnect agy")}
+            </button>
+            {lastUserText() && (
+              <button type="button" className="lv-btn primary" onClick={() => onSend({ text: lastUserText()! })}>
+                {t("Retry last message")}
+              </button>
+            )}
+          </div>
+        )}
+        {state.supportBanner && (
+          <div className="support-banner" role="status">
+            <Icon name="heart" size={12} />
+            <span>
+              {state.supportBanner.reason === "watchdog"
+                ? t("Swarm watchdog caught an issue early. Levity stays 100% free & zero-telemetry – keep agy compatibility funded?")
+                : state.supportBanner.reason === "replay"
+                  ? t("Swarm Replay exported! Levity stays 100% free & zero-telemetry – keep agy compatibility funded?")
+                  : t("Levity helped inspect {0} subagent sessions – 100% free & zero-telemetry. Keep agy compatibility funded?", state.supportBanner.count ?? 10)}
+            </span>
+            <button type="button" className="lv-btn primary" onClick={() => { send({ type: "openSponsor" }); send({ type: "dismissSupport" }); dispatch({ type: "dismissSupport" }); }}>
+              {t("Support on Ko-fi")}
+            </button>
+            <button type="button" className="lv-btn cb-icon" title={t("Dismiss")} aria-label={t("Dismiss")} onClick={() => { send({ type: "dismissSupport" }); dispatch({ type: "dismissSupport" }); }}>
+              <Icon name="x" size={11} />
+            </button>
+          </div>
+        )}
         {state.agentSupport?.status === "unavailable" && !supportHidden && (
           <div className="support-note" title={unavailableText(state.agentSupport)}>
             <Icon name="warn" size={12} />

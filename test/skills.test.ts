@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -6,7 +6,9 @@ import path from "node:path";
 import { copySkills, findSkillDirs, installSkills, listSkills, parseGithubUrl } from "../src/agy/skills";
 import { mcpAddArgs } from "../src/agy/tools";
 
-const tmp = (p: string) => fs.mkdtempSync(path.join(os.tmpdir(), p));
+const tmpDirs: string[] = [];
+const tmp = (p: string) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), p)); tmpDirs.push(d); return d; };
+after(() => { for (const d of tmpDirs) fs.rmSync(d, { recursive: true, force: true }); });
 const skill = (dir: string, name: string, desc = "d") => { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, "SKILL.md"), `---\nname: ${name}\ndescription: ${desc}\n---\nx`); };
 
 test("Skills: GitHub-Adressen, Ordner mit einem oder mehreren Skills, Kopieren ohne Überschreiben", async () => {

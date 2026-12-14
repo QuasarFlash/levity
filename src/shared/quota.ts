@@ -1,10 +1,10 @@
 // Limit-Warnung: Welche Kontingent-Gruppe gehört zum gewählten Modell, und ist sie leer?
 // agy nennt die Modelle einer Gruppe in deren Beschreibung:
-//   "Models within this group: Claude Opus 5.5, Claude Sonnet 5.5"
+//   "Models within this group: Claude Opus, Claude Sonnet"
 // Ohne vscode-Abhängigkeit (Host, Webview und Tests nutzen es).
 import type { ConfigOption, UsageGroup } from "./protocol";
 
-/** "Claude Sonnet 5.5 (Low)" → "claude sonnet 5.5" */
+/** "Claude Sonnet (Low)" → "claude sonnet" */
 const baseModelName = (name: string) => name.replace(/\s*\([^)]*\)\s*$/, "").trim().toLowerCase();
 
 function groupModels(g: UsageGroup): string[] {

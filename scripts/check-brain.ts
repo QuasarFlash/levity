@@ -23,9 +23,27 @@ console.log(`agy: ${version}`);
 console.log(`Brain: ${root}`);
 if (!fs.existsSync(root)) { console.error("Brain-Ordner fehlt – agy noch nie benutzt oder neuer Speicherort?"); process.exit(1); }
 
-const sessions = fs.readdirSync(root, { withFileTypes: true }).filter((d) => d.isDirectory())
-  .map((d) => ({ id: d.name, t: fs.statSync(path.join(root, d.name)).mtimeMs }))
-  .sort((a, b) => b.t - a.t).slice(0, all ? undefined : 20);
+let rootEntries: fs.Dirent[];
+try {
+  rootEntries = fs.readdirSync(root, { withFileTypes: true });
+} catch (e) {
+  console.error(`Brain-Ordner nicht lesbar: ${e instanceof Error ? e.message : String(e)}`);
+  process.exit(1);
+}
+
+const sessions = rootEntries
+  .filter((d) => d.isDirectory())
+  .flatMap((d) => {
+    try {
+      return [{ id: d.name, t: fs.statSync(path.join(root, d.name)).mtimeMs }];
+    } catch (e) {
+      bump("unlesbare Ordner übersprungen");
+      notes.push(`Ordner übersprungen (${d.name}): ${(e as NodeJS.ErrnoException)?.code ?? String(e)}`);
+      return [];
+    }
+  })
+  .sort((a, b) => b.t - a.t)
+  .slice(0, all ? undefined : 20);
 
 const KNOWN_LINE_TYPES = new Set(["SYSTEM_MESSAGE", "PLANNER_RESPONSE", "USER_INPUT", "GENERIC"]);
 const lineTypes = new Map<string, number>();
@@ -36,14 +54,23 @@ for (const { id } of sessions) {
   if (!fs.existsSync(sys)) { bump("ohne .system_generated"); continue; }
   const tf = path.join(sys, "logs", "transcript.jsonl");
   if (!fs.existsSync(tf)) { bump("ohne transcript.jsonl"); continue; }
+
+  let rawTranscript: string;
+  try {
+    rawTranscript = fs.readFileSync(tf, "utf8");
+  } catch (e) {
+    bump("unlesbare Ordner übersprungen");
+    notes.push(`Transcript übersprungen (${id}): ${(e as NodeJS.ErrnoException)?.code ?? String(e)}`);
+    continue;
+  }
   bump("mit Transcript");
 
   // Rohzeilen: Felder, auf die applyTranscriptLine angewiesen ist
-  const lines = fs.readFileSync(tf, "utf8").split("\n").filter((l) => l.trim());
+  const lines = rawTranscript.split("\n").filter((l) => l.trim());
   let bad = 0;
   for (const l of lines) {
-    let j: any;
-    try { j = JSON.parse(l); } catch { bad++; continue; }
+    let j: Record<string, unknown>;
+    try { j = JSON.parse(l) as Record<string, unknown>; } catch { bad++; continue; }
     lineTypes.set(String(j.type), (lineTypes.get(String(j.type)) ?? 0) + 1);
     if (!j.created_at) bump("Zeilen ohne created_at");
     if (j.status === undefined) bump("Zeilen ohne status");
@@ -55,10 +82,17 @@ for (const { id } of sessions) {
 
   const subDir = path.join(sys, "subagents");
   if (fs.existsSync(subDir)) {
-    for (const f of fs.readdirSync(subDir).filter((x) => x.endsWith(".json"))) {
+    let subFiles: string[] = [];
+    try { subFiles = fs.readdirSync(subDir).filter((x) => x.endsWith(".json")); }
+    catch (e) { notes.push(`subagents übersprungen (${id}): ${(e as NodeJS.ErrnoException)?.code ?? String(e)}`); }
+    for (const f of subFiles) {
       bump("Unteragenten-Dateien");
       try {
-        const j = JSON.parse(fs.readFileSync(path.join(subDir, f), "utf8"));
+        const j = JSON.parse(fs.readFileSync(path.join(subDir, f), "utf8")) as {
+          conversationId?: string;
+          subagentDescriptor?: { typeName?: string };
+          state?: unknown;
+        };
         if (!j.conversationId) problems.push(`${id}/subagents/${f}: conversationId fehlt`);
         if (!j.subagentDescriptor?.typeName) problems.push(`${id}/subagents/${f}: subagentDescriptor.typeName fehlt`);
         subStates.set(String(j.state), (subStates.get(String(j.state)) ?? 0) + 1);
@@ -69,12 +103,15 @@ for (const { id } of sessions) {
 
   const msgDir = path.join(sys, "messages");
   if (fs.existsSync(msgDir)) {
-    for (const f of fs.readdirSync(msgDir).filter((x) => x.endsWith(".json") && x !== "read.json")) {
+    let msgFiles: string[] = [];
+    try { msgFiles = fs.readdirSync(msgDir).filter((x) => x.endsWith(".json") && x !== "read.json"); }
+    catch (e) { notes.push(`messages übersprungen (${id}): ${(e as NodeJS.ErrnoException)?.code ?? String(e)}`); }
+    for (const f of msgFiles) {
       bump("Nachrichten");
       try {
-        const j = JSON.parse(fs.readFileSync(path.join(msgDir, f), "utf8"));
+        const j = JSON.parse(fs.readFileSync(path.join(msgDir, f), "utf8")) as Record<string, unknown>;
         for (const k of ["sender", "recipient", "timestamp"]) if (!(k in j)) problems.push(`${id}/messages/${f}: Feld ${k} fehlt`);
-        const tc = j.sourceMetadata?.tool?.toolCall;
+        const tc = (j.sourceMetadata as { tool?: { toolCall?: { argumentsJson?: unknown } } } | undefined)?.tool?.toolCall;
         if (tc) {
           bump("Nachrichten mit Werkzeugaufruf");
           if (tc.argumentsJson !== undefined && typeof tc.argumentsJson !== "string") problems.push(`${id}/messages/${f}: argumentsJson ist kein Text`);

@@ -6,6 +6,7 @@ import path from "node:path";
 import { execFile } from "node:child_process";
 import type { SkillInfo } from "../shared/protocol";
 import { parseFrontmatter } from "../agents/definitions";
+import { hasLeadingDash, insideRoot } from "../util/security";
 
 export function skillRoot(scope: SkillInfo["scope"], workspace: string | undefined, home = os.homedir()): string | undefined {
   if (scope === "global") return path.join(home, ".gemini", "config", "skills");
@@ -50,8 +51,13 @@ export function findSkillDirs(dir: string): string[] {
 export function parseGithubUrl(url: string): { repo: string; branch?: string; sub: string } | undefined {
   const m = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?(?:\/(?:tree|blob)\/([^/]+)(?:\/(.*?))?)?\/?$/i.exec(url.trim());
   if (!m) return undefined;
-  const sub = (m[4] ?? "").replace(/\/SKILL\.md$/i, "");
-  return { repo: `https://github.com/${m[1]}/${m[2]}.git`, branch: m[3], sub };
+  const [, owner, repo, branch, rawSub] = m;
+  if (hasLeadingDash(owner) || hasLeadingDash(repo) || owner === "." || owner === ".." || repo === "." || repo === "..") return undefined;
+  if (branch && (hasLeadingDash(branch) || branch === "." || branch === "..")) return undefined;
+  const sub = (rawSub ?? "").replace(/\/SKILL\.md$/i, "");
+  // Keine Pfadausbrüche (`..`) oder Nullbytes im Unterpfad zulassen
+  if (sub && sub.split(/[\\/]/).some((seg) => seg === ".." || seg.includes("\0"))) return undefined;
+  return { repo: `https://github.com/${owner}/${repo}.git`, branch, sub };
 }
 
 /** Skill-Ordner in das Ziel kopieren. Vorhandene werden nicht überschrieben. */
@@ -85,9 +91,9 @@ export async function installSkills(source: string, destRoot: string): Promise<{
   }
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "levity-skill-"));
   try {
-    await git(["clone", "--depth", "1", ...(gh.branch ? ["--branch", gh.branch] : []), gh.repo, tmp]);
+    await git(["clone", "--depth", "1", ...(gh.branch ? ["--branch", gh.branch] : []), "--", gh.repo, tmp]);
     const base = path.resolve(tmp, gh.sub);
-    if (!base.startsWith(tmp)) throw new Error("Invalid path in the address.");
+    if (!insideRoot(tmp, base, { allowEqual: true })) throw new Error("Invalid path in the address.");
     const dirs = findSkillDirs(base);
     if (!dirs.length) throw new Error("No SKILL.md found at this address.");
     return copySkills(dirs, destRoot);

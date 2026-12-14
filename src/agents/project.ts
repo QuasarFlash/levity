@@ -13,6 +13,7 @@ import type { AgentNode, AgentStep, ProjectFileInfo } from "../shared/protocol";
 import { normalizeAgyPath, pathKey } from "../util/paths";
 import { readSubagents, type SubagentRecord } from "./brain";
 import { stepLabel } from "./replay";
+import { format } from "../shared/lang";
 
 export type ProjectFile = ProjectFileInfo;
 export interface Customizations { rules: ProjectFile[]; skills: ProjectFile[]; workflows: ProjectFile[]; config: ProjectFile[] }
@@ -160,31 +161,39 @@ export function cleanStepText(s: string): { text: string; user: boolean } {
 /** Text als Markdown-Zitat, ohne dass er die Struktur des Dokuments stört. */
 const quote = (s: string) => s.trim().split(/\r?\n/).map((l) => `> ${l.replace(/^#+\s/, "")}`).join("\n");
 
-export function agentMarkdown(nodeId: string, nodes: AgentNode[], scrub: (s: string) => string = (s) => s): string {
+export type Translator = (msg: string, ...args: (string | number)[]) => string;
+const defaultTr: Translator = (msg, ...args) => (args.length ? format(msg, args) : msg);
+
+export function agentMarkdown(
+  nodeId: string,
+  nodes: AgentNode[],
+  scrub: (s: string) => string = (s) => s,
+  tr: Translator = defaultTr,
+): string {
   const node = nodes.find((n) => n.id === nodeId);
-  if (!node) return "# Not found\n\nThis agent's files are no longer in agy's brain folder.\n";
+  if (!node) return `# ${tr("Not found")}\n\n${tr("This agent's files are no longer in agy's brain folder.")}\n`;
   const name = (id: string) => nodes.find((n) => n.id === id)?.role ?? (id ? id.slice(0, 8) : "?");
   const tok = node.tokens.input + node.tokens.output;
-  const meta = [node.typeName, node.model, tok ? `${tok.toLocaleString("en")} tokens` : "", `${node.stepCount} steps`,
+  const meta = [node.typeName, node.model, tok ? `${tok.toLocaleString("en")} ${tr("tokens")}` : "", `${node.stepCount} ${tr("steps")}`,
     node.startedAt ? `${new Date(node.startedAt).toLocaleString()}` : ""].filter(Boolean).join(" · ");
   const out: string[] = [`# ${scrub(node.role)}`, "", meta, ""];
-  if (node.parentId) out.push(`Started by **${scrub(name(node.parentId))}**`, "");
-  if (node.prompt) out.push("## Brief", "", quote(scrub(node.prompt)), "");
+  if (node.parentId) out.push(tr("Started by **{0}**", scrub(name(node.parentId))), "");
+  if (node.prompt) out.push(`## ${tr("Brief")}`, "", quote(scrub(node.prompt)), "");
   const kids = nodes.filter((n) => n.parentId === node.id);
-  if (kids.length) out.push("## Subagents", "", ...kids.map((k) => `- **${scrub(k.role)}** (${k.typeName}${k.model ? `, ${k.model}` : ""}) – ${k.stepCount} steps`), "");
-  out.push("## Steps", "");
-  if (node.stepCount > node.steps.length) out.push(`*${node.stepCount - node.steps.length} earlier steps not shown.*`, "");
-  if (!node.steps.length) out.push("*No steps recorded.*", "");
+  if (kids.length) out.push(`## ${tr("Subagents")}`, "", ...kids.map((k) => `- **${scrub(k.role)}** (${k.typeName}${k.model ? `, ${k.model}` : ""}) – ${k.stepCount} ${tr("steps")}`), "");
+  out.push(`## ${tr("Steps")}`, "");
+  if (node.stepCount > node.steps.length) out.push(`*${tr("{0} earlier steps not shown.", node.stepCount - node.steps.length)}*`, "");
+  if (!node.steps.length) out.push(`*${tr("No steps recorded.")}*`, "");
   for (const s of node.steps) {
     const t = time(s.at);
     if (s.kind === "tool") { out.push(`- ${t ? `\`${t}\` ` : ""}**${scrub(stepLabel(s))}**`); continue; }
     const { text: raw, user } = cleanStepText(s.text ?? "");
     const text = scrub(raw);
     if (!text) continue;
-    out.push("", `**${user ? "You" : KIND_LABEL[s.kind]}**${t ? ` · \`${t}\`` : ""}`, "", quote(text), "");
+    out.push("", `**${user ? tr("You") : tr(KIND_LABEL[s.kind])}**${t ? ` · \`${t}\`` : ""}`, "", quote(text), "");
   }
   if (node.messages.length) {
-    out.push("", "## Messages received", "");
+    out.push("", `## ${tr("Messages received")}`, "");
     for (const m of node.messages) {
       out.push(`### ${scrub(name(m.from))} → ${scrub(name(m.to))}${m.at ? ` · ${time(m.at)}` : ""}`, "", quote(scrub(m.text || m.title || "")), "");
     }

@@ -25,19 +25,31 @@ export function reconstruct(disk: string | undefined, edits: Edit[], applied?: b
   }
   if (d === undefined) return undefined;
 
+  const replaceUnique = (text: string, needle: string, replacement: string): string | undefined => {
+    const idx = text.indexOf(needle);
+    if (idx < 0) return undefined;
+    // Mehrdeutiges Vorkommen (z. B. doppelte Zeile) → auf Ausschnitt-Diff zurückfallen statt falschen Vorschau-Diff zu bauen
+    if (text.indexOf(needle, idx + 1) >= 0) return undefined;
+    return text.slice(0, idx) + replacement + text.slice(idx + needle.length);
+  };
+
   const forward = (): { before: string; after: string } | undefined => {
     let cur = d;
     for (const e of es) {
-      if (!e.oldText || !cur.includes(e.oldText)) return undefined;
-      cur = cur.replace(e.oldText, () => e.newText);
+      if (!e.oldText) return undefined;
+      const next = replaceUnique(cur, e.oldText, e.newText);
+      if (next === undefined) return undefined;
+      cur = next;
     }
     return { before: d, after: cur };
   };
   const backward = (): { before: string; after: string } | undefined => {
     let cur = d;
     for (const e of [...es].reverse()) {
-      if (e.oldText == null || !e.newText || !cur.includes(e.newText)) return undefined;
-      cur = cur.replace(e.newText, () => e.oldText!);
+      if (e.oldText == null || !e.newText) return undefined;
+      const next = replaceUnique(cur, e.newText, e.oldText);
+      if (next === undefined) return undefined;
+      cur = next;
     }
     return { before: cur, after: d };
   };

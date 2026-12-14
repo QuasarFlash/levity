@@ -21,7 +21,7 @@ export function createStatusBar(manager: SessionManager): vscode.Disposable {
     const usable = groups.flatMap((g) => g.buckets.filter((b) => !b.disabled && b.remainingFraction > 0).map((b) => ({ g, b })));
     const min = usable.sort((a, b) => a.b.remainingFraction - b.b.remainingFraction)[0];
     const pct = min ? Math.round(min.b.remainingFraction * 100) : 0;
-    item.text = `$(feather) ${pct}%`;
+    item.text = `$(feather) ${tr("{0}% left", pct)}`;
     item.backgroundColor = pct <= 10 ? new vscode.ThemeColor("statusBarItem.warningBackground") : undefined;
     item.tooltip = tooltip(groups);
     item.show();

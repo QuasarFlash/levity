@@ -7,7 +7,19 @@ export interface JsonRpcError { code: number; message: string; data?: unknown }
 
 type Pending = { resolve: (v: unknown) => void; reject: (e: Error) => void };
 
-export type ClientRequestHandler = (method: string, params: any) => Promise<unknown>;
+export type ClientRequestHandler = (method: string, params: unknown) => Promise<unknown>;
+
+export interface AcpInitResult {
+  protocolVersion?: number;
+  authMethods?: Array<{ id: string; name?: string; description?: string }>;
+  agentCapabilities?: {
+    auth?: { logout?: boolean };
+    sessionCapabilities?: { fork?: boolean; close?: boolean };
+  };
+  [key: string]: unknown;
+}
+
+const MAX_BUFFER_CHARS = 16 * 1024 * 1024;
 
 export class AcpError extends Error {
   constructor(message: string, public readonly code?: number, public readonly data?: unknown) {
@@ -26,8 +38,8 @@ export class AcpConnection extends EventEmitter {
   private nextId = 1;
   private pending = new Map<number, Pending>();
   private buffer = "";
-  private initResult?: any;
-  private starting?: Promise<any>;
+  private initResult?: AcpInitResult;
+  private starting?: Promise<AcpInitResult>;
 
   constructor(
     private readonly agyPath: string,
@@ -38,17 +50,22 @@ export class AcpConnection extends EventEmitter {
     super();
   }
 
-  get initialized(): any | undefined { return this.initResult; }
+  get initialized(): AcpInitResult | undefined { return this.initResult; }
   get running(): boolean { return !!this.child && this.child.exitCode === null; }
 
   /** Startet den Prozess (einmalig) und führt `initialize` aus. */
-  start(clientVersion: string): Promise<any> {
+  start(clientVersion: string): Promise<AcpInitResult> {
     if (this.starting) return this.starting;
     this.starting = this.doStart(clientVersion).catch((e) => { this.starting = undefined; throw e; });
     return this.starting;
   }
 
-  private async doStart(clientVersion: string): Promise<any> {
+  private rejectAllPending(error: AcpError): void {
+    for (const p of this.pending.values()) p.reject(error);
+    this.pending.clear();
+  }
+
+  private async doStart(clientVersion: string): Promise<AcpInitResult> {
     this.log(`[acp] spawn ${this.agyPath} acp (cwd=${this.cwd ?? "-"})`);
     const child = spawn(this.agyPath, ["acp"], {
       cwd: this.cwd,
@@ -57,22 +74,35 @@ export class AcpConnection extends EventEmitter {
       windowsHide: true,
     });
     this.child = child;
+    this.buffer = "";
     child.stdout.setEncoding("utf8");
     child.stderr.setEncoding("utf8");
+    child.stdin.on("error", (e) => {
+      this.log(`[acp:stdin] error: ${e.message}`);
+    });
     child.stdout.on("data", (d: string) => this.onData(d));
     child.stderr.on("data", (d: string) => { this.log(`[acp:stderr] ${d.trimEnd()}`); this.emit("stderr", d); });
-    child.on("error", (e) => this.log(`[acp] process error: ${e.message}`));
+    child.on("error", (e) => {
+      this.log(`[acp] process error: ${e.message}`);
+      if (this.child === child) {
+        this.child = undefined;
+        this.initResult = undefined;
+        this.starting = undefined;
+      }
+      this.rejectAllPending(new AcpError(`agy process error: ${e.message}`));
+    });
     child.on("exit", (code) => {
       this.log(`[acp] exited with code ${code}`);
-      for (const p of this.pending.values()) p.reject(new AcpError(`agy exited (code ${code})`));
-      this.pending.clear();
-      this.child = undefined;
-      this.initResult = undefined;
-      this.starting = undefined;
+      this.rejectAllPending(new AcpError(`agy exited (code ${code})`));
+      if (this.child === child) {
+        this.child = undefined;
+        this.initResult = undefined;
+        this.starting = undefined;
+      }
       this.emit("exit", code);
     });
 
-    this.initResult = await this.request("initialize", {
+    this.initResult = await this.request<AcpInitResult>("initialize", {
       protocolVersion: 1,
       clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
       clientInfo: { name: "levity", title: "Levity", version: clientVersion },
@@ -80,10 +110,9 @@ export class AcpConnection extends EventEmitter {
     return this.initResult;
   }
 
-  request<T = any>(method: string, params: unknown, timeoutMs?: number): Promise<T> {
+  request<T = unknown>(method: string, params: unknown, timeoutMs?: number): Promise<T> {
     if (!this.child) return Promise.reject(new AcpError("agy is not running"));
     const id = this.nextId++;
-    this.write({ jsonrpc: "2.0", id, method, params });
     return new Promise<T>((resolve, reject) => {
       let timer: NodeJS.Timeout | undefined;
       if (timeoutMs) {
@@ -96,6 +125,11 @@ export class AcpConnection extends EventEmitter {
         resolve: (v) => { if (timer) clearTimeout(timer); resolve(v as T); },
         reject: (e) => { if (timer) clearTimeout(timer); reject(e); },
       });
+      if (!this.write({ jsonrpc: "2.0", id, method, params })) {
+        const p = this.pending.get(id);
+        this.pending.delete(id);
+        p?.reject(new AcpError("Failed to write to agy stdin"));
+      }
     });
   }
 
@@ -104,44 +138,76 @@ export class AcpConnection extends EventEmitter {
   }
 
   dispose(): void {
-    try { this.child?.kill(); } catch { /* ignore */ }
+    const child = this.child;
     this.child = undefined;
+    this.initResult = undefined;
+    this.starting = undefined;
+    this.buffer = "";
+    this.rejectAllPending(new AcpError("ACP connection disposed"));
+    try { child?.kill(); } catch { /* ignore */ }
   }
 
-  private write(msg: unknown): void {
-    this.child?.stdin.write(JSON.stringify(msg) + "\n");
+  private write(msg: unknown): boolean {
+    const stdin = this.child?.stdin;
+    if (!stdin || stdin.destroyed || !stdin.writable) return false;
+    try {
+      stdin.write(JSON.stringify(msg) + "\n");
+      return true;
+    } catch (e) {
+      this.log(`[acp:stdin] write failed: ${e instanceof Error ? e.message : String(e)}`);
+      return false;
+    }
   }
 
   private onData(chunk: string): void {
     this.buffer += chunk;
+    if (this.buffer.length > MAX_BUFFER_CHARS && !this.buffer.includes("\n")) {
+      this.log(`[acp] stdout buffer exceeded ${MAX_BUFFER_CHARS} chars without newline; dropping chunk`);
+      this.buffer = "";
+      return;
+    }
     let i: number;
     while ((i = this.buffer.indexOf("\n")) >= 0) {
       const line = this.buffer.slice(0, i).trim();
       this.buffer = this.buffer.slice(i + 1);
       if (!line) continue;
-      let msg: any;
-      try { msg = JSON.parse(line); } catch { this.log(`[acp] non-JSON line: ${line.slice(0, 200)}`); continue; }
+      let msg: Record<string, unknown>;
+      try {
+        const parsed: unknown = JSON.parse(line);
+        if (!parsed || typeof parsed !== "object") continue;
+        msg = parsed as Record<string, unknown>;
+      } catch {
+        this.log(`[acp] non-JSON line: ${line.slice(0, 200)}`);
+        continue;
+      }
       this.dispatch(msg);
     }
   }
 
-  private dispatch(msg: any): void {
-    if (msg.id !== undefined && msg.method) {
+  private dispatch(msg: Record<string, unknown>): void {
+    if (msg.id !== undefined && typeof msg.method === "string") {
       // Anfrage des Agenten an uns
       this.onClientRequest(msg.method, msg.params).then(
         (result) => this.write({ jsonrpc: "2.0", id: msg.id, result: result ?? null }),
-        (err: any) => this.write({
-          jsonrpc: "2.0", id: msg.id,
-          error: { code: err?.code ?? -32603, message: String(err?.message ?? err) },
-        }),
+        (err: unknown) => {
+          const e = err as { code?: number; message?: string } | undefined;
+          this.write({
+            jsonrpc: "2.0", id: msg.id,
+            error: { code: typeof e?.code === "number" ? e.code : -32603, message: String(e?.message ?? err) },
+          });
+        },
       );
-    } else if (msg.id !== undefined) {
+    } else if (typeof msg.id === "number") {
       const p = this.pending.get(msg.id);
       if (!p) return;
       this.pending.delete(msg.id);
-      if (msg.error) p.reject(new AcpError(msg.error.message ?? "ACP error", msg.error.code, msg.error.data));
-      else p.resolve(msg.result);
-    } else if (msg.method) {
+      if (msg.error && typeof msg.error === "object") {
+        const err = msg.error as { message?: string; code?: number; data?: unknown };
+        p.reject(new AcpError(err.message ?? "ACP error", err.code, err.data));
+      } else {
+        p.resolve(msg.result);
+      }
+    } else if (typeof msg.method === "string") {
       this.emit("notification", msg.method, msg.params);
     }
   }

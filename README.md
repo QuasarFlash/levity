@@ -1,9 +1,14 @@
 # Levity – open Antigravity's black box
 
+[![CI](https://github.com/YoutscheenDerEchte/levity/actions/workflows/ci.yml/badge.svg)](https://github.com/YoutscheenDerEchte/levity/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Zero Telemetry](https://img.shields.io/badge/Telemetry-Zero-brightgreen.svg)](#privacy)
+[![Languages: EN · DE · ES · 简体中文](https://img.shields.io/badge/Languages-EN%20%C2%B7%20DE%20%C2%B7%20ES%20%C2%B7%20%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-6c63ff.svg)](#everything-else)
+[![Support on Ko-fi](https://img.shields.io/badge/Ko--fi-Support%20Levity-ff5e5b.svg?logo=ko-fi&logoColor=white)](https://ko-fi.com/levity_youtscheen)
+
 **See what your agents do. Then shape how they work.**
 
-Levity is a visual agent chat for the Antigravity CLI (`agy`) in VS Code. agy hands work to subagents, teams and swarms –
-Levity shows you who does what, what it costs, and lets you change it in one click.
+Levity is a visual agent chat and observability cockpit for the Antigravity CLI (`agy`) in VS Code — fully localized in **English, Deutsch, Español, and 简体中文**, with **zero telemetry**. agy hands work to subagents, teams and swarms – Levity shows you who does what, what it costs, and lets you change it in one click.
 
 > Found a bug or missing something? Please report it
 > (sidebar → bug icon, or **Levity: Report a Problem** – opens a GitHub issue with your versions filled in).
@@ -62,19 +67,9 @@ Once you see how your agents work, take control: define your own agents and orch
 
 ## Screenshots
 
-<table>
-  <tr>
-    <td><img src="media/screenshots/chat-dark.png" alt="Chat with a side-by-side diff, terminal output with exit badge and changed-files card"></td>
-    <td><img src="media/screenshots/chat-light.png" alt="The same chat in a light theme"></td>
-  </tr>
-  <tr>
-    <td><img src="media/screenshots/agent-map.png" alt="Agent map with a nested team of subagents"></td>
-    <td><img src="media/screenshots/slash-menu.png" alt="Slash menu with Levity and agy commands"></td>
-  </tr>
-  <tr>
-    <td colspan="2"><img src="media/screenshots/catalog.png" alt="Plugins & MCP servers catalog"></td>
-  </tr>
-</table>
+![Chat with the Levity sidebar: agy fixes a bug in cart.ts – side-by-side diff with the changed words highlighted, a compact terminal block with exit badge, the changed-files card and the quota receipt](media/screenshots/chat.png)
+
+![Plugins & MCP servers: agy's plugin catalog with search, categories and recommendations for developers, install with one click – plus a tab to add your own](media/screenshots/catalog.png)
 
 ## Everything else
 
@@ -171,10 +166,12 @@ npm run check:brain      # after an agy update: does agy's brain folder still lo
 | `levity.language` | `auto` | Language of the Levity interface: auto (VS Code), en, de, es, zh-cn |
 | `levity.startAnimation` | `true` | Show the logo animation when the sidebar opens for the first time |
 
-## Support
+## Support & Sustainability
 
-Levity is free. If it makes your day better, you can support the project on
-[Ko-fi](https://ko-fi.com/levity_youtscheen). ♥
+Levity is 100 % open source (MIT), free to use, and collects **zero telemetry**.
+Keeping Subagent Cards, the Agent Map, Quota Receipts, and Swarm Replay working smoothly means reverse-engineering and tracking `agy`'s undocumented internal `brain` layout across every CLI release.
+
+If Levity saves you quota, time, or debugging headaches — or if your team relies on rapid `agy`-compatibility updates — you can support ongoing maintenance on [Ko-fi](https://ko-fi.com/levity_youtscheen). ♥
 
 ## License
 

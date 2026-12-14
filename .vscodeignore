@@ -17,8 +17,10 @@ tsconfig.json
 **/*.map
 assets/**
 .tour/**
-# Aus media/ nur die Symbole ausliefern (keine Screenshots oder sonstigen Bilder)
+# Aus media/ nur die Symbole und Walkthrough-Texte ausliefern (keine großen Screenshots/GIFs)
 media/**
 !media/icon.png
 !media/activity.png
+!media/activity.svg
 !media/agent-line.svg
+!media/walkthrough/**

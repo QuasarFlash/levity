@@ -7,7 +7,7 @@ import { t } from "../shared/i18n";
 const ACTIVITY_LABEL: Record<SwarmMember["activity"], string> = { working: "working", waiting: "waiting", stopped: "stopped" };
 const ACTIVITY_TONE: Record<SwarmMember["activity"], string> = { working: "run", waiting: "muted", stopped: "err" };
 
-/** Kurzer Modellname: "claude-sonnet-5-5-low" → "sonnet 5.5 low". */
+/** Kurzer Modellname: "claude-sonnet-4-5-low" → "sonnet 4.5 low". */
 export function shortModel(model?: string): string {
   if (!model) return "";
   return model.replace(/^(claude|gemini|gpt)-/, "").replace(/-(\d+)-(\d+)/, " $1.$2").replace(/-/g, " ");
@@ -25,7 +25,7 @@ function PostText({ text }: { text: string }) {
   return (
     <span className="swarm-text">
       {parts.map((p, i) => /^@/.test(p) ? <span key={i} className="swarm-mention">{p}</span>
-        : /^\[done\]$/i.test(p) ? <span key={i} className="lv-pill swarm-done">done</span>
+        : /^\[done\]$/i.test(p) ? <span key={i} className="lv-pill swarm-done">{t("done")}</span>
         : <span key={i}>{p}</span>)}
     </span>
   );
@@ -59,6 +59,7 @@ export function SwarmPanel({ swarm }: { swarm: SwarmState }) {
       </button>
       {open && (
         <div className="swarm-body">
+          <div className="lv-muted swarm-note">{t("Experimental agy /swarm view. For repeatable multi-stage workflows, use Team presets in Agent Studio.")}</div>
           {swarm.goal && (
             <div className="swarm-goal"><strong>{swarm.goal.title}</strong>{swarm.goal.line && <span className="lv-muted"> — {swarm.goal.line}</span>}</div>
           )}

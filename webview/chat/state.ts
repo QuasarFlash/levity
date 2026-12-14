@@ -1,5 +1,6 @@
 // Übersetzt den Strom aus ACP-Updates in eine Zeitleiste für die Chat-Ansicht.
-import type { AgentNode, AgentSupport, AvailableCommand, ChangeSet, ConfigOption, EditorContext, HostToChat, Mention, PermissionOption, PromptExtras, PromptUsage, QuotaWait, SavedPrompt, SwarmState, ToolCall, TurnReceipt, UsageGroup, WatchAlert } from "../../src/shared/protocol";
+import type { AgentNode, AgentSupport, AvailableCommand, ChangeSet, ConfigOption, EditorContext, HostToChat, Mention, PermissionOption, PromptExtras, PromptUsage, QuotaWait, SavedPrompt, SessionUpdate, SwarmState, ToolCall, TurnReceipt, UsageGroup, WatchAlert } from "../../src/shared/protocol";
+import { unpackAgentPayload } from "../../src/shared/agentPayload";
 
 export type Item =
   | { kind: "user"; id: string; text: string; queued?: boolean; attachments?: string[]; images?: string[] }
@@ -37,6 +38,8 @@ export interface ChatState {
   agentSupport?: AgentSupport;
   goalSince?: number; // Start des aktuellen Ziels (nur in dieser Ansicht bekannt)
   quotaWait?: QuotaWait | null; // Nachricht wartet auf freies Kontingent
+  lastTurnError?: boolean; // letzte Antwort endete mit Fehler (1-Klick-Recovery)
+  supportBanner?: { reason: "subagents" | "watchdog" | "replay"; count?: number } | null;
 }
 
 /** Eine abzuschickende Nachricht samt Anhängen (auch für die Warteschlange). */
@@ -59,6 +62,7 @@ export type Action =
   | { type: "clearQueue" }
   | { type: "quotaLoading" }
   | { type: "dismissWatch"; id: string }
+  | { type: "dismissSupport" }
   | { type: "permissionChoice"; requestId: number; optionId: string | null };
 
 function closeThought(items: Item[], now: number): Item[] {
@@ -69,12 +73,12 @@ function closeThought(items: Item[], now: number): Item[] {
   return items;
 }
 
-function mergeCall(a: ToolCall, b: ToolCall): ToolCall {
-  const out: ToolCall = { ...a };
+function mergeCall(a: ToolCall, b: Partial<ToolCall>): ToolCall {
+  const out: Record<string, unknown> = { ...a };
   for (const [k, v] of Object.entries(b)) {
-    if (v !== undefined && v !== null && k !== "sessionUpdate") (out as any)[k] = v;
+    if (v !== undefined && v !== null && k !== "sessionUpdate") out[k] = v;
   }
-  return out;
+  return out as unknown as ToolCall;
 }
 
 export function reducer(state: ChatState, action: Action): ChatState {
@@ -94,6 +98,8 @@ export function reducer(state: ChatState, action: Action): ChatState {
       return { ...state, items: [...state.items, { kind: "quota", id: nid(), loading: true }] };
     case "dismissWatch":
       return { ...state, items: state.items.map((it) => it.kind === "watch" && it.id === action.id ? { ...it, dismissed: true } : it) };
+    case "dismissSupport":
+      return { ...state, supportBanner: null };
     case "permissionChoice":
       return {
         ...state,
@@ -121,7 +127,7 @@ function hostReducer(state: ChatState, msg: HostToChat, now: number): ChatState 
     case "replayDone":
       return { ...state, replaying: false, items: closeThought(state.items, now) };
     case "turnStart":
-      return { ...state, busy: true, turnStartedAt: now };
+      return { ...state, busy: true, turnStartedAt: now, lastTurnError: false };
     case "turnEnd": {
       let items = closeThought(state.items, now);
       items = items.map((it) => it.kind === "tool" && !it.endedAt ? { ...it, endedAt: now } : it);
@@ -129,7 +135,7 @@ function hostReducer(state: ChatState, msg: HostToChat, now: number): ChatState 
       if (msg.usage && (msg.usage.totalTokens || msg.usage.inputTokens || msg.usage.outputTokens)) {
         items = [...items, { kind: "usage", id: nid(), usage: msg.usage, ms: state.turnStartedAt ? now - state.turnStartedAt : undefined }];
       }
-      return { ...state, busy: false, turnStartedAt: undefined, items, lastUsage: msg.usage ?? state.lastUsage };
+      return { ...state, busy: false, turnStartedAt: undefined, lastTurnError: msg.stopReason === "error", items, lastUsage: msg.usage ?? state.lastUsage };
     }
     case "hint":
       return { ...state, items: [...state.items, { kind: "notice", id: nid(), tone: "info", text: msg.message, hint: true }] };
@@ -149,7 +155,7 @@ function hostReducer(state: ChatState, msg: HostToChat, now: number): ChatState 
           ? { ...it, resolved: true, choice: it.choice ?? msg.choice ?? "cancelled" } : it),
       };
     case "agents":
-      return { ...state, agents: msg.nodes };
+      return { ...state, agents: unpackAgentPayload(msg.nodes, msg.definitions) };
     case "swarm":
       return { ...state, swarm: msg.swarm };
     case "agentSupport":
@@ -184,6 +190,8 @@ function hostReducer(state: ChatState, msg: HostToChat, now: number): ChatState 
       return { ...state, items: [...closeThought(state.items, now), { kind: "watch", id: nid(), alert: msg.alert }] };
     case "budgetHit":
       return { ...state, items: [...closeThought(state.items, now), { kind: "budget", id: nid(), used: msg.used, budget: msg.budget }] };
+    case "supportBanner":
+      return { ...state, supportBanner: { reason: msg.reason, count: msg.count } };
     case "quotaWait":
       return { ...state, quotaWait: msg.wait };
     case "sendPrompt": // wird in App wie eine Nutzereingabe abgeschickt
@@ -193,43 +201,46 @@ function hostReducer(state: ChatState, msg: HostToChat, now: number): ChatState 
     case "theme":
       return state; // wird im Composer behandelt
     case "update":
-      return applyUpdate(state, msg.update as any, now);
+      return applyUpdate(state, msg.update, now);
   }
 }
 
-function applyUpdate(state: ChatState, u: any, now: number): ChatState {
+function applyUpdate(state: ChatState, u: SessionUpdate, now: number): ChatState {
   const items = state.items;
   const last = items[items.length - 1];
+  const contentText = (v: unknown) =>
+    v && typeof v === "object" && typeof (v as { text?: unknown }).text === "string" ? (v as { text: string }).text : "";
   switch (u.sessionUpdate) {
     case "user_message_chunk": {
-      const text = u.content?.text ?? "";
+      const text = contentText(u.content);
       if (last?.kind === "user" && state.replaying) return { ...state, items: [...items.slice(0, -1), { ...last, text: last.text + text }] };
       if (!state.replaying) return state; // eigene Prompts haben wir lokal schon eingetragen
       return { ...state, items: [...closeThought(items, now), { kind: "user", id: nid(), text }] };
     }
     case "agent_message_chunk": {
-      const text = u.content?.text ?? "";
+      const text = contentText(u.content);
       if (last?.kind === "text") return { ...state, items: [...items.slice(0, -1), { ...last, text: last.text + text }] };
       return { ...state, items: [...closeThought(items, now), { kind: "text", id: nid(), text }] };
     }
     case "agent_thought_chunk": {
-      const text = u.content?.text ?? "";
+      const text = contentText(u.content);
       if (last?.kind === "thought" && !last.endedAt) return { ...state, items: [...items.slice(0, -1), { ...last, text: last.text + text }] };
       return { ...state, items: [...items, { kind: "thought", id: nid(), text, startedAt: now }] };
     }
     case "tool_call":
     case "tool_call_update": {
-      const idx = items.findIndex((it) => it.kind === "tool" && it.call.toolCallId === u.toolCallId);
-      const done = u.status === "completed" || u.status === "failed";
+      const tc = u as ToolCall;
+      const idx = items.findIndex((it) => it.kind === "tool" && it.call.toolCallId === tc.toolCallId);
+      const done = tc.status === "completed" || tc.status === "failed";
       if (idx >= 0) {
         const it = items[idx] as Extract<Item, { kind: "tool" }>;
-        const next = { ...it, call: mergeCall(it.call, u), endedAt: done ? (it.endedAt ?? now) : it.endedAt };
+        const next = { ...it, call: mergeCall(it.call, tc), endedAt: done ? (it.endedAt ?? now) : it.endedAt };
         return { ...state, items: [...items.slice(0, idx), next, ...items.slice(idx + 1)] };
       }
-      return { ...state, items: [...closeThought(items, now), { kind: "tool", id: nid(), call: mergeCall({ toolCallId: u.toolCallId }, u), startedAt: now, endedAt: done ? now : undefined }] };
+      return { ...state, items: [...closeThought(items, now), { kind: "tool", id: nid(), call: mergeCall({ toolCallId: tc.toolCallId }, tc), startedAt: now, endedAt: done ? now : undefined }] };
     }
     case "plan": {
-      const entries = u.entries ?? [];
+      const entries = Array.isArray(u.entries) ? (u.entries as { content: string; status: string }[]) : [];
       const pIdx = items.map((i) => i.kind).lastIndexOf("plan");
       const lastUser = items.map((i) => i.kind).lastIndexOf("user");
       if (pIdx > lastUser && pIdx >= 0) {
@@ -239,18 +250,18 @@ function applyUpdate(state: ChatState, u: any, now: number): ChatState {
       return { ...state, items: [...closeThought(items, now), { kind: "plan", id: nid(), entries }] };
     }
     case "usage_update":
-      return { ...state, context: { used: u.used, size: u.size } };
+      return { ...state, context: { used: Number(u.used ?? 0), size: Number(u.size ?? 0) } };
     case "available_commands_update":
-      return { ...state, commands: u.availableCommands ?? [] };
+      return { ...state, commands: Array.isArray(u.availableCommands) ? (u.availableCommands as AvailableCommand[]) : [] };
     case "config_option_update":
-      return { ...state, configOptions: u.configOptions ?? state.configOptions };
+      return { ...state, configOptions: Array.isArray(u.configOptions) ? (u.configOptions as ConfigOption[]) : state.configOptions };
     case "current_mode_update":
       return {
         ...state,
-        configOptions: state.configOptions.map((o) => o.id === "mode" ? { ...o, currentValue: u.currentModeId } : o),
+        configOptions: state.configOptions.map((o) => o.id === "mode" ? { ...o, currentValue: String(u.currentModeId ?? o.currentValue) } : o),
       };
     case "session_info_update":
-      return u.title ? { ...state, title: u.title } : state;
+      return typeof u.title === "string" && u.title ? { ...state, title: u.title } : state;
     default:
       return state;
   }

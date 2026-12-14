@@ -61,29 +61,39 @@ export function ToolBlock({ call, startedAt, endedAt, permission }: { call: Tool
   const preview = expanded || outLines.length <= PREVIEW ? outLines : running ? outLines.slice(-PREVIEW) : outLines.slice(0, PREVIEW);
   const hasIo = showIn || !!out || (call.kind === "execute" && !!inp && inp !== detail);
 
+  const headContent = (
+    <>
+      <Icon name={icon} size={13} />
+      <span className="tool-label">{t(label)}</span>
+      <span className="tool-detail lv-mono" title={full}>{detail}</span>
+      {permission && (
+        <span className={`tool-badge ${permission === "allowed" ? "ok" : "err"}`}>
+          <Icon name={permission === "allowed" ? "check" : "x"} size={10} />
+          {permission === "allowed" ? t("allowed") : permission === "cancelled" ? t("cancelled") : t("denied")}
+        </span>
+      )}
+      {exitCode !== undefined && (
+        <span className={`tool-badge ${exitCode === 0 ? "ok" : "err"}`} title={`${t("Exit code")} ${exitCode}`}>
+          {exitCode === 0 ? "✓" : "✗"} {exitCode}
+        </span>
+      )}
+      {hasIo && !shown && !!outLines.length && out && <span className="tool-lines">{outLines.length} {t(outLines.length === 1 ? "line" : "lines")}</span>}
+      {hasIo && <span className={`tool-chev ${shown ? "open" : ""}`}><Icon name="chev-right" size={11} /></span>}
+      {endedAt && <span className="tool-time">{duration(endedAt - startedAt)}</span>}
+    </>
+  );
+
   return (
     <div className="tl-row">
-      <Bullet tone={tone as any} />
+      <Bullet tone={tone} />
       <div className="tl-body">
-        <div className={`tool-head ${hasIo ? "can-open" : ""}`} onClick={hasIo ? () => setOpen(!shown) : undefined}>
-          <Icon name={icon} size={13} />
-          <span className="tool-label">{label}</span>
-          <span className="tool-detail lv-mono" title={full}>{detail}</span>
-          {permission && (
-            <span className={`tool-badge ${permission === "allowed" ? "ok" : "err"}`}>
-              <Icon name={permission === "allowed" ? "check" : "x"} size={10} />
-              {permission === "allowed" ? t("allowed") : permission === "cancelled" ? t("cancelled") : t("denied")}
-            </span>
-          )}
-          {exitCode !== undefined && (
-            <span className={`tool-badge ${exitCode === 0 ? "ok" : "err"}`} title={`${t("Exit code")} ${exitCode}`}>
-              {exitCode === 0 ? "✓" : "✗"} {exitCode}
-            </span>
-          )}
-          {hasIo && !shown && !!outLines.length && out && <span className="tool-lines">{outLines.length} {t(outLines.length === 1 ? "line" : "lines")}</span>}
-          {hasIo && <span className={`tool-chev ${shown ? "open" : ""}`}><Icon name="chev-right" size={11} /></span>}
-          {endedAt && <span className="tool-time">{duration(endedAt - startedAt)}</span>}
-        </div>
+        {hasIo ? (
+          <button type="button" className="tool-head can-open" aria-expanded={shown} onClick={() => setOpen(!shown)}>
+            {headContent}
+          </button>
+        ) : (
+          <div className="tool-head">{headContent}</div>
+        )}
         {hasIo && shown && (
           <div className="io">
             {call.kind === "execute" && inp && inp !== detail && <IoRow tag="IN" text={inp} />}
@@ -168,7 +178,7 @@ export function PlanBlock({ entries }: { entries: { content: string; status: str
     <div className="tl-row">
       <Bullet tone="muted" />
       <div className="tl-body">
-        <div className="tool-head"><Icon name="list" size={13} /><span className="tool-label">Plan</span></div>
+        <div className="tool-head"><Icon name="list" size={13} /><span className="tool-label">{t("Plan")}</span></div>
         <ul className="plan">
           {entries.map((e, i) => (
             <li key={i} className={`plan-item ${e.status}`}>
@@ -240,7 +250,7 @@ export function Working({ since }: { since?: number }) {
   return (
     <div className="working" aria-live="polite">
       <span className="working-dots"><i /><i /><i /></span>
-      <span className="working-verb">{VERBS[i]}…</span>
+      <span className="working-verb">{t(VERBS[i])}…</span>
       {since && <span className="working-time">{duration(Date.now() - since)}</span>}
     </div>
   );

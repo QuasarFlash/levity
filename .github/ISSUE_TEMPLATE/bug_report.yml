@@ -1,0 +1,37 @@
+name: Bug Report / agy Compatibility Issue
+description: Report a bug, crash, or compatibility issue with a new agy version
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting an issue! Tip: You can also run **Levity: Report a Problem** inside VS Code to pre-fill your versions automatically.
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: A clear description of the bug and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open Levity sidebar
+        2. Start a session with ...
+        3. Observe ...
+  - type: input
+    id: versions
+    attributes:
+      label: Versions (Levity / agy / VS Code / OS)
+      placeholder: "Levity 0.5.2 · agy 1.5.27 · VS Code 1.96 · Windows 11"
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs or check:brain output (optional)
+      description: Please remove any personal tokens or secrets before pasting.
+      render: text

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.0 – 2026-12-14
+
+- **First-60-Seconds experience**: preview an interactive **Swarm Replay demo** (`Levity: Preview Swarm Replay Demo`) or explore **Agent Studio** right from the setup assistant and walkthrough, even before installing or signing in to `agy`.
+- **1-click starter templates & chat starters**: Agent Studio now includes 4 curated starter agent templates (*Code Reviewer*, *Test Writer*, *Docs Writer*, *Bug Hunter*), and empty chats offer clickable starter prompts plus `@`/`/`/image shortcut hints.
+- **Agent Map front & center**: promoted **Open Agent Map** directly into the chat editor title bar (`navigation@0`), added **Open Project Page** to the chat menu, and added a curated localized **What's New** panel with deep links.
+- **UX & accessibility polish**: responsive `@container`-aware narrow sidebar overflow menu, crisp monochrome vector activity icon (`activity.svg`), shorter accessible first-run-only splash animation, unambiguous status bar quota label (`{0}% left`), empty-folder session rescue button, 1-click reconnect/retry recovery bar on errors, semantic `<button aria-expanded>` disclosures, and complete 4-language (`en`, `de`, `es`, `zh-cn`) UI localization.
+- **Security hardening**: eliminated shell interpolation in terminal login (`shellPath`/`shellArgs`), added strict `insideRoot` & session ID validation across all file/brain/skill/studio paths, blocked `http:` and UNC/SMB paths in links, masked `--header`/`--env` credentials in logs, added workspace MCP secret confirmation, verified process identity before stopping the Remote Control daemon, and added strict SHA-256 CSP + token redaction to standalone HTML Swarm Replay exports.
+- **Reliability & performance**: hardened ACP process lifecycle and cancel grace timeout, prevented FIFO eviction of active diff proposals/applied diffs, upgraded `AgentWatcher` with `fs.watch`, 3-tick hysteresis, and cache eviction, switched session full-text search to non-blocking async streaming with `AbortSignal`, reduced host & webview bundle sizes (-42 % host bundle, clean vendor chunks), improved `sideDiff` and large Replay timeline rendering, and expanded Multi-Root workspace support.
+- **Release & community readiness**: added `SECURITY.md`, `CONTRIBUTING.md`, `.github/FUNDING.yml`, issue templates, macOS CI coverage, automated VS Code Marketplace & Open VSX tag-release workflows, and 20 new security/contract unit tests (125 tests passing).
+
 ## 0.5.2 – 2026-12-11
 
 - Fixed: right after the start animation the sidebar briefly showed "Install agy" before Levity had found agy. It now shows "Loading…" until the check is done.
@@ -21,7 +31,7 @@
 - The agent map has the look of the team builder: dot grid, cards with a colour edge, ports, state chips and model.
 - All catalog cards share one look.
 - Calmer sidebar with a start animation: the Levity logo appears large when the sidebar first opens (`levity.startAnimation`). Action icons no longer cover session titles on hover.
-- Remote Control: starting, connecting and stopping work again, and the status is detected reliably. (The 0.3.0 entry said "in the Antigravity app on your phone" – it is the browser at antigravity.google.com, which also works on a phone.)
+- Remote Control: reliable start, connect, stop, and status detection for continuing sessions in the browser at `antigravity.google.com` (desktop or phone).
 
 ## 0.4.0 – 2026-12-11
 
@@ -51,14 +61,12 @@
 - New: the **context meter** compacts the conversation when clicked (`/compact`) and warns from 80 %.
 - New: **full-text search** in the session list – finds words in prompts and answers and shows a snippet.
 - New: lines agy changed are **marked in the editor** (gutter and scrollbar) until you edit them, and problems get a **Fix with agy** quick fix (`levity.highlightAgentChanges`, `levity.fixWithAgy`).
-- New: **Remote Control** – continue agy sessions in the Antigravity app on your phone; start and stop it from the sidebar or with "Levity: Remote Control".
+- New: **Remote Control** – continue agy sessions in the browser at `antigravity.google.com` (desktop or phone); start and stop it from the sidebar or with "Levity: Remote Control".
 - New setting `levity.defaultThinking`: thinking level for new sessions, also those Levity starts for you (team presets, "Fix with agy").
 - Clearer help when Google rejects an account ("Eligibility check failed"): verify link, Google account, use another account, check again.
 - Review fixes: diff contents and change sets are capped and freed, timers are cleaned up, keyboard access for agent hover cards and pickers, reduced-motion support, copy works everywhere.
 
 ## 0.2.2 – 2026-12-10
-
-(Includes everything planned for 0.2.1, which was not released separately.)
 
 - Terminal output without agy's filler lines ("Command exited with code 0 … Command output:"); a small badge shows the exit code (✓ 0 / ✗ 1).
 - Permissions no longer add a second row: the tool row gets an "allowed" / "denied" badge.

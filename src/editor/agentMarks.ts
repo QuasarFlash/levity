@@ -5,12 +5,15 @@ import { changedLines } from "./lineChanges";
 import { pathKey } from "../util/paths";
 import { tr } from "../l10n";
 
-interface Mark { after: string; lines: number[]; title: string; at: number }
+interface Mark { after: string; bytes: number; lines: number[]; title: string; at: number }
 
+const MAX_MARKS = 50;
+const MAX_MARK_BYTES = 10 * 1024 * 1024;
 const norm = (s: string) => s.replace(/\r\n/g, "\n");
 
 export class AgentMarks implements vscode.Disposable {
   private marks = new Map<string, Mark>();
+  private totalBytes = 0;
   private readonly deco: vscode.TextEditorDecorationType;
   private readonly subs: vscode.Disposable[] = [];
 
@@ -26,8 +29,9 @@ export class AgentMarks implements vscode.Disposable {
       vscode.workspace.onDidChangeTextDocument((e) => this.refreshDoc(e.document)),
       vscode.workspace.onDidSaveTextDocument((d) => {
         // Gespeichert und anders als agys Fassung: Markierungen dieser Datei verwerfen
-        const m = this.marks.get(pathKey(d.uri.fsPath));
-        if (m && norm(d.getText()) !== norm(m.after)) { this.marks.delete(pathKey(d.uri.fsPath)); this.refreshDoc(d); }
+        const k = pathKey(d.uri.fsPath);
+        const m = this.marks.get(k);
+        if (m && norm(d.getText()) !== norm(m.after)) { this.deleteMark(k); this.refreshDoc(d); }
       }),
       vscode.workspace.onDidChangeConfiguration((e) => { if (e.affectsConfiguration("levity.highlightAgentChanges")) this.refreshAll(); }),
     );
@@ -37,18 +41,37 @@ export class AgentMarks implements vscode.Disposable {
     return vscode.workspace.getConfiguration("levity").get<boolean>("highlightAgentChanges", true);
   }
 
-  /** Nach einer Antwort: geänderte Dateien merken. */
+  private deleteMark(key: string): void {
+    const prev = this.marks.get(key);
+    if (!prev) return;
+    this.totalBytes = Math.max(0, this.totalBytes - prev.bytes);
+    this.marks.delete(key);
+  }
+
+  /** Nach einer Antwort: geänderte Dateien merken (mit LRU- & Byte-Obergrenze). */
   record(changes: { file: string; before: string | null | undefined; after: string | null }[], title: string): void {
     for (const c of changes) {
-      if (c.after === null) { this.marks.delete(pathKey(c.file)); continue; }
+      const key = pathKey(c.file);
+      if (c.after === null) { this.deleteMark(key); continue; }
+      const bytes = Buffer.byteLength(c.after, "utf8");
+      if (bytes > MAX_MARK_BYTES / 2) { this.deleteMark(key); continue; }
       const lines = changedLines(c.before ?? null, c.after);
-      if (lines.length) this.marks.set(pathKey(c.file), { after: c.after, lines, title, at: Date.now() });
+      if (!lines.length) continue;
+      this.deleteMark(key);
+      this.marks.set(key, { after: c.after, bytes, lines, title, at: Date.now() });
+      this.totalBytes += bytes;
+      while (this.marks.size > MAX_MARKS || this.totalBytes > MAX_MARK_BYTES) {
+        const oldest = this.marks.keys().next().value;
+        if (!oldest) break;
+        this.deleteMark(oldest);
+      }
     }
     this.refreshAll();
   }
 
   clear(): void {
     this.marks.clear();
+    this.totalBytes = 0;
     this.refreshAll();
   }
 

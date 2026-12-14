@@ -12,24 +12,45 @@ type Op = { op: "eq" | "del" | "add"; a?: string; b?: string };
 
 const MAX_CELLS = 400_000;
 
-/** Längste gemeinsame Teilfolge → Folge aus eq/del/add. */
+/** Längste gemeinsame Teilfolge mit Prefix-/Suffix-Trimming → Folge aus eq/del/add. */
 function lcsOps<T>(a: T[], b: T[], eq: (x: T, y: T) => boolean): { op: "eq" | "del" | "add"; i: number; j: number }[] {
-  const n = a.length, m = b.length;
-  if (n * m > MAX_CELLS) {
-    return [...a.map((_, i) => ({ op: "del" as const, i, j: -1 })), ...b.map((_, j) => ({ op: "add" as const, i: -1, j }))];
-  }
-  const dp: Uint32Array[] = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
-  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--)
-    dp[i][j] = eq(a[i], b[j]) ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+  // Gemeinsamen Anfang und gemeinsames Ende vorab abspalten: reduziert N×M bei lokalen Edits drastisch
+  let start = 0;
+  const minLen = Math.min(a.length, b.length);
+  while (start < minLen && eq(a[start], b[start])) start++;
+  let endA = a.length - 1;
+  let endB = b.length - 1;
+  while (endA >= start && endB >= start && eq(a[endA], b[endB])) { endA--; endB--; }
+
   const out: { op: "eq" | "del" | "add"; i: number; j: number }[] = [];
-  let i = 0, j = 0;
-  while (i < n && j < m) {
-    if (eq(a[i], b[j])) { out.push({ op: "eq", i, j }); i++; j++; }
-    else if (dp[i + 1][j] >= dp[i][j + 1]) { out.push({ op: "del", i, j: -1 }); i++; }
-    else { out.push({ op: "add", i: -1, j }); j++; }
+  for (let p = 0; p < start; p++) out.push({ op: "eq", i: p, j: p });
+
+  const midA = a.slice(start, endA + 1);
+  const midB = b.slice(start, endB + 1);
+  const n = midA.length, m = midB.length;
+  if (n > 0 && m > 0) {
+    if (n * m > MAX_CELLS) {
+      for (let i = 0; i < n; i++) out.push({ op: "del", i: start + i, j: -1 });
+      for (let j = 0; j < m; j++) out.push({ op: "add", i: -1, j: start + j });
+    } else {
+      const dp: Uint32Array[] = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
+      for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--)
+        dp[i][j] = eq(midA[i], midB[j]) ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+      let i = 0, j = 0;
+      while (i < n && j < m) {
+        if (eq(midA[i], midB[j])) { out.push({ op: "eq", i: start + i, j: start + j }); i++; j++; }
+        else if (dp[i + 1][j] >= dp[i][j + 1]) { out.push({ op: "del", i: start + i, j: -1 }); i++; }
+        else { out.push({ op: "add", i: -1, j: start + j }); j++; }
+      }
+      while (i < n) out.push({ op: "del", i: start + i++, j: -1 });
+      while (j < m) out.push({ op: "add", i: -1, j: start + j++ });
+    }
+  } else {
+    for (let i = 0; i < n; i++) out.push({ op: "del", i: start + i, j: -1 });
+    for (let j = 0; j < m; j++) out.push({ op: "add", i: -1, j: start + j });
   }
-  while (i < n) out.push({ op: "del", i: i++, j: -1 });
-  while (j < m) out.push({ op: "add", i: -1, j: j++ });
+
+  for (let s = 1; endA + s < a.length; s++) out.push({ op: "eq", i: endA + s, j: endB + s });
   return out;
 }
 

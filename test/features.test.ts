@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -14,6 +14,9 @@ import { replayHtml, scrubber, stepLabel } from "../src/agents/replay";
 import type { AgentNode, StudioAgent, UsageGroup } from "../src/shared/protocol";
 
 const H = 3600_000;
+const tmpDirs: string[] = [];
+const mkTmp = (prefix: string) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), prefix)); tmpDirs.push(d); return d; };
+after(() => { for (const d of tmpDirs) fs.rmSync(d, { recursive: true, force: true }); });
 const node = (p: Partial<AgentNode>): AgentNode => ({
   id: "a", parentId: "root", typeName: "self", role: "worker", state: "running",
   tokens: { input: 0, output: 0, cache: 0 }, stepCount: 0, steps: [], messages: [], ...p,
@@ -89,7 +92,7 @@ test("session search finds user and agent text with a snippet", () => {
   assert.equal(searchTranscript(jsonl, "QUOTA card"), "Please refactor the quota card");
   assert.equal(searchTranscript(jsonl, "internals"), undefined); // Werkzeugausgaben zählen nicht
   assert.ok(snippetAround("x".repeat(200) + "needle" + "y".repeat(200), 200, 6).startsWith("…"));
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "lv-search-"));
+  const root = mkTmp("lv-search-");
   fs.mkdirSync(path.join(root, "s1", ".system_generated", "logs"), { recursive: true });
   fs.writeFileSync(path.join(root, "s1", ".system_generated", "logs", "transcript.jsonl"), jsonl);
   assert.deepEqual(searchSessions(root, ["s1", "missing"], "refactor").map((h) => h.sessionId), ["s1"]);
@@ -110,8 +113,8 @@ test("studio: definitions round-trip, validation and listing", () => {
   assert.ok(validateAgent({ ...a, name: "has space" }));
   assert.ok(validateAgent({ ...a, description: " " }));
   assert.equal(validateAgent(a), undefined);
-  const ws = fs.mkdtempSync(path.join(os.tmpdir(), "lv-studio-"));
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), "lv-home-"));
+  const ws = mkTmp("lv-studio-");
+  const home = mkTmp("lv-home-");
   fs.mkdirSync(path.join(ws, ".agents", "agents", "nested"), { recursive: true });
   fs.writeFileSync(path.join(ws, ".agents", "agents", "docs-writer.md"), md);
   fs.writeFileSync(path.join(ws, ".agents", "agents", "nested", "agent.md"), "---\ndescription: d\n---\nbody");
@@ -119,8 +122,8 @@ test("studio: definitions round-trip, validation and listing", () => {
 });
 
 test("studio: MCP-Server, Plugins und Skills je Agent – Pfade, Zugangsdaten, erhaltene Felder", () => {
-  const ws = fs.mkdtempSync(path.join(os.tmpdir(), "lv-ws-"));
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), "lv-home-"));
+  const ws = mkTmp("lv-ws-");
+  const home = mkTmp("lv-home-");
   const cfg = path.join(home, ".gemini", "config");
   fs.mkdirSync(path.join(cfg, "plugins", "web-kit", "skills", "lint"), { recursive: true });
   fs.writeFileSync(path.join(cfg, "plugins", "web-kit", "plugin.json"), JSON.stringify({ name: "web-kit", description: "Web" }));

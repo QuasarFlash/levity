@@ -1,10 +1,10 @@
 // Reine Hilfsfunktionen für die Darstellung von Werkzeugaufrufen (ohne DOM, testbar).
 import type { ToolCall, ToolCallContent } from "../../src/shared/protocol";
+import { baseName } from "../../src/shared/paths";
 import { relPath, relText } from "../shared/paths";
 
 export function fileName(p: string): string {
-  const s = p.replace(/^\/([A-Za-z]:)/, "$1").replace(/\\/g, "/");
-  return s.slice(s.lastIndexOf("/") + 1) || s;
+  return baseName(p);
 }
 
 export function duration(ms: number): string {
@@ -27,7 +27,7 @@ function prettyName(name?: string): string | undefined {
 
 export function toolSummary(call: ToolCall): { label: string; detail: string; icon: string; full: string } {
   const kind = call.kind ?? "other";
-  const input = (call.rawInput ?? {}) as Record<string, any>;
+  const input = (call.rawInput && typeof call.rawInput === "object" ? call.rawInput : {}) as Record<string, unknown>;
   let label = KIND_LABEL[kind] ?? prettyName(call.name) ?? "Tool";
   if (call.name === "write_file" && kind === "edit") label = "Write";
   let detail = call.title ?? "";
@@ -45,10 +45,11 @@ export function shortPath(p: string): string {
 }
 
 export function inputText(call: ToolCall): string | undefined {
-  const input = call.rawInput as Record<string, any> | undefined;
+  const input = call.rawInput;
   if (!input || typeof input !== "object") return input ? String(input) : undefined;
-  if (call.kind === "execute") return String(input.CommandLine ?? input.command ?? "");
-  const { Content: _c, content: _c2, toolSummary: _s, WaitMsBeforeAsync: _w, ...rest } = input;
+  const obj = input as Record<string, unknown>;
+  if (call.kind === "execute") return String(obj.CommandLine ?? obj.command ?? "");
+  const { Content: _c, content: _c2, toolSummary: _s, WaitMsBeforeAsync: _w, ...rest } = obj;
   const keys = Object.keys(rest);
   if (!keys.length) return undefined;
   if (keys.length === 1) return relText(String(rest[keys[0]]));
@@ -57,12 +58,17 @@ export function inputText(call: ToolCall): string | undefined {
 
 export function outputText(call: ToolCall): string | undefined {
   const texts = (call.content ?? [])
-    .filter((c: ToolCallContent) => c.type === "content" && !!(c as any).content?.text)
-    .map((c) => (c as any).content.text as string);
+    .flatMap((c: ToolCallContent) => {
+      if (c.type !== "content" || !c.content || typeof c.content !== "object") return [];
+      const text = (c.content as { text?: unknown }).text;
+      return typeof text === "string" && text.length > 0 ? [text] : [];
+    });
   if (texts.length) return texts.join("\n");
-  const raw = call.rawOutput as any;
+  const raw = call.rawOutput;
   if (typeof raw === "string") return raw;
-  if (raw && typeof raw.output === "string") return raw.output;
+  if (raw && typeof raw === "object" && typeof (raw as { output?: unknown }).output === "string") {
+    return (raw as { output: string }).output;
+  }
   return undefined;
 }
 
@@ -72,7 +78,7 @@ export function outputText(call: ToolCall): string | undefined {
  */
 export function commandResult(call: ToolCall): { exitCode?: number; text?: string } {
   const raw = outputText(call);
-  const rawCode = (call.rawOutput as any)?.exit_code;
+  const rawCode = call.rawOutput && typeof call.rawOutput === "object" ? (call.rawOutput as { exit_code?: unknown }).exit_code : undefined;
   let exitCode = typeof rawCode === "number" ? rawCode : undefined;
   if (raw === undefined) return { exitCode };
   let text = raw.replace(/\r\n/g, "\n").replace(/^\s*Duration:[^\n]*\n/, "");
@@ -87,5 +93,7 @@ export function commandResult(call: ToolCall): { exitCode?: number; text?: strin
 }
 
 export function diffs(call: ToolCall): { path: string; oldText?: string | null; newText: string }[] {
-  return (call.content ?? []).filter((c) => c.type === "diff") as any;
+  return (call.content ?? []).filter(
+    (c): c is { type: "diff"; path: string; oldText?: string | null; newText: string } => c.type === "diff",
+  );
 }

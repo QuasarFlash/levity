@@ -61,19 +61,26 @@ function unquote(s: string): string {
   return s.replace(/^["'](.*)["']$/, "$1");
 }
 
-export function customRoots(workspace: string | undefined, home = os.homedir()): string[] {
+export function customRoots(workspace: string | readonly string[] | undefined, home = os.homedir()): string[] {
   const roots: string[] = [];
-  if (workspace) {
-    let dir = path.resolve(workspace);
+  const seen = new Set<string>();
+  const add = (p: string) => {
+    const k = process.platform === "win32" ? p.toLowerCase() : p;
+    if (!seen.has(k)) { seen.add(k); roots.push(p); }
+  };
+  const workspaces = typeof workspace === "string" ? [workspace] : Array.isArray(workspace) ? workspace : [];
+  for (const ws of workspaces) {
+    if (!ws) continue;
+    let dir = path.resolve(ws);
     for (let i = 0; i < 12; i++) {
-      for (const n of ROOT_NAMES) roots.push(path.join(dir, n));
+      for (const n of ROOT_NAMES) add(path.join(dir, n));
       if (fs.existsSync(path.join(dir, ".git"))) break;
       const up = path.dirname(dir);
       if (up === dir) break;
       dir = up;
     }
   }
-  roots.push(path.join(home, ".gemini", "config"));
+  add(path.join(home, ".gemini", "config"));
   return roots;
 }
 
@@ -94,7 +101,7 @@ export function findAgentFiles(roots: string[]): string[] {
 export class AgentDefinitions {
   private cache?: { at: number; byName: Map<string, AgentDefinition> };
 
-  constructor(private readonly workspace: () => string | undefined, private readonly ttlMs = 10_000) {}
+  constructor(private readonly workspace: () => string | readonly string[] | undefined, private readonly ttlMs = 10_000) {}
 
   private load(): Map<string, AgentDefinition> {
     if (this.cache && Date.now() - this.cache.at < this.ttlMs) return this.cache.byName;

@@ -25,6 +25,87 @@ const blank = (scope: StudioAgent["scope"]): StudioAgent => ({
   name: "", description: "", model: "inherit", tools: [], subagent: true, mainAgent: true,
   commandExecutionPolicy: "sandbox", inheritCustomizations: true, mcpServers: [], plugins: [], skills: [], body: "# System Prompt\n\n", scope,
 });
+
+interface StarterTemplate {
+  id: string;
+  label: string;
+  agent: Omit<StudioAgent, "scope">;
+}
+
+const STARTER_TEMPLATES: StarterTemplate[] = [
+  {
+    id: "code-reviewer",
+    label: "Code Reviewer",
+    agent: {
+      name: "code-reviewer",
+      description: "Reviews diffs and files for bugs, security risks, race conditions, and missing edge cases.",
+      model: "pro",
+      tools: ["read_file"],
+      subagent: true,
+      mainAgent: false,
+      commandExecutionPolicy: "off",
+      inheritCustomizations: true,
+      mcpServers: [],
+      plugins: [],
+      skills: [],
+      body: "# Code Reviewer\n\nInspect the requested files or diff carefully.\n- Prioritize real bugs, concurrency issues, security flaws, and data loss risks.\n- Cite exact file paths and line numbers.\n- Propose minimal, concrete fixes.",
+    },
+  },
+  {
+    id: "test-writer",
+    label: "Test Writer",
+    agent: {
+      name: "test-writer",
+      description: "Writes focused unit and regression tests and verifies they pass.",
+      model: "flash",
+      tools: ["read_file", "edit_file", "write_file", "run_command"],
+      subagent: true,
+      mainAgent: false,
+      commandExecutionPolicy: "sandbox",
+      inheritCustomizations: true,
+      mcpServers: [],
+      plugins: [],
+      skills: [],
+      body: "# Test Writer\n\nAdd thorough, deterministic unit tests matching the project's existing test runner and conventions.\n- Cover happy paths, edge cases, and error handling.\n- Clean up any temporary files in finally blocks.\n- Run the test suite to verify every test passes.",
+    },
+  },
+  {
+    id: "docs-writer",
+    label: "Docs Writer",
+    agent: {
+      name: "docs-writer",
+      description: "Writes clear READMEs, guides, and inline documentation matched to the real codebase.",
+      model: "flash",
+      tools: ["read_file", "edit_file", "write_file"],
+      subagent: true,
+      mainAgent: false,
+      commandExecutionPolicy: "off",
+      inheritCustomizations: true,
+      mcpServers: [],
+      plugins: [],
+      skills: [],
+      body: "# Docs Writer\n\nVerify every command, flag, and symbol directly in the codebase before documenting it.\n- Keep explanations concise, scannable, and example-driven.\n- Avoid jargon and stale references.",
+    },
+  },
+  {
+    id: "bug-hunter",
+    label: "Bug Hunter",
+    agent: {
+      name: "bug-hunter",
+      description: "Reproduces failures, isolates root causes, and proposes minimal verified fixes.",
+      model: "pro",
+      tools: ["read_file", "edit_file", "run_command"],
+      subagent: true,
+      mainAgent: false,
+      commandExecutionPolicy: "sandbox",
+      inheritCustomizations: true,
+      mcpServers: [],
+      plugins: [],
+      skills: [],
+      body: "# Bug Hunter\n\n1. Reproduce the failure or trace the exact code path.\n2. Identify the root cause instead of patching symptoms.\n3. Verify the fix with a targeted test.",
+    },
+  },
+];
 const NO_RESOURCES: AgentResources = { mcp: [], plugins: [], skills: [] };
 
 export function App() {
@@ -112,6 +193,22 @@ function AgentsTab({ agents, edit, setEdit, hasWs, saved, resources }: {
         <div className="st-placeholder lv-muted">
           <Icon name="bot" size={28} />
           <p>{t("Custom agents are Markdown files agy reads from .agents/agents (this workspace) or ~/.gemini/config/agents (all projects). Pick one or create a new agent.")}</p>
+          <div className="st-starters">
+            <div className="st-starters-title">{t("1-click starter templates")}</div>
+            <div className="st-starters-grid">
+              {STARTER_TEMPLATES.map((tpl) => (
+                <button
+                  type="button"
+                  key={tpl.id}
+                  className="st-starter-card"
+                  onClick={() => setEdit({ agent: { ...tpl.agent, scope: hasWs ? "workspace" : "global" } })}
+                >
+                  <strong>{t(tpl.label)}</strong>
+                  <span>{tpl.agent.description}</span>
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
       ) : (
         <form className="st-form" onSubmit={(e) => { e.preventDefault(); send({ type: "saveAgent", agent: a, previousPath: edit!.previousPath }); }}>
@@ -235,6 +332,9 @@ function TeamsTab({ teams, lives, palette, focus, onFocusDone }: {
               <Icon name="play" size={11} /> {t("Run team…")}
             </button>
             <button className="lv-btn st-danger" title={t("Delete team")} aria-label={t("Delete team")} onClick={() => { saveAll(teams.filter((x) => x.id !== draft.id)); setSelId(null); }}><Icon name="trash" size={12} /></button>
+          </div>
+          <div className="st-team-hint lv-muted">
+            <Icon name="info" size={12} /> {t("Studio teams run predictable parallel or staged workflows tracked live in the Agent Map (unlike experimental /teamwork & /swarm).")}
           </div>
           {live && <div className="st-team-live"><LiveBar live={live}
             onOpenChat={() => send({ type: "openChat", sessionId: live.sessionId, title: live.title })}

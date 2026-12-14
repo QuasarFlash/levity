@@ -34,12 +34,14 @@ export function activate(context: vscode.ExtensionContext): void {
   manager.openProjectPage = (folder, focus) => ProjectPanel.show(context.extensionUri, folder, projectDeps, focus);
   manager.onDidChange(() => ProjectPanel.refreshAll());
   manager.onDidChangeStudio(() => ProjectPanel.refreshAll(true));
-  const rulesWatcher = vscode.workspace.createFileSystemWatcher("**/{GEMINI.md,AGENTS.md,.agents/**,.agent/**,_agents/**,_agent/**}");
+  // Regeln außerhalb von agents/ beobachten (agents/ überwacht SessionManager bereits via onDidChangeStudio)
+  const rulesWatcher = vscode.workspace.createFileSystemWatcher("**/{GEMINI.md,AGENTS.md}");
   for (const ev of [rulesWatcher.onDidCreate, rulesWatcher.onDidDelete]) ev(() => ProjectPanel.refreshAll(true));
 
   context.subscriptions.push(
     output,
     manager,
+    sidebar,
     rulesWatcher,
     vscode.workspace.registerTextDocumentContentProvider(TRANSCRIPT_SCHEME, docs),
     vscode.commands.registerCommand("levity.openProject", () => {
@@ -62,13 +64,14 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand("levity.login", () => manager.login()),
     vscode.commands.registerCommand("levity.logout", () => manager.logout(false)),
     vscode.commands.registerCommand("levity.openReplay", () => withPanel(manager, (p) => manager.openReplay(p))),
+    vscode.commands.registerCommand("levity.previewDemoReplay", () => manager.previewDemoReplay()),
     vscode.commands.registerCommand("levity.openStudio", (focus?: StudioFocus) => manager.openStudio(focus && typeof focus === "object" && "tab" in focus ? focus : undefined)),
     vscode.commands.registerCommand("levity.fixWithAgy", (uri: vscode.Uri, line: number, message: string, source?: string) => manager.fixWithAgy(uri, line, message, source)),
     vscode.commands.registerCommand("levity.clearAgentMarks", () => manager.marks.clear()),
     vscode.commands.registerCommand("levity.remoteControl", async () => {
       const start = tr("Start Remote Control");
       const stop = tr("Stop Remote Control");
-      const pick = await vscode.window.showQuickPick([start, stop], { title: "Levity – Remote Control" });
+      const pick = await vscode.window.showQuickPick([start, stop], { title: tr("Levity – Remote Control") });
       if (pick) await manager.remoteControl(pick === start ? "start" : "stop");
     }),
     vscode.languages.registerCodeActionsProvider({ scheme: "file" }, new FixWithAgyProvider(), FixWithAgyProvider.metadata),

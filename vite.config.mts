@@ -1,4 +1,4 @@
-// Baut die beiden Webview-Oberflächen (Sidebar, Chat, Agenten-Karte) mit festen Dateinamen,
+// Baut die Webview-Oberflächen mit festen Dateinamen und sauberen Vendor-Chunks,
 // damit der Extension-Host sie ohne Manifest einbinden kann.
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
@@ -24,6 +24,13 @@ export default defineConfig({
         entryFileNames: "[name].js",
         chunkFileNames: "chunks/[name].js",
         assetFileNames: "[name][extname]",
+        manualChunks(id) {
+          if (id.includes("node_modules/react") || id.includes("node_modules/scheduler")) return "vendor-react";
+          if (id.includes("node_modules/markdown-it") || id.includes("node_modules/linkify-it") || id.includes("node_modules/mdurl") || id.includes("node_modules/uc.micro") || id.includes("node_modules/entities")) {
+            return "vendor-markdown";
+          }
+          return undefined;
+        },
       },
     },
   },

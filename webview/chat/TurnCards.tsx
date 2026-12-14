@@ -60,28 +60,31 @@ export function ReceiptCard({ receipt }: { receipt: TurnReceipt }) {
   );
 }
 
-/** Warnung des Schwarm-Wächters mit direkten Gegenmaßnahmen. */
+/** Warnung des Schwarm-Wächters mit direkten, modellbewussten Gegenmaßnahmen. */
 export function WatchCard({ alert, onDismiss }: { alert: WatchAlert; onDismiss: () => void }) {
+  const alreadyLite = /flash[-_]?lite/i.test(alert.model ?? "");
+  const targetModel = alreadyLite ? "flash" : "flash_lite";
+  const restartLabel = alreadyLite ? t("Restart on Flash") : t("Restart on Flash Lite");
   const text = alert.kind === "loop"
-    ? t("\"{0}\" seems stuck in a loop – it keeps calling {1} with the same input.")
+    ? t("\"{0}\" seems stuck in a loop – it keeps calling {1} with the same input.", alert.role, alert.detail)
     : alert.kind === "stalled"
-      ? t("\"{0}\" has shown no activity for over 10 minutes.")
-      : t("\"{0}\" is burning tokens fast ({1} in 5 minutes).");
+      ? t("\"{0}\" has shown no activity for over 10 minutes.", alert.role)
+      : t("\"{0}\" is burning tokens fast ({1} in 5 minutes).", alert.role, alert.detail);
   return (
     <div className="watch-card" role="alert">
       <div className="watch-head">
         <Icon name="warn" size={13} />
         <strong>{t("Swarm watchdog")}</strong>
         <span className="cb-spacer" />
-        <button className="lv-btn cb-icon" title={t("Hide")} onClick={onDismiss}><Icon name="x" size={11} /></button>
+        <button type="button" className="lv-btn cb-icon" title={t("Hide")} aria-label={t("Hide")} onClick={onDismiss}><Icon name="x" size={11} /></button>
       </div>
-      <div className="watch-text">{text.replace("{0}", alert.role).replace("{1}", alert.detail)}</div>
+      <div className="watch-text">{text}</div>
       <div className="watch-actions">
-        <button className="lv-btn primary" onClick={() => { send({ type: "restartSubagent", agentId: alert.agentId, model: "flash_lite" }); onDismiss(); }}>
-          <Icon name="refresh" size={11} /> {t("Restart on Flash Lite")}
+        <button type="button" className="lv-btn primary" onClick={() => { send({ type: "restartSubagent", agentId: alert.agentId, model: targetModel }); onDismiss(); }}>
+          <Icon name="refresh" size={11} /> {restartLabel}
         </button>
-        <button className="lv-btn secondary" onClick={() => send({ type: "cancel" })}><Icon name="stop" size={11} /> {t("Stop answer")}</button>
-        <button className="lv-btn" onClick={() => send({ type: "openAgentMap" })}><Icon name="agents" size={11} /> {t("Open agent map")}</button>
+        <button type="button" className="lv-btn secondary" onClick={() => send({ type: "cancel" })}><Icon name="stop" size={11} /> {t("Stop answer")}</button>
+        <button type="button" className="lv-btn" onClick={() => send({ type: "openAgentMap" })}><Icon name="agents" size={11} /> {t("Open agent map")}</button>
       </div>
     </div>
   );

@@ -1,4 +1,4 @@
-import { memo, useMemo } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import MarkdownIt from "markdown-it";
 import { post } from "../shared/vscode";
 import { t } from "../shared/i18n";
@@ -47,6 +47,31 @@ function onClick(e: React.MouseEvent<HTMLDivElement>) {
 }
 
 export const Markdown = memo(function Markdown({ text }: { text: string }) {
-  const html = useMemo(() => md.render(text), [text]);
+  // Beim schnellen Streaming re-parsing auf ~60ms drosseln, kurze/fertige Nachrichten sofort rendern
+  const [shown, setShown] = useState(text);
+  const lastAt = useRef(0);
+  const timer = useRef<number | undefined>(undefined);
+
+  useEffect(() => {
+    const now = performance.now();
+    const elapsed = now - lastAt.current;
+    if (text.length < 400 || elapsed >= 60) {
+      if (timer.current !== undefined) { window.clearTimeout(timer.current); timer.current = undefined; }
+      lastAt.current = now;
+      setShown(text);
+      return;
+    }
+    if (timer.current !== undefined) window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => {
+      timer.current = undefined;
+      lastAt.current = performance.now();
+      setShown(text);
+    }, 60 - elapsed);
+    return () => {
+      if (timer.current !== undefined) { window.clearTimeout(timer.current); timer.current = undefined; }
+    };
+  }, [text]);
+
+  const html = useMemo(() => md.render(shown), [shown]);
   return <div className="md" onClick={onClick} dangerouslySetInnerHTML={{ __html: html }} />;
 });

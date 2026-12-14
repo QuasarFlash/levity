@@ -77,27 +77,30 @@ export function readFrontmatter(md: string): { data: Record<string, unknown>; bo
 const hasValues = (v: unknown) => !!v && typeof v === "object" && Object.keys(v as object).length > 0;
 
 /** Anzeige eines MCP-Eintrags – ohne Header- und Umgebungswerte. */
-export function mcpRef(name: string, def: any): AgentMcpRef {
-  const url = def?.url ?? def?.serverUrl ?? def?.httpUrl;
-  const target = url ? String(url) : [def?.command, ...(Array.isArray(def?.args) ? def.args : [])].filter(Boolean).map(String).join(" ");
-  return { name, target, secrets: hasValues(def?.env) || hasValues(def?.headers) };
+export function mcpRef(name: string, rawDef: unknown): AgentMcpRef {
+  const def = (rawDef && typeof rawDef === "object" ? rawDef : {}) as Record<string, unknown>;
+  const url = def.url ?? def.serverUrl ?? def.httpUrl;
+  const args = Array.isArray(def.args) ? def.args : [];
+  const target = url ? String(url) : [def.command, ...args].filter(Boolean).map(String).join(" ");
+  return { name, target, secrets: hasValues(def.env) || hasValues(def.headers) };
 }
 
 /**
  * Eintrag aus mcp_config.json als Eintrag für die Agentendatei. Nur Schlüssel aus einem Wort
  * (command, args, env, cwd, type, url, headers): die liest agy unabhängig von der Schreibweise.
  */
-export function agentMcpEntry(name: string, def: any): Record<string, unknown> {
+export function agentMcpEntry(name: string, rawDef: unknown): Record<string, unknown> {
+  const def = (rawDef && typeof rawDef === "object" ? rawDef : {}) as Record<string, unknown>;
   const out: Record<string, unknown> = { name };
-  const url = def?.url ?? def?.serverUrl ?? def?.httpUrl;
+  const url = def.url ?? def.serverUrl ?? def.httpUrl;
   if (url) {
     out.type = "http"; out.url = String(url);
     if (hasValues(def.headers)) out.headers = def.headers;
   } else {
-    if (def?.command) out.command = def.command;
-    if (Array.isArray(def?.args) && def.args.length) out.args = def.args;
-    if (hasValues(def?.env)) out.env = def.env;
-    if (def?.cwd) out.cwd = def.cwd;
+    if (def.command) out.command = def.command;
+    if (Array.isArray(def.args) && def.args.length) out.args = def.args;
+    if (hasValues(def.env)) out.env = def.env;
+    if (def.cwd) out.cwd = def.cwd;
   }
   return out;
 }
@@ -127,7 +130,9 @@ export function agentFromMarkdown(md: string, file: string, scope: StudioAgent["
     mainAgent: data.mainAgent !== false,
     commandExecutionPolicy: (COMMAND_POLICIES as readonly string[]).includes(policy) ? (policy as StudioAgent["commandExecutionPolicy"]) : "sandbox",
     inheritCustomizations: data.inheritCustomizations !== false,
-    mcpServers: mcp.filter((e: any) => e && typeof e === "object" && typeof e.name === "string" && e.name).map((e: any) => mcpRef(e.name, e)),
+    mcpServers: mcp
+      .filter((e): e is Record<string, unknown> & { name: string } => !!e && typeof e === "object" && typeof (e as { name?: unknown }).name === "string" && !!(e as { name: string }).name)
+      .map((e) => mcpRef(e.name, e)),
     plugins: list(data.plugins).map((p) => resolveRef(p, file, workspace, home)),
     skills: list(data.skills).map((p) => resolveRef(p, file, workspace, home)),
     body: body.trim(),
@@ -136,16 +141,19 @@ export function agentFromMarkdown(md: string, file: string, scope: StudioAgent["
   };
 }
 
-function readJson(file: string): any {
-  try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return undefined; }
+function readJson(file: string): Record<string, unknown> | undefined {
+  try {
+    const parsed: unknown = JSON.parse(fs.readFileSync(file, "utf8"));
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : undefined;
+  } catch { return undefined; }
 }
 
 /** MCP-Definitionen je Name: global, dann Arbeitsbereich (überschreibt). */
-export function mcpDefinitions(workspace: string | undefined, home = os.homedir()): Record<string, any> {
-  const out: Record<string, any> = {};
+export function mcpDefinitions(workspace: string | undefined, home = os.homedir()): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
   for (const f of [path.join(home, ".gemini", "config", "mcp_config.json"), ...(workspace ? [path.join(workspace, ".agents", "mcp_config.json")] : [])]) {
     const s = readJson(f)?.mcpServers;
-    if (s && typeof s === "object") Object.assign(out, s);
+    if (s && typeof s === "object" && !Array.isArray(s)) Object.assign(out, s as Record<string, unknown>);
   }
   return out;
 }
@@ -155,7 +163,13 @@ export function agentFileContent(a: StudioAgent, target: string, previousPath: s
   let prev: Record<string, unknown> = {};
   try { if (previousPath) prev = readFrontmatter(fs.readFileSync(previousPath, "utf8"))?.data ?? {}; } catch { /* neu */ }
   const old = new Map<string, Record<string, unknown>>();
-  if (Array.isArray(prev.mcpServers)) for (const e of prev.mcpServers as any[]) if (e && typeof e.name === "string") old.set(e.name, e);
+  if (Array.isArray(prev.mcpServers)) {
+    for (const e of prev.mcpServers) {
+      if (e && typeof e === "object" && typeof (e as { name?: unknown }).name === "string") {
+        old.set((e as { name: string }).name, e as Record<string, unknown>);
+      }
+    }
+  }
   const cfg = mcpDefinitions(workspace, home);
   const mcpDefs: Record<string, Record<string, unknown>> = {};
   for (const r of a.mcpServers) mcpDefs[r.name] = old.get(r.name) ?? (cfg[r.name] ? agentMcpEntry(r.name, cfg[r.name]) : { name: r.name });

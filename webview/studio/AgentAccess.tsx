@@ -1,11 +1,12 @@
 // Agenten-Formular: eigene MCP-Server, Plugins und Skills eines Agenten (Felder mcpServers, plugins, skills
 // und inheritCustomizations der Agentendatei). Eingeklappt, solange nichts gewählt ist.
 import type { AgentMcpRef, AgentResource, AgentResources, StudioAgent } from "../../src/shared/protocol";
+import { baseName, pathKey } from "../../src/shared/paths";
 import { Icon } from "../shared/Icon";
 import { t } from "../shared/i18n";
 
-const same = (a: string, b: string) => a.replace(/\\/g, "/").toLowerCase() === b.replace(/\\/g, "/").toLowerCase();
-const base = (p: string) => p.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || p;
+const same = (a: string, b: string) => pathKey(a) === pathKey(b);
+const base = (p: string) => baseName(p);
 
 export function AgentAccess({ a, set, resources }: { a: StudioAgent; set: (p: Partial<StudioAgent>) => void; resources: AgentResources }) {
   const chosen = a.mcpServers.length + a.plugins.length + a.skills.length;
