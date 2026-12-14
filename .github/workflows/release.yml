@@ -31,10 +31,10 @@ jobs:
             const fs = require("node:fs");
             const ver = JSON.parse(fs.readFileSync("package.json", "utf8")).version;
             const md = fs.readFileSync("CHANGELOG.md", "utf8").replace(/\r\n/g, "\n");
-            const re = new RegExp("^## " + ver.replace(/\./g, "\\.") + "\\b[^\\n]*\\n([\\s\\S]*?)(?=\\n## |$)", "m");
-            const m = re.exec(md);
-            const notes = m ? m[1].trim() : `Release v${ver}`;
-            fs.writeFileSync("release-notes.md", notes + "\n", "utf8");
+            const section = md.split(/^## /m).slice(1).find((s) => new RegExp("^" + ver.replace(/\./g, "\\.") + "(?:\\s|$)").test(s));
+            const nl = section ? section.indexOf("\n") : -1;
+            const notes = nl >= 0 ? section.slice(nl + 1).trim() : "";
+            fs.writeFileSync("release-notes.md", (notes || `Release v${ver}`) + "\n", "utf8");
           '
       - name: Create or update GitHub Release
         env:
