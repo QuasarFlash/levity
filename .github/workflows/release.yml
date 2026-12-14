@@ -43,8 +43,11 @@ jobs:
           VERSION="$(node -p "require('./package.json').version")"
           TAG="v${VERSION}"
           VSIX="levity-${VERSION}.vsix"
+          for ID in $(gh api "repos/${GITHUB_REPOSITORY}/releases" --jq ".[] | select(.draft == true and (.tag_name == \"${TAG}\" or .name == \"Levity ${TAG}\")) | .id"); do
+            gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/${ID}" || true
+          done
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release edit "$TAG" --title "Levity ${TAG}" --notes-file release-notes.md --latest
+            gh release edit "$TAG" --draft=false --title "Levity ${TAG}" --notes-file release-notes.md --latest
             gh release upload "$TAG" "$VSIX" --clobber
           else
             gh release create "$TAG" "$VSIX" --title "Levity ${TAG}" --notes-file release-notes.md --latest
