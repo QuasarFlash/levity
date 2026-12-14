@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.1 – 2026-12-14
+
+- **Restored Levity logo in the Activity Bar**: replaced the placeholder feather in `media/activity.svg` with a crisp monochrome vector version of the official Levity logo so it matches the sidebar, tab, and Marketplace icons across light, dark, and high-contrast themes.
+
 ## 0.7.0 – 2026-12-14
 
 - **Live activity phase, quiet alert & optional sound**: the chat working indicator now displays the concrete current phase (running tool, active subagents, waiting for approval, thinking) with elapsed time, shows a gentle quiet-for-45s hint with a direct **Cancel** action, and adds opt-in `levity.notificationSound` chimes alongside background notifications.
