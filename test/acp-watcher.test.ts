@@ -32,12 +32,16 @@ test("AcpConnection: spawn error rejects start() immediately without waiting 60s
 });
 
 test("AcpConnection: dispose() immediately rejects pending requests", async () => {
-  // Node selbst als Kindprozess starten, das einfach wartet und nichts zurücksendet
-  const conn = new AcpConnection(process.execPath, undefined, async () => null, () => {});
+  // Echtes Hilfsskript `acp` im Temp-Ordner, damit `node acp` offen bleibt und auf stdin wartet
+  const dir = mkTmp("lv-acp-hold-");
+  fs.writeFileSync(path.join(dir, "acp"), "setTimeout(() => {}, 30000);\n");
+  const conn = new AcpConnection(process.execPath, dir, async () => null, () => {});
   const startP = conn.start("0.5.2");
+  // Ablehnung sofort abfangen, damit es unter keinem OS zu einer UnhandledRejection kommt
+  const rejection = assert.rejects(() => startP, /disposed/i);
   await new Promise((r) => setTimeout(r, 80));
   conn.dispose();
-  await assert.rejects(() => startP, /disposed|exited/i);
+  await rejection;
 });
 
 test("brainCompat: firstJsonLine handles transcript lines larger than 64 KB", () => {
