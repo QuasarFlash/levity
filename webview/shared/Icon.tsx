@@ -49,6 +49,12 @@ const paths: Record<string, React.ReactNode> = {
   fit: <path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4" />,
   message: <path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z" />,
   feather: <><path d="M12.5 2c-3.5.3-6.3 3.1-6.6 7l-.4 2.5 2.5-.4c3.9-.3 6.7-3.1 7-6.6L15 2z" transform="translate(-1.5 0)" /><path d="M4 12.5l5.5-5.5" /></>,
+  pin: <><path d="M9.5 2.5l4 4-2 2-1.5-.5-2.5 2.5.5 2-1 1-2.5-2.5-2.5 2.5" /><path d="M5.5 6.5l-1.5-.5 2-2 3.5-1.5" /></>,
+  "arrow-down": <path d="M8 3v10M3.5 8.5L8 13l4.5-4.5" />,
+  "arrow-left": <path d="M13 8H3M7.5 3.5L3 8l4.5 4.5" />,
+  "arrow-right": <path d="M3 8h10M8.5 3.5L13 8l-4.5 4.5" />,
+  dock: <><rect x="2" y="2.5" width="12" height="11" rx="1.5" /><path d="M9.5 2.5v11" /></>,
+  sparkles: <><path d="M8 2l1.2 3.3L12.5 6.5 9.2 7.7 8 11 6.8 7.7 3.5 6.5l3.3-1.2z" /><path d="M12.5 10.5l.6 1.4 1.4.6-1.4.6-.6 1.4-.6-1.4-1.4-.6 1.4-.6z" /></>,
 };
 
 export function Icon({ name, spin, size = 14 }: { name: string; spin?: boolean; size?: number }) {

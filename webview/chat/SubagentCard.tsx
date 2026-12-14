@@ -94,7 +94,7 @@ function AgentCard({ node, agents, live, depth }: { node: AgentNode; agents: Age
             <div className="sub-body">
               {!live && <p className="lv-muted sub-hint">{t("Waiting for agent details…")}</p>}
               {node.stepCount > steps.length && <div className="sub-more lv-muted">+{node.stepCount - steps.length} {t("earlier steps")}</div>}
-              {steps.map((s) => <StepRow key={s.index} step={s} />)}
+              {steps.map((s) => <StepRow key={s.index} step={s} onOpenFile={(path, line) => post({ type: "openLink", href: line ? `${path}#L${line}` : path })} />)}
               {live && steps.length === 0 && <p className="lv-muted sub-hint">{t("No steps yet.")}</p>}
               {children.map((c) => <AgentCard key={c.id} node={c} agents={agents} live depth={depth + 1} />)}
               {depth === 0 && (

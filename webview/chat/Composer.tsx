@@ -2,7 +2,7 @@
 // Kontext-Leiste (aktive Datei, Auswahl, Probleme), Bilder per Einfügen/Ziehen, Verzweigen.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { AvailableCommand, ChatToHost, ConfigOption, EditorContext, HostToChat, ImageAttachment, Mention, PromptExtras, SavedPrompt } from "../../src/shared/protocol";
-import { argChoices, buildSlashItems, filterSlash, parseSlash, type SlashGroup, type SlashItem } from "./slash";
+import { argChoices, buildSlashItems, filterSlash, parseSlash, slashAt, type SlashGroup, type SlashItem } from "./slash";
 import type { QueuedPrompt } from "./state";
 import { Icon } from "../shared/Icon";
 import { t } from "../shared/i18n";
@@ -108,14 +108,23 @@ export function Composer(p: Props) {
   useEffect(() => { ta.current?.focus(); }, []);
   useEffect(() => { if (p.openPrompts) { setLibrary(true); setLibQuery(""); } }, [p.openPrompts]);
 
-  // ---- Slash-Menü (am Anfang): Befehle, danach Argumente ----
+  // ---- Slash-Menü (am Anfang ODER mitten im Text nach Leerzeichen): Befehle, am Anfang auch Argumente ----
   const allSlash = useMemo(() => buildSlashItems(p.commands, p.prompts), [p.commands, p.prompts]);
   const parsed = parseSlash(text);
-  const slashOpen = !!parsed && slashDismissed !== text;
+  const activeSlash = slashAt(text, caret);
+  const slashKey = activeSlash ? `${activeSlash.start}:${activeSlash.query}` : parsed ? `arg:${text}` : null;
+  const isInlineSlash = !!activeSlash?.inline;
+  const slashQuery = activeSlash ? activeSlash.query : (parsed && !parsed.hasSpace ? parsed.name : null);
+  const slashPool = useMemo(
+    () => (isInlineSlash ? allSlash.filter((i) => i.group !== "levity") : allSlash),
+    [allSlash, isInlineSlash],
+  );
+  const slashOpen = !!(activeSlash || (parsed && parsed.hasSpace)) && slashDismissed !== slashKey && (!isInlineSlash || slashPool.length > 0);
   const slash: SlashItem[] = useMemo(
-    () => (parsed && !parsed.hasSpace ? filterSlash(allSlash, parsed.name) : []),
-    [allSlash, parsed?.name, parsed?.hasSpace]);
-  const argItem = parsed?.hasSpace ? allSlash.find((i) => i.group === "levity" && i.name === parsed.name.toLowerCase()) : undefined;
+    () => (slashQuery !== null ? filterSlash(slashPool, slashQuery) : []),
+    [slashPool, slashQuery],
+  );
+  const argItem = !activeSlash && parsed?.hasSpace ? allSlash.find((i) => i.group === "levity" && i.name === parsed.name.toLowerCase()) : undefined;
   const args = argItem ? argChoices(argItem, p.configOptions, parsed!.arg) : [];
   const slashLen = slashOpen ? (slash.length || args.length) : 0;
 
@@ -163,6 +172,18 @@ export function Composer(p: Props) {
 
   /** Eintrag übernehmen. complete=true (Tab): nur vervollständigen, nie ausführen. */
   function pickSlash(item: SlashItem, complete = false) {
+    if (activeSlash?.inline) {
+      const before = text.slice(0, activeSlash.start);
+      const after = text.slice(caret);
+      const inserted = item.group === "prompt" ? (item.promptText ?? "") : `/${item.name}`;
+      const suffix = after.startsWith(" ") ? "" : " ";
+      setText(before + inserted + suffix + after);
+      pendingCaret.current = before.length + inserted.length + suffix.length;
+      setIdx(0);
+      setSlashDismissed(null);
+      ta.current?.focus();
+      return;
+    }
     if (item.group === "prompt") { setInput(item.promptText ?? ""); return; }
     if (complete || item.argOption || item.needsArg) { setInput(`/${item.name} `); return; }
     if (item.group === "levity") { if (p.onLocal(item.name, "")) setInput(""); return; }
@@ -237,6 +258,12 @@ export function Composer(p: Props) {
   }
 
   function onKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
+    if (e.key === "Escape") {
+      if (slashOpen) { e.preventDefault(); setSlashDismissed(slashKey); return; }
+      if (mentionOpen) { e.preventDefault(); setDismissed(mentionKey); return; }
+      if (p.busy) { e.preventDefault(); p.onStop(); }
+      return;
+    }
     if (listLen) {
       if (e.key === "ArrowDown") { e.preventDefault(); setIdx((activeIdx + 1) % listLen); return; }
       if (e.key === "ArrowUp") { e.preventDefault(); setIdx((activeIdx - 1 + listLen) % listLen); return; }
@@ -248,20 +275,19 @@ export function Composer(p: Props) {
         else pickFile(fileList[activeIdx]);
         return;
       }
-      if (e.key === "Escape") { e.preventDefault(); if (slashLen) setSlashDismissed(text); else setDismissed(mentionKey); return; }
     }
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit(); }
-    if (e.key === "Escape" && p.busy) { e.preventDefault(); p.onStop(); }
   }
 
-  function insertAt() {
+  function insertToken(ch: "@" | "/") {
     const el = ta.current;
     const pos = el?.selectionStart ?? text.length;
     const needsSpace = pos > 0 && !/\s/.test(text[pos - 1]);
-    const ins = (needsSpace ? " " : "") + "@";
+    const ins = (needsSpace ? " " : "") + ch;
     setText(text.slice(0, pos) + ins + text.slice(pos));
     pendingCaret.current = pos + ins.length;
-    setDismissed(null);
+    if (ch === "@") setDismissed(null);
+    else setSlashDismissed(null);
     el?.focus();
   }
 
@@ -278,6 +304,19 @@ export function Composer(p: Props) {
       onDragOver={(e) => { if ([...e.dataTransfer.items].some((i) => i.type.startsWith("image/"))) { e.preventDefault(); setDragging(true); } }}
       onDragLeave={() => setDragging(false)}
       onDrop={onDrop}>
+      {ctxPct !== undefined && ctxPct >= 75 && !p.busy && (
+        <div className="ctx-meter-warn" role="status">
+          <Icon name="warn" size={12} />
+          <span>{t("Context is {0}% full", ctxPct)}</span>
+          <span className="cb-spacer" />
+          <button type="button" className="lv-btn secondary" disabled={p.disabled} onClick={() => p.onSend({ text: "/compact", attachments: [] })}>
+            {t("Compact (/compact)")}
+          </button>
+          <button type="button" className="lv-btn" onClick={() => post<ChatToHost>({ type: "runCommand", command: "levity.newSession" })}>
+            {t("New session")}
+          </button>
+        </div>
+      )}
       {(ctx || images.length > 0) && (
         <div className="ctx-bar">
           {ctx && (
@@ -308,18 +347,18 @@ export function Composer(p: Props) {
         </div>
       )}
       {imageError && <div className="ctx-error">{imageError}</div>}
-      {slashOpen && parsed && !parsed.hasSpace && (
+      {slashOpen && slashQuery !== null && (
         <div className="popover slash-menu">
           <div className="slash-head">
             <Icon name="search" size={12} />
-            <span>{parsed.name ? <>{t("Commands matching")} „{parsed.name}“</> : t("Commands")}</span>
+            <span>{slashQuery ? <>{t("Commands matching")} „{slashQuery}“</> : t("Commands")}</span>
             <span className="slash-count">{slash.length}</span>
           </div>
           {slash.length === 0 && <div className="popover-empty">{t("No matching command")}</div>}
           <ul ref={slashList} role="listbox" aria-label={t("Commands")}>
             {slash.map((c, i) => (
               <SlashRow key={c.key} item={c} on={i === activeIdx} header={i === 0 || slash[i - 1].group !== c.group}
-                query={parsed.name} onPick={() => { pickSlash(c); ta.current?.focus(); }} onHover={() => setIdx(i)} />
+                query={slashQuery} onPick={() => { pickSlash(c); ta.current?.focus(); }} onHover={() => setIdx(i)} />
             ))}
           </ul>
           <div className="slash-foot">↑↓ {t("navigate")} · Tab {t("complete")} · Enter {t("run")} · Esc {t("close")}</div>
@@ -373,20 +412,29 @@ export function Composer(p: Props) {
         onSelect={(e) => setCaret((e.target as HTMLTextAreaElement).selectionStart)}
         onKeyDown={onKeyDown}
         onPaste={onPaste}
-        onBlur={() => setDismissed(mentionKey)}
+        onBlur={() => { setDismissed(mentionKey); setSlashDismissed(slashKey); }}
         disabled={p.disabled}
         aria-label={t("Ask agy anything…")}
       />
       {mentions.some((m) => text.includes(`@${m.rel}`)) && (
         <div className="mention-chips">
           {mentions.filter((m, i, a) => text.includes(`@${m.rel}`) && a.findIndex((x) => x.rel === m.rel) === i).map((m) => (
-            <span key={m.rel} className="mention-chip" title={m.path}><Icon name="file" size={11} /> {m.rel}</span>
+            <span key={m.rel} className="mention-chip" title={m.path}>
+              <Icon name="file" size={11} /> {m.rel}
+              <button type="button" className="mention-chip-x" title={t("Remove")} aria-label={`${t("Remove")}: ${m.rel}`}
+                onClick={() => {
+                  setMentions((cur) => cur.filter((x) => x.rel !== m.rel));
+                  setText((cur) => cur.replace(new RegExp(`@${m.rel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s?`, "g"), "").trimStart());
+                }}>
+                <Icon name="x" size={9} />
+              </button>
+            </span>
           ))}
         </div>
       )}
       <div className="composer-bar">
-        <button className="lv-btn cb-icon" title={t("Mention a file")} onClick={insertAt}><Icon name="at" /></button>
-        <button className="lv-btn cb-icon" title={t("Commands")} onClick={() => { setInput("/"); ta.current?.focus(); }}><Icon name="slash" /></button>
+        <button className="lv-btn cb-icon" title={t("Mention a file")} onClick={() => insertToken("@")}><Icon name="at" /></button>
+        <button className="lv-btn cb-icon" title={t("Commands")} onClick={() => insertToken("/")}><Icon name="slash" /></button>
         <button className={`lv-btn cb-icon ${library ? "on" : ""}`} title={t("Prompt library")} onClick={() => { setLibrary(!library); setLibQuery(""); }}><Icon name="book" /></button>
         {mode && <Picker option={mode} icon="bolt" open={menu === mode.id} setOpen={(o) => setMenu(o ? mode.id : null)} onPick={p.onConfig} />}
         {model && <Picker option={model} icon="feather" open={menu === model.id} setOpen={(o) => setMenu(o ? model.id : null)} onPick={p.onConfig} accent />}
@@ -440,14 +488,20 @@ function PromptLibrary({ list, query, setQuery, canSave, onClose, onInsert, onSa
   onClose: () => void; onInsert: (p: SavedPrompt) => void; onSave: () => void; onDelete: (id: string) => void;
 }) {
   const [hi, setHi] = useState(0);
+  const ref = useRef<HTMLDivElement>(null);
   useEffect(() => { setHi(0); }, [query]);
+  useEffect(() => {
+    const close = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) onClose(); };
+    window.addEventListener("mousedown", close);
+    return () => window.removeEventListener("mousedown", close);
+  }, [onClose]);
   const onKey = (e: React.KeyboardEvent) => {
     if (e.key === "ArrowDown" && list.length) { e.preventDefault(); setHi((hi + 1) % list.length); }
     else if (e.key === "ArrowUp" && list.length) { e.preventDefault(); setHi((hi - 1 + list.length) % list.length); }
     else if (e.key === "Enter" && list[hi]) { e.preventDefault(); onInsert(list[hi]); }
   };
   return (
-    <div className="popover prompt-lib" onKeyDown={(e) => { if (e.key === "Escape") onClose(); }}>
+    <div ref={ref} className="popover prompt-lib" onKeyDown={(e) => { if (e.key === "Escape") onClose(); }}>
       <div className="slash-head">
         <Icon name="book" size={12} /><span>{t("Prompt library")}</span>
         <button className="lv-btn cb-icon" title={t("Close")} onClick={onClose}><Icon name="x" size={11} /></button>

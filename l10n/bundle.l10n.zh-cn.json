@@ -209,5 +209,11 @@
   "Open Antigravity's black box. Then shape it. 100% open source, MIT-licensed & zero telemetry.": "打开 Antigravity 的黑盒，并随心定制。100% 开源、MIT 许可、零遥测。",
   "Levity stays free, zero-telemetry, and tracks agy updates fast. Voluntary support keeps it maintained.": "Levity 保持免费、零遥测并快速跟进 agy 更新。您的自愿赞助让项目持续维护。",
   "Full changelog": "完整更新日志",
-  "Support on Ko-fi": "在 Ko-fi 支持"
+  "Support on Ko-fi": "在 Ko-fi 支持",
+  "No file changes to restore from this checkpoint.": "此检查点之后没有可恢复的文件更改。",
+  "Restore checkpoint": "恢复检查点",
+  "Restore {0} files to before this prompt?": "将 {0} 个文件恢复到此提示之前的状态？",
+  "Checkpoint restored ({0} files)": "已恢复检查点（{0} 个文件）",
+  "PR summary copied to clipboard": "PR 摘要已复制到剪贴板",
+  "Older snapshots from this session were already evicted; only the most recent changes can be restored.": "此会话中较早的快照已被清除；仅可恢复最近的更改。"
 }

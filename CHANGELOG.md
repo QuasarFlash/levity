@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.7.0 – 2026-12-14
+
+- **Live activity phase, quiet alert & optional sound**: the chat working indicator now displays the concrete current phase (running tool, active subagents, waiting for approval, thinking) with elapsed time, shows a gentle quiet-for-45s hint with a direct **Cancel** action, and adds opt-in `levity.notificationSound` chimes alongside background notifications.
+- **Chat navigation, inline `/` commands & queue control**: added a floating **Scroll to bottom ↓** button (with **New output** badge), a prompt outline dropdown to jump straight to any prompt, inline `/` suggestions anywhere in a message after whitespace (ignoring URLs and file paths), hover actions on prompts (edit & resend, save as template, branch from here) and responses (1-click copy), and an **Interrupt & send now** button on queued messages.
+- **Checkpoints & guided diff review**: restore code to before any prompt via per-prompt code checkpoints, and walk through multi-file edits step-by-step in the **Changes** card (*File X of Y*, *Keep & next*, reviewed progress badge, *Undo*).
+- **Composer context transparency**: removable `×` chips on `@file` mentions and a context-fullness warning bar at ≥ 75 % with 1-click **Compact (`/compact`)** and **New session**.
+- **Sidebar command center**: pin favorite sessions to a dedicated top **Pinned** group, see live status badges (*waiting for approval*, *error*, *running*) directly in the list, and enjoy a calmer sidebar with compact expandable quotas when > 2 buckets exist.
+- **Black-box power tools**: clickable file & line jumps in Agent Map and chat subagent cards, a **Dock beside** split button in Agent Map, 1-click **Save as agent / team** from any chat into Agent Studio, and 1-click **PR summary** copy from the chat, Changes card, and Swarm Replay.
+- **Bug fixes & reliability**: fixed Windows drive paths (`C:\...`) and relative paths in file links, prevented concurrent multi-queue drains and cancel-timeout turn races, allowed `AgentWatcher` to recover after transient read errors, fixed Agent Studio losing unsaved team drafts on tab switch, improved `Reconnect agy` session re-attachment, fixed `Escape` closing empty `/` or `@` popovers without cancelling active turns, and added 6 new unit tests (131 tests passing).
+
 ## 0.6.0 – 2026-12-14
 
 - **First-60-Seconds experience**: preview an interactive **Swarm Replay demo** (`Levity: Preview Swarm Replay Demo`) or explore **Agent Studio** right from the setup assistant and walkthrough, even before installing or signing in to `agy`.

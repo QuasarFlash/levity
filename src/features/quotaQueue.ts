@@ -51,8 +51,8 @@ export class QuotaQueue {
     if (!w) return;
     const usage = await this.freshUsage().catch(() => undefined);
     if (this.waits.get(target) !== w) return; // inzwischen abgebrochen
-    if (checkModelQuota(modelOption(target.configOptions), usage)) {
-      this.schedule(target, w.text, w.mentions, usage); // noch leer: später erneut
+    if (!usage || checkModelQuota(modelOption(target.configOptions), usage)) {
+      this.schedule(target, w.text, w.mentions, usage ?? this.usage()); // Fehler oder noch leer: später erneut
       return;
     }
     this.waits.delete(target);

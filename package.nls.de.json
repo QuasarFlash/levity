@@ -58,5 +58,6 @@
   "cfg.language.auto": "Automatisch (Sprache von VS Code)",
   "cmd.previewDemoReplay": "Swarm-Replay-Demo ansehen",
   "wt.shape.title": "Agenten gestalten & Schwärme inspizieren",
-  "wt.shape.desc": "Erstelle eigene Subagenten aus 1-Klick-Starter-Vorlagen, baue visuelle Team-Vorlagen, entdecke geprüfte MCP-Server & Plugins oder teste die interaktive Swarm-Replay-Demo.\n[Agent Studio öffnen](command:levity.openStudio) · [Swarm-Replay-Demo ansehen](command:levity.previewDemoReplay) · [Katalog öffnen](command:levity.openCatalog) · [Projektseite öffnen](command:levity.openProject)"
+  "wt.shape.desc": "Erstelle eigene Subagenten aus 1-Klick-Starter-Vorlagen, baue visuelle Team-Vorlagen, entdecke geprüfte MCP-Server & Plugins oder teste die interaktive Swarm-Replay-Demo.\n[Agent Studio öffnen](command:levity.openStudio) · [Swarm-Replay-Demo ansehen](command:levity.previewDemoReplay) · [Katalog öffnen](command:levity.openCatalog) · [Projektseite öffnen](command:levity.openProject)",
+  "cfg.notificationSound": "Spielt einen dezenten Ton ab, wenn agy eine längere Antwort beendet oder auf eine Freigabe wartet."
 }

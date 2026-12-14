@@ -86,6 +86,12 @@ export class ReplayPanel {
       case "openLink":
         if (isSafeExternalUrl(m.href)) await vscode.env.openExternal(vscode.Uri.parse(m.href));
         break;
+      case "copy":
+        if (typeof m.text === "string") {
+          await vscode.env.clipboard.writeText(m.text);
+          void vscode.window.setStatusBarMessage(tr("PR summary copied to clipboard"), 3000);
+        }
+        break;
     }
   }
 }

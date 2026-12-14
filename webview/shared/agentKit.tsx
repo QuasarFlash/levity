@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import { relText } from "./paths";
 import type { AgentNode, AgentStep, SubagentModel } from "../../src/shared/protocol";
 import { SUBAGENT_MODELS, canRestart } from "../../src/shared/restart";
+import { extractStepFileTarget } from "../../src/shared/prSummary";
 import { Markdown } from "../chat/Markdown";
 import { Icon } from "./Icon";
 import { t } from "./i18n";
@@ -72,14 +73,23 @@ function argSummary(args: Record<string, unknown> | undefined): string {
   return typeof first === "string" ? first.trim() : "";
 }
 
-export function StepRow({ step }: { step: AgentStep }) {
+export function StepRow({ step, onOpenFile }: { step: AgentStep; onOpenFile?: (path: string, line?: number) => void }) {
   if (step.kind === "tool") {
     const sum = argSummary(step.args);
+    const target = onOpenFile ? extractStepFileTarget(step) : undefined;
     return (
-      <div className="ag-step">
+      <div className={`ag-step ${target ? "clickable" : ""}`}>
         <Icon name={toolIcon(step.tool ?? "")} size={12} />
         <span className="ag-step-tool">{step.tool}</span>
-        {sum && <span className="ag-step-arg lv-mono" title={sum}>{relText(sum.split("\n")[0])}</span>}
+        {sum && (target ? (
+          <button type="button" className="ag-step-arg ag-step-link lv-mono"
+            title={`${target.path}${target.line ? `:${target.line}` : ""}\n${t("Click to open in editor")}`}
+            onClick={() => onOpenFile!(target.path, target.line)}>
+            {relText(sum.split("\n")[0])}{target.line ? `:${target.line}` : ""}
+          </button>
+        ) : (
+          <span className="ag-step-arg lv-mono" title={sum}>{relText(sum.split("\n")[0])}</span>
+        ))}
       </div>
     );
   }

@@ -58,5 +58,6 @@
   "cfg.language.auto": "Automatic (VS Code language)",
   "cmd.previewDemoReplay": "Preview Swarm Replay Demo",
   "wt.shape.title": "Shape your agents & inspect swarms",
-  "wt.shape.desc": "Create custom subagents from 1-click starter templates, wire visual Team Presets, browse verified MCP servers & plugins, or scrub through an interactive Swarm Replay demo.\n[Open Agent Studio](command:levity.openStudio) · [Preview Swarm Replay Demo](command:levity.previewDemoReplay) · [Browse Catalog](command:levity.openCatalog) · [Open Project Page](command:levity.openProject)"
+  "wt.shape.desc": "Create custom subagents from 1-click starter templates, wire visual Team Presets, browse verified MCP servers & plugins, or scrub through an interactive Swarm Replay demo.\n[Open Agent Studio](command:levity.openStudio) · [Preview Swarm Replay Demo](command:levity.previewDemoReplay) · [Browse Catalog](command:levity.openCatalog) · [Open Project Page](command:levity.openProject)",
+  "cfg.notificationSound": "Play a gentle chime when agy finishes a long answer or waits for permission."
 }

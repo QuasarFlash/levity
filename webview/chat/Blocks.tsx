@@ -238,8 +238,11 @@ export function PermissionCard(props: {
 }
 
 const VERBS = ["Levitating", "Floating", "Drifting", "Hovering", "Gliding", "Soaring", "Pondering", "Weaving", "Untangling"];
+const QUIET_MS = 45_000;
 
-export function Working({ since }: { since?: number }) {
+export function Working({ since, lastActivityAt, phase, waitingApproval, onCancel }: {
+  since?: number; lastActivityAt?: number; phase?: string; waitingApproval?: boolean; onCancel?: () => void;
+}) {
   const [i, setI] = useState(() => Math.floor(Math.random() * VERBS.length));
   const [, tick] = useState(0);
   useEffect(() => {
@@ -247,11 +250,22 @@ export function Working({ since }: { since?: number }) {
     const b = setInterval(() => tick((x) => x + 1), 1000);
     return () => { clearInterval(a); clearInterval(b); };
   }, []);
+  const now = Date.now();
+  const quietMs = lastActivityAt ? now - lastActivityAt : 0;
+  const quiet = !waitingApproval && quietMs >= QUIET_MS;
   return (
-    <div className="working" aria-live="polite">
+    <div className={`working ${quiet ? "quiet" : ""}`} aria-live="polite">
       <span className="working-dots"><i /><i /><i /></span>
-      <span className="working-verb">{t(VERBS[i])}…</span>
-      {since && <span className="working-time">{duration(Date.now() - since)}</span>}
+      <span className="working-verb">{phase || `${t(VERBS[i])}…`}</span>
+      {since && <span className="working-time">{duration(now - since)}</span>}
+      {quiet && (
+        <span className="working-quiet">
+          · {t("Still active, quiet for {0}", duration(quietMs))}
+          {onCancel && (
+            <button type="button" className="working-cancel" onClick={onCancel}>{t("Cancel")}</button>
+          )}
+        </span>
+      )}
     </div>
   );
 }

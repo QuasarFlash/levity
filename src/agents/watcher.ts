@@ -109,8 +109,9 @@ export class AgentWatcher {
     const effectiveLayout = layout.layout === "unknown" && this.unknownStreak < UNKNOWN_HYSTERESIS
       ? { layout: "ok" }
       : layout;
-    this.setSupport(agentSupport(this.agyVersion(), effectiveLayout, this.readErrors));
-    if (this.support?.status === "unavailable") {
+    const nextSupport = agentSupport(this.agyVersion(), effectiveLayout, this.readErrors);
+    this.setSupport(nextSupport);
+    if (effectiveLayout.layout === "unknown") {
       if (this.nodes.length) { this.nodes = []; this.last = ""; this.onChange([]); }
       if (this.swarm) { this.swarm = null; this.lastSwarm = ""; this.onSwarm(null); }
       this.timer = setTimeout(() => this.tick(), SLOW_MS);
@@ -123,13 +124,17 @@ export class AgentWatcher {
       this.decorate(nodes);
       const key = JSON.stringify(nodes.map((n) => [n.id, n.state, n.stepCount, n.messages.length, n.tokens.output, n.role, n.model, n.replacedBy?.id]));
       this.nodes = nodes;
+      if (this.reader.lastReadErrors > 0) this.readErrors++;
+      else {
+        const hadErrors = this.readErrors >= 3;
+        this.readErrors = 0;
+        if (hadErrors) this.setSupport(agentSupport(this.agyVersion(), effectiveLayout, 0));
+      }
       if (key !== this.last) {
         this.last = key;
         changed = true;
         this.onChange(nodes);
       }
-      if (this.reader.lastReadErrors > 0) this.readErrors++;
-      else this.readErrors = 0;
     } catch (e) {
       this.readErrors++;
       this.log(`[agents] ${String(e)}`);

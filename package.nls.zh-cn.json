@@ -58,5 +58,6 @@
   "cfg.language.auto": "自动（VS Code 语言）",
   "cmd.previewDemoReplay": "预览群体回放演示",
   "wt.shape.title": "定制智能体并洞察群体运行",
-  "wt.shape.desc": "通过一键入门模板创建自定义子智能体、可视化编排团队预设、浏览精选 MCP 服务器与插件，或体验交互式群体回放演示。\n[打开 Agent Studio](command:levity.openStudio) · [预览群体回放演示](command:levity.previewDemoReplay) · [浏览目录](command:levity.openCatalog) · [打开项目页面](command:levity.openProject)"
+  "wt.shape.desc": "通过一键入门模板创建自定义子智能体、可视化编排团队预设、浏览精选 MCP 服务器与插件，或体验交互式群体回放演示。\n[打开 Agent Studio](command:levity.openStudio) · [预览群体回放演示](command:levity.previewDemoReplay) · [浏览目录](command:levity.openCatalog) · [打开项目页面](command:levity.openProject)",
+  "cfg.notificationSound": "当 agy 完成较长回复或等待批准时播放轻柔提示音。"
 }

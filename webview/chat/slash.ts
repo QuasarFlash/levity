@@ -59,6 +59,18 @@ export function parseSlash(text: string): { name: string; arg: string; hasSpace:
   return { name: m[1], arg: (m[3] ?? "").trimStart(), hasSpace: m[2] !== undefined };
 }
 
+/**
+ * Sucht ein "/wort" direkt vor dem Cursor – am Textanfang ODER mitten im Text nach Leerzeichen/Zeilenumbruch.
+ * Ignoriert URLs (https://…) und Dateipfade (src/foo, /home/user).
+ */
+export function slashAt(text: string, caret: number): { start: number; query: string; inline: boolean } | null {
+  const before = text.slice(0, caret);
+  const m = /(^|\s)\/([^\s/]*)$/.exec(before);
+  if (!m) return null;
+  const start = caret - m[2].length - 1;
+  return { start, query: m[2], inline: start > 0 };
+}
+
 function subsequence(needle: string, hay: string): boolean {
   let i = 0;
   for (const ch of hay) if (ch === needle[i]) i++;

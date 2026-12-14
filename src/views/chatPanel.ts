@@ -1,5 +1,7 @@
 // Ein Chat-Tab im Editorbereich = eine agy-Sitzung.
 import * as vscode from "vscode";
+import fs from "node:fs";
+import nodePath from "node:path";
 import type { ChatToHost, ConfigOption, EditorContext, HostToChat, Mention, PermissionOption, PromptExtras, SavedPrompt, SessionUpdate, StudioFocus, SubagentModel, ToolCall, UsageGroup } from "../shared/protocol";
 import { commandLogMarkdown, recordCommand, type CommandEntry } from "../shared/commandLog";
 import { isSubagentModel } from "../shared/restart";
@@ -54,7 +56,7 @@ export interface ChatPanelHost {
   disposed(panel: ChatPanel): void;
   openAgentMap(panel: ChatPanel): void;
   restartSubagent(panel: ChatPanel, agentId: string, model: SubagentModel): Promise<void>;
-  forkSession(panel: ChatPanel): Promise<void>;
+  forkSession(panel: ChatPanel, promptText?: string): Promise<void>;
   editorContext(): EditorContext | null;
   quotaGroups(): UsageGroup[] | undefined;
   loadUsage(): Promise<{ groups?: UsageGroup[]; error?: string }>;
@@ -62,7 +64,8 @@ export interface ChatPanelHost {
   savePrompt(text: string): Promise<void>;
   deletePrompt(id: string): Promise<void>;
   accent(): { brand: string; brand2: string };
-  notify(panel: ChatPanel, message: string): void;
+  notify(panel: ChatPanel, message: string, soundKind?: "done" | "approval"): void;
+  onPanelStatusChange(): void;
   diff: DiffContentProvider;
   /** Nach einer Antwort: von agy geänderte Dateien (für die Randmarkierung). */
   agentChanged(changes: RecordedChange[], title: string): void;
@@ -81,8 +84,11 @@ export class ChatPanel {
   sessionId: string | null = null;
   title: string;
   busy = false;
+  lastError = false;
+  turnSeq = 0;
   /** Titel ist noch der Platzhalter „Neue Sitzung“ – die erste Nachricht liefert einen vorläufigen. */
   autoTitle = false;
+  get waitingApproval(): boolean { return this.permissions.size > 0; }
   configOptions: ConfigOption[] = [];
   private ready = false;
   private closed = false; // Fenster geschlossen: nichts mehr senden
@@ -95,6 +101,7 @@ export class ChatPanel {
   private readonly disposables: vscode.Disposable[] = [];
   private readonly changes = new ChangeTracker();
   private changeSets = new Map<string, Map<string, RecordedChange>>();
+  private undoneKeys = new Map<string, Set<string>>();
   private proposedFiles = new Set<string>(); // in dieser Antwort schon als Vorschlag im Editor gezeigt
   private readonly commands = new Map<string, CommandEntry>();
 
@@ -134,8 +141,10 @@ export class ChatPanel {
 
   setTitle(title: string): void {
     this.autoTitle = false;
+    const changed = this.title !== title;
     this.title = title;
     this.panel.title = title;
+    if (changed) this.post({ type: "update", update: { sessionUpdate: "session_info_update", title } });
   }
 
   onUpdate(update: SessionUpdate): void {
@@ -153,6 +162,7 @@ export class ChatPanel {
 
   /** Antwort beginnt: Änderungsverfolgung frisch starten. */
   beginTurn(): void {
+    this.turnSeq++;
     this.changes.finish(() => ""); // Reste verwerfen
     this.proposedFiles.clear();
   }
@@ -163,7 +173,11 @@ export class ChatPanel {
     if (!res) return;
     this.changeSets.set(res.set.id, res.records);
     // Nur die letzten Antworten behalten: ältere Karten lassen sich dann nicht mehr rückgängig machen
-    while (this.changeSets.size > MAX_CHANGE_SETS) this.changeSets.delete(this.changeSets.keys().next().value!);
+    while (this.changeSets.size > MAX_CHANGE_SETS) {
+      const oldest = this.changeSets.keys().next().value!;
+      this.changeSets.delete(oldest);
+      this.undoneKeys.delete(oldest);
+    }
     this.post({ type: "changes", set: res.set });
     this.host.agentChanged([...res.records.values()], this.title);
     if (vscode.workspace.getConfiguration("levity").get<boolean>("openDiffOnEdit", false)) void this.openAppliedDiffs(res.set.id);
@@ -214,8 +228,84 @@ export class ChatPanel {
         void vscode.window.showErrorMessage(tr("Could not restore {0}: {1}", baseName(r.file), String((e as Error)?.message ?? e)));
       }
     }
-    if (done.length) this.post({ type: "changesUndone", setId, paths: done });
+    if (done.length) {
+      const setUndone = this.undoneKeys.get(setId) ?? new Set<string>();
+      for (const f of done) setUndone.add(pathKey(f));
+      this.undoneKeys.set(setId, setUndone);
+      this.post({ type: "changesUndone", setId, paths: done });
+    }
     return done.length === recs.length;
+  }
+
+  /** Checkpoint vor einer früheren Nachricht wiederherstellen (alle Änderungssätze ab diesem Punkt rückwärts). */
+  private async restoreCheckpoint(setIds: string[], promptPreview?: string): Promise<void> {
+    const validIds = setIds.filter((id) => this.changeSets.has(id));
+    if (!validIds.length) {
+      void vscode.window.showInformationMessage(tr("No file changes to restore from this checkpoint."));
+      return;
+    }
+    const missingOlder = validIds.length < setIds.length;
+    // Rückwärts durchgehen (neueste → älteste), damit jede Datei den Stand VOR dem frühesten noch aktiven Satz bekommt
+    const earliest = new Map<string, { file: string; before: string | null; latestAfter: string | null | undefined; setIds: string[] }>();
+    for (let i = validIds.length - 1; i >= 0; i--) {
+      const id = validIds[i];
+      const set = this.changeSets.get(id)!;
+      const alreadyUndone = this.undoneKeys.get(id);
+      for (const [key, rec] of set) {
+        if (rec.before === undefined || alreadyUndone?.has(key)) continue;
+        const cur = earliest.get(key);
+        if (!cur) {
+          earliest.set(key, { file: rec.file, before: rec.before, latestAfter: rec.after, setIds: [id] });
+        } else {
+          cur.before = rec.before;
+          cur.setIds.push(id);
+        }
+      }
+    }
+    const entries = [...earliest.values()];
+    if (!entries.length) {
+      void vscode.window.showInformationMessage(tr("No file changes to restore from this checkpoint."));
+      return;
+    }
+    const changedSince = entries.filter((e) => readSnapshot(e.file) !== e.latestAfter).map((e) => baseName(e.file));
+    const ok = tr("Restore checkpoint");
+    const detail = [
+      promptPreview ? `"${promptPreview.slice(0, 120)}"` : "",
+      missingOlder ? tr("Older snapshots from this session were already evicted; only the most recent changes can be restored.") : "",
+      entries.map((e) => `• ${vscode.workspace.asRelativePath(e.file, false)}`).join("\n"),
+      changedSince.length ? tr("Changed again since then and will be overwritten: {0}", changedSince.join(", ")) : "",
+    ].filter(Boolean).join("\n\n");
+    const answer = await vscode.window.showWarningMessage(
+      tr("Restore {0} files to before this prompt?", entries.length),
+      { modal: true, detail },
+      ok,
+    );
+    if (answer !== ok) return;
+    const undoneBySet = new Map<string, string[]>();
+    let restoredCount = 0;
+    for (const e of entries) {
+      try {
+        restoreFile(e.file, e.before);
+        restoredCount++;
+        const k = pathKey(e.file);
+        for (const sid of e.setIds) {
+          const list = undoneBySet.get(sid) ?? [];
+          list.push(e.file);
+          undoneBySet.set(sid, list);
+          const su = this.undoneKeys.get(sid) ?? new Set<string>();
+          su.add(k);
+          this.undoneKeys.set(sid, su);
+        }
+      } catch (err) {
+        void vscode.window.showErrorMessage(tr("Could not restore {0}: {1}", baseName(e.file), String((err as Error)?.message ?? err)));
+      }
+    }
+    for (const [sid, paths] of undoneBySet) {
+      this.post({ type: "changesUndone", setId: sid, paths });
+    }
+    if (restoredCount > 0) {
+      void vscode.window.setStatusBarMessage(tr("Checkpoint restored ({0} files)", restoredCount), 3500);
+    }
   }
 
   /** Vom Agenten angefragte Erlaubnis → Karte im Chat, Antwort abwarten. */
@@ -223,8 +313,13 @@ export class ChatPanel {
     const requestId = this.permissionSeq++;
     this.post({ type: "permission", requestId, toolCall, options });
     if (!this.panel.visible) this.panel.reveal(undefined, true);
-    if (!vscode.window.state.focused) this.host.notify(this, tr("agy needs your permission in \"{0}\".", this.title));
+    if (!vscode.window.state.focused || !this.panel.visible) {
+      this.host.notify(this, tr("agy needs your permission in \"{0}\".", this.title), "approval");
+    } else if (vscode.workspace.getConfiguration("levity").get<boolean>("notificationSound", false)) {
+      this.post({ type: "sound", kind: "approval" });
+    }
     const result = new Promise<PermissionResult>((resolve) => this.permissions.set(requestId, resolve));
+    this.host.onPanelStatusChange();
     // Wie in Claude Code: Änderungen gleich nebeneinander zeigen, Entscheidung auch direkt im Editor
     const diffs = (toolCall.content ?? []).filter((c) => c.type === "diff") as { path: string; oldText?: string | null; newText: string }[];
     if (diffs.length && vscode.workspace.getConfiguration("levity").get<boolean>("openDiffOnEdit", false)) {
@@ -248,6 +343,7 @@ export class ChatPanel {
     this.permissions.delete(requestId);
     resolve(optionId ? { outcome: { outcome: "selected", optionId } } : { outcome: { outcome: "cancelled" } });
     this.post({ type: "permissionResolved", requestId, choice: optionId ?? "cancelled" });
+    this.host.onPanelStatusChange();
   }
 
   cancelPendingPermissions(): void {
@@ -309,6 +405,7 @@ export class ChatPanel {
             locale: uiLanguage(),
             resumed: this.resumed,
             workspace: vscode.workspace.workspaceFolders?.[0]?.uri.fsPath,
+            notificationSound: vscode.workspace.getConfiguration("levity").get<boolean>("notificationSound", false),
           },
         } satisfies HostToChat);
         for (const q of this.queue.splice(0)) void this.panel.webview.postMessage(q);
@@ -360,8 +457,17 @@ export class ChatPanel {
       case "undoChanges":
         await this.undoChanges(m.setId, m.paths);
         break;
+      case "restoreCheckpoint":
+        if (Array.isArray(m.setIds)) await this.restoreCheckpoint(m.setIds, m.promptPreview);
+        break;
       case "forkSession":
-        await this.host.forkSession(this);
+        await this.host.forkSession(this, typeof m.promptText === "string" ? m.promptText : undefined);
+        break;
+      case "copyPrSummary":
+        if (typeof m.markdown === "string") {
+          await vscode.env.clipboard.writeText(m.markdown);
+          void vscode.window.setStatusBarMessage(tr("PR summary copied to clipboard"), 3000);
+        }
         break;
       case "findFiles":
         this.post({ type: "files", requestId: m.requestId, files: await findFiles(m.query) });
@@ -412,7 +518,8 @@ export class ChatPanel {
 
   private async openLink(href: string): Promise<void> {
     if (typeof href !== "string" || !href.trim()) return;
-    if (/^[a-z][a-z0-9+.-]*:/i.test(href) && !/^file:/i.test(href)) {
+    // Mindestens 2 Zeichen vor ":", damit Windows-Laufwerksbuchstaben (C:\..., D:/...) nicht als URL-Schema gelten
+    if (/^[a-z][a-z0-9+.-]+:/i.test(href) && !/^file:/i.test(href)) {
       if (isSafeExternalUrl(href)) await vscode.env.openExternal(vscode.Uri.parse(href));
       else void vscode.window.showWarningMessage(tr("Blocked unsafe link: {0}", href));
       return;
@@ -421,13 +528,20 @@ export class ChatPanel {
       void vscode.window.showWarningMessage(tr("Blocked network path: {0}", href));
       return;
     }
-    const { path, line } = parseFileLink(href);
-    if (isUncPath(path)) {
-      void vscode.window.showWarningMessage(tr("Blocked network path: {0}", path));
+    const { path: parsedPath, line } = parseFileLink(href);
+    if (isUncPath(parsedPath)) {
+      void vscode.window.showWarningMessage(tr("Blocked network path: {0}", parsedPath));
       return;
     }
+    let resolved = parsedPath;
+    if (!nodePath.isAbsolute(resolved) && !/^[A-Za-z]:[\\/]/.test(resolved)) {
+      const folders = vscode.workspace.workspaceFolders ?? [];
+      const found = folders.map((f) => nodePath.resolve(f.uri.fsPath, resolved)).find((p) => fs.existsSync(p));
+      if (found) resolved = found;
+      else if (folders[0]) resolved = nodePath.resolve(folders[0].uri.fsPath, resolved);
+    }
     try {
-      const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(path));
+      const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(resolved));
       const editor = await vscode.window.showTextDocument(doc, { viewColumn: vscode.ViewColumn.Beside, preview: true });
       if (line) {
         const pos = new vscode.Position(Math.max(0, line - 1), 0);
@@ -435,7 +549,7 @@ export class ChatPanel {
         editor.revealRange(new vscode.Range(pos, pos), vscode.TextEditorRevealType.InCenter);
       }
     } catch {
-      void vscode.window.showWarningMessage(tr("Could not open {0}", path));
+      void vscode.window.showWarningMessage(tr("Could not open {0}", resolved));
     }
   }
 

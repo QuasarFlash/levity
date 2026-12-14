@@ -532,3 +532,117 @@ button.sub-head:focus-visible { outline: 2px solid var(--lv-accent); outline-off
 .support-banner span { flex: 1; min-width: 180px; }
 
 .swarm-note { font-size: 11px; padding: 2px 0 4px; }
+
+
+/* ---------- v0.7.0 UX: schwebende Chat-Werkzeuge, Outline, Scroll-Button, Hover-Aktionen, Guided Review ---------- */
+.chat { position: relative; }
+.chat-stage { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.chat-tools {
+  flex: none; z-index: 12;
+  display: flex; align-items: center; gap: 4px;
+  padding: 4px 16px;
+  border-bottom: 1px solid var(--lv-border);
+  background: var(--vscode-editor-background);
+}
+.chat-tool-btn {
+  display: inline-flex; align-items: center; gap: 4px;
+  font-size: 11px; padding: 2px 7px; border-radius: 999px;
+  color: var(--vscode-descriptionForeground);
+}
+.chat-tool-btn:hover, .chat-tool-btn.on { color: var(--vscode-foreground); background: var(--lv-surface); }
+.chat-outline-wrap { position: relative; }
+.chat-outline-pop {
+  position: absolute; top: calc(100% + 6px); right: 0; width: min(290px, calc(100vw - 32px)); max-height: 280px;
+  display: flex; flex-direction: column; overflow: hidden;
+  background: var(--vscode-editorWidget-background, var(--vscode-editor-background));
+  border: 1px solid var(--lv-border); border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28); z-index: 20;
+}
+.chat-outline-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 6px 10px; font-size: 11px; font-weight: 600;
+  border-bottom: 1px solid var(--lv-border); color: var(--vscode-descriptionForeground);
+}
+.chat-outline-pop ul { list-style: none; margin: 0; padding: 4px; overflow-y: auto; }
+.chat-outline-pop li button {
+  width: 100%; display: flex; align-items: center; gap: 7px; text-align: left;
+  background: transparent; border: 0; color: var(--vscode-foreground);
+  padding: 5px 7px; border-radius: 5px; cursor: pointer; font-size: 12px;
+}
+.chat-outline-pop li button:hover { background: var(--vscode-list-hoverBackground); }
+.chat-outline-num {
+  flex: 0 0 auto; font-size: 10px; font-weight: 600; min-width: 18px; text-align: center;
+  padding: 1px 4px; border-radius: 999px; background: var(--lv-surface); color: var(--vscode-descriptionForeground);
+}
+.chat-outline-txt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.msg-user { position: relative; }
+.msg-actions {
+  position: absolute; top: 6px; right: 6px;
+  display: flex; align-items: center; gap: 2px;
+  opacity: 0; pointer-events: none; transition: opacity 0.12s ease;
+  background: color-mix(in srgb, var(--vscode-editor-background) 92%, transparent);
+  border: 1px solid var(--lv-border); border-radius: 6px; padding: 2px;
+}
+.msg-user:hover .msg-actions, .msg-user:focus-within .msg-actions { opacity: 1; pointer-events: auto; }
+
+.msg-agent { position: relative; }
+.msg-agent-actions {
+  position: absolute; top: 2px; right: 2px;
+  opacity: 0; pointer-events: none; transition: opacity 0.12s ease;
+  background: color-mix(in srgb, var(--vscode-editor-background) 92%, transparent);
+  border: 1px solid var(--lv-border); border-radius: 6px; padding: 2px;
+}
+.msg-agent:hover .msg-agent-actions, .msg-agent:focus-within .msg-agent-actions { opacity: 1; pointer-events: auto; }
+
+.jump-bottom {
+  position: absolute; right: 20px; bottom: 12px; z-index: 15;
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 5px 10px; border-radius: 999px; cursor: pointer;
+  background: var(--vscode-editorWidget-background, var(--vscode-editor-background));
+  color: var(--vscode-foreground); border: 1px solid var(--lv-border);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.24); font-size: 11px; font-weight: 500;
+}
+.jump-bottom:hover { border-color: var(--lv-brand); }
+.jump-bottom.unread { background: var(--lv-brand); color: #fff; border-color: transparent; }
+
+.working.quiet { color: var(--vscode-editorWarning-foreground, #cca700); }
+.working-quiet { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; margin-left: 4px; }
+.working-cancel {
+  background: transparent; border: 1px solid currentColor; color: inherit;
+  border-radius: 4px; padding: 1px 6px; font-size: 11px; cursor: pointer;
+}
+.working-cancel:hover { background: color-mix(in srgb, currentColor 14%, transparent); }
+
+.changes-review-bar {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  padding: 6px 10px; margin: 4px 0; border-radius: 6px;
+  background: color-mix(in srgb, var(--lv-brand) 10%, var(--lv-surface));
+  border: 1px solid color-mix(in srgb, var(--lv-brand) 30%, var(--lv-border));
+  font-size: 11.5px;
+}
+.changes-review-step { font-weight: 600; white-space: nowrap; }
+.changes-review-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 240px; }
+.changes-row.reviewing { background: color-mix(in srgb, var(--lv-brand) 12%, transparent); border-radius: 4px; }
+.changes-rev-mark { color: var(--vscode-testing-iconPassed, #3fb950); display: inline-flex; align-items: center; }
+.changes-reviewed-pill { font-size: 10.5px; }
+
+.ctx-meter-warn {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  padding: 5px 10px; margin-bottom: 6px; border-radius: 6px; font-size: 11.5px;
+  background: color-mix(in srgb, var(--vscode-editorWarning-foreground, #cca700) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--vscode-editorWarning-foreground, #cca700) 35%, transparent);
+}
+.mention-chip { display: inline-flex; align-items: center; gap: 4px; }
+.mention-chip-x {
+  display: inline-flex; align-items: center; justify-content: center;
+  background: transparent; border: 0; padding: 0 2px; cursor: pointer;
+  color: var(--vscode-descriptionForeground); border-radius: 3px;
+}
+.mention-chip-x:hover { color: var(--vscode-foreground); background: var(--lv-surface); }
+.ag-step-link {
+  background: transparent; border: 0; padding: 0; text-align: left; cursor: pointer;
+  color: var(--vscode-textLink-foreground, var(--lv-brand));
+  text-decoration: underline; text-decoration-color: transparent;
+}
+.ag-step-link:hover { text-decoration-color: currentColor; }

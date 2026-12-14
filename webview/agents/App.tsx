@@ -138,7 +138,10 @@ export function App() {
           {subs.length} {t(subs.length === 1 ? "subagent" : "subagents")}
           {anyRunning && <> · <span className="lv-dot run inline" /> {nodes.filter((n) => n.state === "running").length} {t("running")}</>}
         </span>
-        <button className="lv-btn map-fit" onClick={() => { autoFit.current = true; fit(); }} title={t("Fit to view")}>
+        <button type="button" className="lv-btn map-dock" onClick={() => send({ type: "dockBeside" })} title={t("Dock beside chat")}>
+          <Icon name="dock" size={13} /> {t("Dock beside")}
+        </button>
+        <button type="button" className="lv-btn map-fit" onClick={() => { autoFit.current = true; fit(); }} title={t("Fit to view")}>
           <Icon name="fit" size={13} /> {t("Fit")}
         </button>
       </div>
@@ -218,7 +221,7 @@ export function App() {
             <AgentInfo node={sel} onOpenFile={(path) => send({ type: "openDefinition", path })} rootId={rootId} onRestart={onRestart} />
             <div className="map-sec-title">{t("Transcript")} · {sel.stepCount} {t("steps")}</div>
             {sel.stepCount > sel.steps.length && <div className="lv-muted map-more">+{sel.stepCount - sel.steps.length} {t("earlier steps")}</div>}
-            {sel.steps.map((s) => <StepRow key={s.index} step={s} />)}
+            {sel.steps.map((s) => <StepRow key={s.index} step={s} onOpenFile={(path, line) => send({ type: "openFile", path, line })} />)}
             {sel.steps.length === 0 && <p className="lv-muted">{t("No steps yet.")}</p>}
           </div>
         </aside>

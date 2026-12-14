@@ -2,6 +2,7 @@
 // Läuft in VS Code (Daten per Nachricht) und als exportierte HTML-Datei (Daten in window.__LEVITY_REPLAY__).
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { HostToReplay, ReplayAgent, ReplayData, ReplayStep, ReplayToHost } from "../../src/shared/protocol";
+import { buildPrSummaryFromReplay } from "../../src/shared/prSummary";
 import { onHostMessage, post } from "../shared/vscode";
 import { setLocale, t } from "../shared/i18n";
 import { Icon } from "../shared/Icon";
@@ -104,6 +105,7 @@ function Replay({ data, canExport, standalone }: { data: ReplayData; canExport: 
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(1);
   const [picked, setPicked] = useState<{ agent: ReplayAgent; step: ReplayStep } | null>(null);
+  const [copiedPr, setCopiedPr] = useState(false);
   const trackRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(600);
 
@@ -159,6 +161,16 @@ function Replay({ data, canExport, standalone }: { data: ReplayData; canExport: 
   const axis = Array.from({ length: 6 }, (_, i) => (i / 5) * dur);
 
   const play = () => { if (cursor >= dur) setCursor(0); setPlaying(!playing); };
+  const copyPr = () => {
+    const md = buildPrSummaryFromReplay(data);
+    if (standalone) {
+      void navigator.clipboard?.writeText(md).catch(() => {});
+    } else {
+      send({ type: "copy", text: md });
+    }
+    setCopiedPr(true);
+    setTimeout(() => setCopiedPr(false), 1800);
+  };
 
   return (
     <div className="rp">
@@ -176,6 +188,9 @@ function Replay({ data, canExport, standalone }: { data: ReplayData; canExport: 
           <span>{data.messages.length} {t("messages")}</span>
         </div>
         <span className="rp-spacer" />
+        <button type="button" className="lv-btn secondary" onClick={copyPr} title={t("Copy PR summary")}>
+          <Icon name={copiedPr ? "check" : "copy"} size={12} /> {copiedPr ? t("Copied") : t("PR summary")}
+        </button>
         {canExport && <button className="lv-btn secondary" onClick={() => send({ type: "export" })}><Icon name="download" size={12} /> {t("Export as HTML")}</button>}
         {standalone && (
           <span className="rp-made-links">

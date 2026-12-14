@@ -1,0 +1,129 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { buildPrSummaryFromChat, buildPrSummaryFromReplay, extractChatWorkflowDraft, extractStepFileTarget } from "../src/shared/prSummary";
+import { slashAt } from "../webview/chat/slash";
+import { initialState, reducer } from "../webview/chat/state";
+import type { AgentNode, ReplayData } from "../src/shared/protocol";
+
+test("buildPrSummaryFromChat: builds deduplicated PR markdown with changes, verification and agents", () => {
+  const agents: AgentNode[] = [
+    { id: "root", parentId: null, typeName: "main", role: "Main", state: "done", tokens: { input: 0, output: 0, cache: 0 }, stepCount: 5, steps: [], messages: [] },
+    { id: "sub1", parentId: "root", typeName: "research", role: "Auditor", model: "gemini-2.5-flash", state: "done", tokens: { input: 0, output: 0, cache: 0 }, stepCount: 8, steps: [], messages: [] },
+  ];
+  const md = buildPrSummaryFromChat({
+    title: "Add UX upgrades",
+    prompts: ["Add guided diff review and checkpoints", "/usage"],
+    changes: [
+      { path: "/repo/a.ts", rel: "a.ts", status: "modified", added: 10, removed: 2, undoable: true },
+      { path: "/repo/a.ts", rel: "a.ts", status: "modified", added: 5, removed: 1, undoable: true },
+      { path: "/repo/b.ts", rel: "b.ts", status: "added", added: 20, removed: 0, undoable: true },
+    ],
+    commands: [
+      { command: "npm test", exitCode: 0 },
+      { command: "npm run lint", exitCode: 1, failed: true },
+    ],
+    agents,
+  });
+  assert.match(md, /## Summary/);
+  assert.match(md, /\*\*Add UX upgrades\*\*/);
+  assert.match(md, /## Changes \(2 files, \+35 \/ -3\)/);
+  assert.match(md, /`\[M\]` `a\.ts` \(\+15 \/ -3\)/);
+  assert.match(md, /`\[A\]` `b\.ts` \(\+20 \/ -0\)/);
+  assert.match(md, /✓ `npm test`/);
+  assert.match(md, /✗ \(exit 1\) `npm run lint`/);
+  assert.match(md, /\*\*Auditor\*\*/);
+  assert.ok(!md.includes("/usage"), "slash commands should be skipped in PR summary");
+});
+
+test("buildPrSummaryFromReplay: extracts touched files, commands and agents", () => {
+  const data: ReplayData = {
+    title: "Swarm Audit",
+    sessionId: "s1",
+    agents: [
+      {
+        id: "a1", parentId: null, role: "Lead", typeName: "main", model: "gemini-2.5-pro", tokens: 1000,
+        steps: [
+          { at: "2026-12-14T10:00:00Z", kind: "tool", tool: "edit_file", label: "edit_file · src/app.ts" },
+          { at: "2026-12-14T10:00:05Z", kind: "tool", tool: "run_command", label: "run_command · npm test" },
+        ],
+      },
+    ],
+    messages: [],
+    locale: "en",
+    version: "0.7.0",
+    createdAt: "2026-12-14T10:00:10Z",
+  };
+  const md = buildPrSummaryFromReplay(data);
+  assert.match(md, /## Touched files \(1\)/);
+  assert.match(md, /`src\/app\.ts`/);
+  assert.match(md, /## Commands run/);
+  assert.match(md, /`npm test`/);
+});
+
+test("extractStepFileTarget: extracts path and line, ignores URLs and non-paths", () => {
+  assert.deepEqual(
+    extractStepFileTarget({ index: 1, kind: "tool", tool: "read_file", args: { Path: "file:///C:/repo/src/index.ts", StartLine: 42 } }),
+    { path: "C:/repo/src/index.ts", line: 42 },
+  );
+  assert.deepEqual(
+    extractStepFileTarget({ index: 2, kind: "tool", tool: "edit_file", args: { TargetFile: "/home/dev/a.ts", line: "17" } }),
+    { path: "/home/dev/a.ts", line: 17 },
+  );
+  assert.equal(
+    extractStepFileTarget({ index: 3, kind: "tool", tool: "fetch", args: { Path: "https://example.com/doc" } }),
+    undefined,
+  );
+  assert.equal(
+    extractStepFileTarget({ index: 4, kind: "text", text: "hello" }),
+    undefined,
+  );
+});
+
+test("extractChatWorkflowDraft: creates team draft when subagents ran, agent draft otherwise", () => {
+  const agentDraft = extractChatWorkflowDraft({
+    title: "Refactor Auth Middleware",
+    prompts: ["Audit auth middleware and add regression tests"],
+    agents: [{ id: "root", parentId: null, typeName: "main", role: "Main", state: "done", tokens: { input: 0, output: 0, cache: 0 }, stepCount: 1, steps: [], messages: [] }],
+  });
+  assert.equal(agentDraft.tab, "agents");
+  assert.equal(agentDraft.draftAgent.name, "refactor-auth-middleware");
+
+  const teamDraft = extractChatWorkflowDraft({
+    title: "Release Audit",
+    prompts: ["Audit release"],
+    agents: [
+      { id: "root", parentId: null, typeName: "main", role: "Main", state: "done", tokens: { input: 0, output: 0, cache: 0 }, stepCount: 1, steps: [], messages: [] },
+      { id: "s1", parentId: "root", typeName: "research", role: "Security", requestedModel: "pro", prompt: "Check security", state: "done", tokens: { input: 0, output: 0, cache: 0 }, stepCount: 2, steps: [], messages: [] },
+    ],
+  });
+  assert.equal(teamDraft.tab, "teams");
+  assert.equal(teamDraft.draftTeam.members.length, 1);
+  assert.equal(teamDraft.draftTeam.members[0].model, "pro");
+  assert.equal(teamDraft.draftTeam.members[0].brief, "Check security");
+});
+
+test("chat reducer: prioritizeQueue moves item to front, sets dispatching on localPrompt, and tracks lastActivityAt", () => {
+  let st = reducer(initialState, { type: "localPrompt", text: "hi" });
+  assert.equal(st.dispatching, true);
+  st = reducer(st, { type: "host", msg: { type: "turnStart" } });
+  assert.equal(st.dispatching, false);
+  assert.ok(st.lastActivityAt && st.lastActivityAt > 0);
+  st = reducer(st, { type: "enqueue", prompt: { id: "q1", text: "first" } });
+  st = reducer(st, { type: "enqueue", prompt: { id: "q2", text: "second" } });
+  st = reducer(st, { type: "prioritizeQueue", id: "q2" });
+  assert.deepEqual(st.queue.map((q) => q.id), ["q2", "q1"]);
+  st = reducer(st, { type: "host", msg: { type: "turnEnd", stopReason: "end_turn" } });
+  assert.equal(st.lastActivityAt, undefined);
+  assert.equal(st.lastStopReason, "end_turn");
+});
+
+test("slashAt: triggers at start and inline after whitespace, ignores URLs and file paths", () => {
+  assert.deepEqual(slashAt("/", 1), { start: 0, query: "", inline: false });
+  assert.deepEqual(slashAt("/plan", 5), { start: 0, query: "plan", inline: false });
+  assert.deepEqual(slashAt("bitte schau das an /", 20), { start: 19, query: "", inline: true });
+  assert.deepEqual(slashAt("bitte schau das an /team", 24), { start: 19, query: "team", inline: true });
+  assert.deepEqual(slashAt("erste zeile\n/go", 15), { start: 12, query: "go", inline: true });
+  assert.equal(slashAt("https://example.com/foo", 23), null);
+  assert.equal(slashAt("src/views/chat.ts", 17), null);
+  assert.equal(slashAt("/home/user/file", 15), null);
+});

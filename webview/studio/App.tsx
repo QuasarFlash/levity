@@ -1,5 +1,5 @@
 // Agent Studio: eigene Subagents per Formular statt Markdown, dazu Team-Vorlagen zum Starten mit einem Klick.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { AgentResources, HostToStudio, StudioAgent, StudioFocus, StudioToHost, SubagentModel, TeamLiveInfo, TeamMember, TeamPreset } from "../../src/shared/protocol";
 import { addMember, addParallel, memberId, removeMember, startNow, teamStages, withIds, wouldCycle } from "../../src/shared/team";
 import { LiveBar, LiveChip, TeamCanvas, agentLabel, modelLabel, type PaletteItem } from "./TeamCanvas";
@@ -126,7 +126,13 @@ export function App() {
   useEffect(() => {
     const off = onHostMessage<HostToStudio>((m) => {
       if (m.type === "init") { setLocale(m.locale); setLang(m.locale); setHasWs(m.hasWorkspace); }
-      if (m.type === "state") { setAgents(m.agents); setTeams(m.teams); setBuiltins(m.builtins); setResources(m.resources ?? NO_RESOURCES); }
+      if (m.type === "state") {
+        setAgents(m.agents);
+        setTeams(m.teams);
+        setBuiltins(m.builtins);
+        setResources(m.resources ?? NO_RESOURCES);
+        setEdit((cur) => (cur?.previousPath && !m.agents.some((a) => a.path === cur.previousPath) ? null : cur));
+      }
       if (m.type === "error") { setError(m.message); setSaved(false); }
       if (m.type === "focus") { setTab(m.focus.tab); setFocus({ ...m.focus, n: Date.now() }); }
       if (m.type === "teamLive") setLives(m.lives);
@@ -142,6 +148,12 @@ export function App() {
 
   useEffect(() => {
     if (!focus || focus.tab !== "agents") return;
+    if (focus.draftAgent) {
+      setError(null);
+      setEdit({ agent: { ...blank(hasWs ? "workspace" : "global"), ...focus.draftAgent } });
+      setFocus(null);
+      return;
+    }
     if (focus.create) { setError(null); setEdit({ agent: blank(hasWs ? "workspace" : "global") }); setFocus(null); return; }
     const x = agents.find((a) => a.path === focus.path);
     if (x) { setError(null); setEdit({ agent: x, previousPath: x.path }); setFocus(null); }
@@ -290,7 +302,13 @@ function TeamsTab({ teams, lives, palette, focus, onFocusDone }: {
   const [picked, setPicked] = useState<{ id: string; n: number } | null>(null);
   const raw = teams.find((x) => x.id === selId) ?? null;
   const sel = raw && { ...raw, members: withIds(raw.members) };
-  useEffect(() => { setDraft(sel ? structuredClone(sel) : null); }, [selId, teams]);
+  const lastSyncRef = useRef<{ id: string | null; json: string }>({ id: null, json: "" });
+  useEffect(() => {
+    const json = sel ? JSON.stringify(sel) : "";
+    if (lastSyncRef.current.id === selId && lastSyncRef.current.json === json) return;
+    lastSyncRef.current = { id: selId, json };
+    setDraft(sel ? structuredClone(sel) : null);
+  }, [selId, teams]);
   const saveAll = (list: TeamPreset[]) => send({ type: "saveTeams", teams: list });
   const dirty = !!draft && JSON.stringify(draft) !== JSON.stringify(sel);
   const newTeam = () => {
@@ -299,7 +317,15 @@ function TeamsTab({ teams, lives, palette, focus, onFocusDone }: {
   };
   useEffect(() => {
     if (!focus) return;
-    if (focus.create) newTeam();
+    if (focus.draftTeam) {
+      const team: TeamPreset = {
+        id: `t${Date.now().toString(36)}`,
+        name: focus.draftTeam.name || t("New team"),
+        members: withIds(focus.draftTeam.members.length ? focus.draftTeam.members : [{ id: "m1", agent: "self", model: "inherit", brief: "" }]),
+      };
+      saveAll([...teams, team]);
+      setSelId(team.id);
+    } else if (focus.create) newTeam();
     else if (focus.teamId && teams.some((x) => x.id === focus.teamId)) setSelId(focus.teamId);
     else return;
     onFocusDone();

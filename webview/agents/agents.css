@@ -102,3 +102,14 @@ html, body, #root { height: 100%; margin: 0; overflow: hidden; }
 
 button.map-msg { width: 100%; border: none; background: none; font: inherit; color: inherit; text-align: left; }
 button.map-msg:focus-visible { outline: 2px solid var(--lv-accent); outline-offset: -2px; border-radius: 4px; }
+
+
+/* ---------- v0.7.0 UX: klickbare Dateisprünge & Dock-Button ---------- */
+.ag-step-link {
+  background: transparent; border: 0; padding: 0; text-align: left; cursor: pointer;
+  color: var(--vscode-textLink-foreground, var(--lv-brand));
+  text-decoration: underline; text-decoration-color: transparent;
+}
+.ag-step-link:hover { text-decoration-color: currentColor; }
+.map-dock { margin-left: auto; }
+.map-fit { margin-left: 4px !important; }

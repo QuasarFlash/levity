@@ -209,5 +209,11 @@
   "Open Antigravity's black box. Then shape it. 100% open source, MIT-licensed & zero telemetry.": "Öffne die Blackbox von Antigravity – und gestalte sie. 100 % Open Source, MIT-lizenziert & null Telemetrie.",
   "Levity stays free, zero-telemetry, and tracks agy updates fast. Voluntary support keeps it maintained.": "Levity bleibt kostenlos, ohne Telemetrie und schnell an neue agy-Versionen angepasst. Freiwillige Unterstützung hält es am Laufen.",
   "Full changelog": "Vollständiges Änderungsprotokoll",
-  "Support on Ko-fi": "Auf Ko-fi unterstützen"
+  "Support on Ko-fi": "Auf Ko-fi unterstützen",
+  "No file changes to restore from this checkpoint.": "Keine Dateiänderungen zum Wiederherstellen ab diesem Checkpoint.",
+  "Restore checkpoint": "Checkpoint wiederherstellen",
+  "Restore {0} files to before this prompt?": "{0} Dateien auf den Stand vor dieser Nachricht zurücksetzen?",
+  "Checkpoint restored ({0} files)": "Checkpoint wiederhergestellt ({0} Dateien)",
+  "PR summary copied to clipboard": "PR-Zusammenfassung in die Zwischenablage kopiert",
+  "Older snapshots from this session were already evicted; only the most recent changes can be restored.": "Ältere Schnappschüsse dieser Sitzung wurden bereits verworfen; nur die jüngsten Änderungen können wiederhergestellt werden."
 }

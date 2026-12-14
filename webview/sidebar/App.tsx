@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { HostToSidebar, SessionListItem, SetupInfo, SidebarState, SidebarToHost, StudioFocus, StudioSummary, ToolsState, UsageBucket, UsageGroup } from "../../src/shared/protocol";
 import { onHostMessage, post, getState, setState } from "../shared/vscode";
 import { formatReset, relativeTime, setLocale, t } from "../shared/i18n";
@@ -16,7 +16,7 @@ interface Hits { query: string; map: Map<string, string> }
 
 const send = (m: SidebarToHost) => post(m);
 
-interface UiState { accountOpen?: boolean; studioOpen?: boolean; sessionsOpen: boolean; toolsOpen?: boolean; showAll?: boolean; scope: "workspace" | "all"; query: string }
+interface UiState { accountOpen?: boolean; quotasExpanded?: boolean; studioOpen?: boolean; sessionsOpen: boolean; toolsOpen?: boolean; showAll?: boolean; scope: "workspace" | "all"; query: string }
 
 export function App() {
   const [state, setStateS] = useState<SidebarState | null>(null);
@@ -71,7 +71,8 @@ export function App() {
       </header>
 
       {ready
-        ? <Quota state={state} open={!!ui.accountOpen} onToggle={() => setUi({ ...ui, accountOpen: !ui.accountOpen })} />
+        ? <Quota state={state} open={!!ui.accountOpen} onToggle={() => setUi({ ...ui, accountOpen: !ui.accountOpen })}
+            expanded={!!ui.quotasExpanded} onToggleExpanded={() => setUi({ ...ui, quotasExpanded: !ui.quotasExpanded })} />
         : state.agy.checking
           ? <div className="sb-checking lv-muted"><span className="lv-dot run" /> {t("Loading…")}</div>
           : <div className="sb-setup-wrap"><Account state={state} /></div>}
@@ -88,7 +89,7 @@ export function App() {
       )}
 
       <Section title={t("Sessions")} count={visibleSessions(state, ui, liveHits).length || undefined} open={ui.sessionsOpen} onToggle={() => setUi({ ...ui, sessionsOpen: !ui.sessionsOpen })}>
-        <SessionList state={state} ui={ui} setUi={setUi} hits={liveHits} />
+        <SessionList state={state} ui={ui} setUi={setUi} hits={liveHits} ready={ready} />
       </Section>
 
       {state.agy.found && (
@@ -120,21 +121,46 @@ export function App() {
 
 const bucketLabel = (b: UsageBucket) => (b.window === "5h" ? t("5 hours") : b.window === "weekly" ? t("Weekly") : b.name);
 
-/** Kontingente: jedes als eine kompakte Zeile (bei Pro-Abos mehrere Gruppen), darunter die aufklappbare Kontozeile. */
-function Quota({ state, open, onToggle }: { state: SidebarState; open: boolean; onToggle: () => void }) {
+/** Kontingente: kompakt (bei >2 Kontingenten standardmäßig nur der kritischste Balken, aufklappbar). */
+function Quota({ state, open, onToggle, expanded, onToggleExpanded }: {
+  state: SidebarState; open: boolean; onToggle: () => void; expanded: boolean; onToggleExpanded: () => void;
+}) {
   const groups = (state.usage ?? []).filter((g) => g.buckets.length);
+  const allBuckets = groups.flatMap((g) => g.buckets.map((b) => ({ group: g, bucket: b })));
+  const canCompact = allBuckets.length > 2;
+  const compact = canCompact && !expanded;
+  const top = compact
+    ? [...allBuckets].sort((a, b) => (a.bucket.disabled ? 1 : 0) - (b.bucket.disabled ? 1 : 0) || a.bucket.remainingFraction - b.bucket.remainingFraction)[0]
+    : undefined;
   const many = groups.length > 1;
   const problem = state.eligibility ? t("Account not eligible") : state.usageError ? t("Sign-in needed") : undefined;
   const remoteOn = state.remote?.status === "running";
   const showDetails = open || !!problem;
   return (
     <div className="sb-quota">
-      {groups.map((g) => (
-        <div key={g.name} className="sb-q-group">
-          {many && <div className="sb-q-group-name" title={g.description}>{g.name}</div>}
-          {g.buckets.map((b) => <QuotaRow key={b.id} b={b} />)}
+      {compact && top ? (
+        <div className="sb-q-group">
+          {many && <div className="sb-q-group-name" title={top.group.description}>{top.group.name}</div>}
+          <QuotaRow b={top.bucket} />
+          <button type="button" className="sb-link sb-small sb-q-more" onClick={onToggleExpanded}>
+            {t("Show all quotas ({0})", allBuckets.length)}
+          </button>
         </div>
-      ))}
+      ) : (
+        <>
+          {groups.map((g) => (
+            <div key={g.name} className="sb-q-group">
+              {many && <div className="sb-q-group-name" title={g.description}>{g.name}</div>}
+              {g.buckets.map((b) => <QuotaRow key={b.id} b={b} />)}
+            </div>
+          ))}
+          {canCompact && (
+            <button type="button" className="sb-link sb-small sb-q-more" onClick={onToggleExpanded}>
+              {t("Compact quotas")}
+            </button>
+          )}
+        </>
+      )}
       {!groups.length && state.loading && <div className="sb-q-row lv-muted"><span className="lv-dot run" /> {t("Loading…")}</div>}
       <button className={`sb-acc-line ${problem ? "warn" : ""}`} onClick={onToggle} aria-expanded={showDetails} title={t("Account & usage")}>
         <Icon name={problem ? "warn" : "user"} size={12} />
@@ -567,8 +593,9 @@ function visibleSessions(state: SidebarState, ui: UiState, hits?: Map<string, st
 }
 
 const LIMIT = 8;
-type DayGroup = "open" | "today" | "yesterday" | "week" | "earlier";
+type DayGroup = "pinned" | "open" | "today" | "yesterday" | "week" | "earlier";
 function dayGroup(s: SessionListItem, now = new Date()): DayGroup {
+  if (s.pinned) return "pinned";
   if (s.open || s.busy) return "open";
   const d = s.updatedAt ? new Date(s.updatedAt) : undefined;
   if (!d || !Number.isFinite(d.getTime())) return "earlier";
@@ -579,19 +606,21 @@ function dayGroup(s: SessionListItem, now = new Date()): DayGroup {
   if (d.getTime() >= start - 6 * day) return "week";
   return "earlier";
 }
-const GROUP_LABEL: Record<DayGroup, string> = { open: "Open now", today: "Today", yesterday: "Yesterday", week: "This week", earlier: "Earlier" };
+const GROUP_LABEL: Record<DayGroup, string> = { pinned: "Pinned", open: "Open now", today: "Today", yesterday: "Yesterday", week: "This week", earlier: "Earlier" };
 
-function SessionList({ state, ui, setUi, hits }: { state: SidebarState; ui: UiState; setUi: (u: UiState) => void; hits?: Map<string, string> }) {
+function SessionList({ state, ui, setUi, hits, ready }: { state: SidebarState; ui: UiState; setUi: (u: UiState) => void; hits?: Map<string, string>; ready: boolean }) {
   const sessions = useMemo(() => visibleSessions(state, ui, hits), [state, ui, hits]);
   const searching = !!ui.query.trim();
-  const shown = searching || ui.showAll ? sessions : sessions.slice(0, LIMIT);
+  const pinnedList = sessions.filter((s) => s.pinned);
+  const restList = sessions.filter((s) => !s.pinned);
+  const shown = searching || ui.showAll ? sessions : [...pinnedList, ...restList.slice(0, Math.max(0, LIMIT - pinnedList.length))];
   const groups: { key: DayGroup; items: SessionListItem[] }[] = [];
   for (const s of shown) {
     const key = dayGroup(s);
     const g = groups.find((x) => x.key === key);
     if (g) g.items.push(s); else groups.push({ key, items: [s] });
   }
-  const order: DayGroup[] = ["open", "today", "yesterday", "week", "earlier"];
+  const order: DayGroup[] = ["pinned", "open", "today", "yesterday", "week", "earlier"];
   groups.sort((a, b) => order.indexOf(a.key) - order.indexOf(b.key));
   const all = ui.scope === "all";
 
@@ -618,7 +647,7 @@ function SessionList({ state, ui, setUi, hits }: { state: SidebarState; ui: UiSt
                 <button type="button" className="lv-btn secondary" onClick={() => setUi({ ...ui, scope: "all" })}>
                   {t("Show {0} sessions from all folders", state.sessions.length)}
                 </button>
-                <button type="button" className="lv-btn primary" onClick={() => send({ type: "newSession" })}>
+                <button type="button" className="lv-btn primary" disabled={!ready} onClick={() => send({ type: "newSession" })}>
                   <Icon name="plus" size={12} /> {t("New session")}
                 </button>
               </div>
@@ -628,7 +657,7 @@ function SessionList({ state, ui, setUi, hits }: { state: SidebarState; ui: UiSt
               <>
                 <div className="lv-muted sb-small">{t("Start a new session to talk to agy.")}</div>
                 <div className="sb-empty-actions">
-                  <button type="button" className="lv-btn primary" onClick={() => send({ type: "newSession" })}>
+                  <button type="button" className="lv-btn primary" disabled={!ready} onClick={() => send({ type: "newSession" })}>
                     <Icon name="plus" size={12} /> {t("New session")}
                   </button>
                 </div>
@@ -663,25 +692,42 @@ function Snippet({ text, query }: { text: string; query: string }) {
 
 function SessionRow({ s, snippet, query }: { s: SessionListItem; snippet?: string; query: string }) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const rowRef = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onDown = (e: MouseEvent) => { if (!rowRef.current?.contains(e.target as Node)) setMenuOpen(false); };
+    window.addEventListener("mousedown", onDown);
+    return () => window.removeEventListener("mousedown", onDown);
+  }, [menuOpen]);
+  const pin = () => { setMenuOpen(false); send({ type: "togglePin", sessionId: s.sessionId }); };
   const rename = () => { setMenuOpen(false); send({ type: "renameSession", sessionId: s.sessionId, title: s.title }); };
   const remove = () => { setMenuOpen(false); send({ type: "deleteSession", sessionId: s.sessionId, title: s.title }); };
   const openProject = () => { setMenuOpen(false); send({ type: "openProject", sessionId: s.sessionId, cwd: s.cwd }); };
   const openReplay = () => { setMenuOpen(false); send({ type: "replaySession", sessionId: s.sessionId, title: s.title }); };
+  const dotClass = s.waitingApproval ? "warn" : s.lastError ? "err" : s.busy ? "run" : s.open ? "ok" : "";
   return (
-    <li className={`sb-row ${s.open ? "open" : ""} ${menuOpen ? "menu-open" : ""}`} data-session={s.sessionId} onMouseLeave={() => setMenuOpen(false)}>
+    <li ref={rowRef} className={`sb-row ${s.open ? "open" : ""} ${s.pinned ? "pinned" : ""} ${s.waitingApproval ? "approval" : ""} ${menuOpen ? "menu-open" : ""}`} data-session={s.sessionId}
+      onMouseLeave={() => setMenuOpen(false)}
+      onKeyDown={(e) => { if (e.key === "Escape" && menuOpen) { e.preventDefault(); setMenuOpen(false); } }}>
       <button type="button" className="sb-item" onClick={() => send({ type: "openSession", sessionId: s.sessionId, title: s.title })} title={s.cwd}
         onKeyDown={(e) => {
           if (e.key === "F2") { e.preventDefault(); rename(); }
-          if (e.key === "Delete") { e.preventDefault(); remove(); }
-          if (e.key === "Escape" && menuOpen) { e.preventDefault(); setMenuOpen(false); }
+          if (e.key === "Delete" && !s.busy) { e.preventDefault(); remove(); }
         }}>
-        <span className={`lv-dot ${s.busy ? "run" : s.open ? "ok" : ""}`} />
+        <span className={`lv-dot ${dotClass}`} />
         <span className="sb-item-title">{s.title}</span>
+        {s.waitingApproval && (
+          <span className="sb-badge warn" title={t("Waiting for approval")}><Icon name="warn" size={10} /></span>
+        )}
+        {!s.waitingApproval && s.lastError && (
+          <span className="sb-badge err" title={t("The last answer ended with an error.")}>!</span>
+        )}
         {!!s.agents && <span className="sb-agents" title={`${s.agents} ${t(s.agents === 1 ? "agent running" : "agents running")}`}><Icon name="agents" size={11} />{s.agents}</span>}
         <span className="sb-item-time">{relativeTime(s.updatedAt)}</span>
         {snippet && <Snippet text={snippet} query={query} />}
       </button>
       <span className="sb-row-actions">
+        <button type="button" className={`lv-btn sb-icon sb-row-inline ${s.pinned ? "pin-on" : ""}`} title={s.pinned ? t("Unpin") : t("Pin")} aria-label={`${s.pinned ? t("Unpin") : t("Pin")}: ${s.title}`} onClick={pin}><Icon name="pin" size={12} /></button>
         <button type="button" className="lv-btn sb-icon sb-row-inline" title={t("Open project")} aria-label={`${t("Open project")}: ${s.title}`} onClick={openProject}><Icon name="folder" size={13} /></button>
         <button type="button" className="lv-btn sb-icon sb-row-inline" title={t("Swarm replay")} aria-label={`${t("Swarm replay")}: ${s.title}`} onClick={openReplay}><Icon name="history" size={13} /></button>
         <button type="button" className="lv-btn sb-icon sb-row-inline" title={`${t("Rename")} (F2)`} aria-label={`${t("Rename")}: ${s.title}`} onClick={rename}><Icon name="edit" size={13} /></button>
@@ -690,6 +736,7 @@ function SessionRow({ s, snippet, query }: { s: SessionListItem; snippet?: strin
       </span>
       {menuOpen && (
         <div className="sb-row-menu" role="menu">
+          <button type="button" role="menuitem" onClick={pin}><Icon name="pin" size={12} /> {s.pinned ? t("Unpin") : t("Pin")}</button>
           <button type="button" role="menuitem" onClick={openProject}><Icon name="folder" size={12} /> {t("Open project")}</button>
           <button type="button" role="menuitem" onClick={openReplay}><Icon name="history" size={12} /> {t("Swarm replay")}</button>
           <button type="button" role="menuitem" onClick={rename}><Icon name="edit" size={12} /> {t("Rename")}</button>

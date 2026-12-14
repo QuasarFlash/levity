@@ -148,7 +148,7 @@ export interface ReplayData {
   locale: string; version: string; createdAt: string;
 }
 export type HostToReplay = { type: "replay"; data: ReplayData; canExport: boolean } | ThemeMessage;
-export type ReplayToHost = { type: "ready" } | { type: "export" } | { type: "openLink"; href: string };
+export type ReplayToHost = { type: "ready" } | { type: "export" } | { type: "openLink"; href: string } | { type: "copy"; text: string };
 
 // ---------- Projektseite (siehe src/views/projectPanel.ts) ----------
 
@@ -217,8 +217,15 @@ export interface AgentResources { mcp: AgentMcpRef[]; plugins: AgentResource[]; 
 /** Mitglied einer Team-Vorlage. `after`: IDs der Mitglieder, auf deren Ergebnis es aufbaut (startet danach). */
 export interface TeamMember { id?: string; agent: string; model: SubagentModel; brief: string; after?: string[] }
 export interface TeamPreset { id: string; name: string; members: TeamMember[] }
-/** Was das Studio beim Öffnen zeigen soll (aus der Seitenleiste oder der Projektansicht). */
-export interface StudioFocus { tab: "agents" | "teams"; path?: string; teamId?: string; create?: boolean }
+/** Was das Studio beim Öffnen zeigen soll (aus der Seitenleiste, der Projektansicht oder „Als Agent/Team speichern“). */
+export interface StudioFocus {
+  tab: "agents" | "teams";
+  path?: string;
+  teamId?: string;
+  create?: boolean;
+  draftAgent?: Partial<StudioAgent>;
+  draftTeam?: { name: string; members: TeamMember[] };
+}
 /** Kurzfassung für den Abschnitt „Agenten“ in der Seitenleiste. */
 /** Laufendes (oder gerade beendetes) Team in einem Chat – für die Live-Ansicht der Team-Leinwand. */
 export interface TeamLiveInfo {
@@ -336,6 +343,7 @@ export interface ChatInit {
   locale: string;
   resumed: boolean;
   workspace?: string; // Arbeitsordner, für relative Pfade
+  notificationSound?: boolean;
 }
 
 export type HostToChat =
@@ -368,6 +376,7 @@ export type HostToChat =
   | { type: "budgetHit"; used: number; budget: number }
   | { type: "supportBanner"; reason: "subagents" | "watchdog" | "replay"; count?: number }
   | { type: "sendPrompt"; text: string; mentions?: Mention[] } // wie vom Nutzer abgeschickt (z. B. „Mit agy beheben“)
+  | { type: "sound"; kind: "done" | "approval" }
   | ThemeMessage;
 
 /** Gespeicherte Vorlage aus der Prompt-Bibliothek. */
@@ -387,6 +396,8 @@ export type AgentMapToHost =
   | { type: "openLink"; href: string }
   | { type: "copy"; text: string }
   | { type: "openDefinition"; path: string }
+  | { type: "openFile"; path: string; line?: number }
+  | { type: "dockBeside" }
   | { type: "restartSubagent"; agentId: string; model: SubagentModel };
 
 /** Erlaubte Model-Werte von invoke_subagent (agy 1.5.27). */
@@ -414,7 +425,9 @@ export type ChatToHost =
   | { type: "openUrl"; url: string }
   | { type: "showChange"; setId: string; path: string }
   | { type: "undoChanges"; setId: string; paths?: string[] } // ohne paths = alle
-  | { type: "forkSession" }
+  | { type: "restoreCheckpoint"; setIds: string[]; promptPreview?: string }
+  | { type: "forkSession"; promptText?: string }
+  | { type: "copyPrSummary"; markdown: string }
   | { type: "exportMarkdown"; markdown: string }
   | { type: "savePrompt"; text: string }
   | { type: "deletePrompt"; id: string }
@@ -449,6 +462,9 @@ export interface SessionListItem {
   open: boolean; // als Tab geöffnet
   busy: boolean; // Turn läuft gerade
   agents?: number; // laufende Unteragenten
+  pinned?: boolean; // angepinnt
+  waitingApproval?: boolean; // wartet auf Freigabe
+  lastError?: boolean; // letzte Antwort endete mit Fehler
 }
 
 export interface AgyStatus {
@@ -607,6 +623,7 @@ export type SidebarToHost =
   | { type: "ready" }
   | { type: "newSession" }
   | { type: "openSession"; sessionId: string; title: string }
+  | { type: "togglePin"; sessionId: string }
   | { type: "renameSession"; sessionId: string; title: string }
   | { type: "deleteSession"; sessionId: string; title: string }
   | { type: "refresh" }

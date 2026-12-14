@@ -144,8 +144,8 @@ body { background: transparent; }
   display: none; gap: 1px;
 }
 .sb-row:hover .sb-row-actions, .sb-row:focus-within .sb-row-actions, .sb-row.menu-open .sb-row-actions { display: flex; }
-/* Platz für die Knöpfe freihalten, statt sie über den Titel zu legen */
-.sb-row:hover .sb-item, .sb-row:focus-within .sb-item { padding-right: 98px; }
+/* Platz für die 5 Knöpfe freihalten, statt sie über den Titel zu legen */
+.sb-row:hover .sb-item, .sb-row:focus-within .sb-item { padding-right: 122px; }
 .sb-row:hover .sb-item-time, .sb-row:focus-within .sb-item-time { display: none; }
 .sb-row-more { display: none; }
 .sb-row-menu {
@@ -427,3 +427,22 @@ body { background: transparent; }
 
 /* Erste Suche nach agy läuft: neutral statt Installationskarte */
 .sb-checking { display: flex; align-items: center; gap: 7px; padding: 10px 14px; font-size: 12px; }
+
+
+/* ---------- v0.7.0 UX: Pin, Live-Badges & kompakte Quotas ---------- */
+.sb-q-more { margin-top: 2px; padding: 0; font-size: 11px; }
+.sb-badge {
+  display: inline-flex; align-items: center; justify-content: center;
+  flex: 0 0 auto; min-width: 16px; height: 16px; padding: 0 3px;
+  border-radius: 999px; font-size: 10px; font-weight: 700;
+}
+.sb-badge.warn {
+  background: color-mix(in srgb, var(--vscode-editorWarning-foreground, #cca700) 20%, transparent);
+  color: var(--vscode-editorWarning-foreground, #cca700);
+}
+.sb-badge.err {
+  background: color-mix(in srgb, var(--vscode-errorForeground, #f14c4c) 20%, transparent);
+  color: var(--vscode-errorForeground, #f14c4c);
+}
+.sb-row.approval .sb-item-title { font-weight: 600; }
+.sb-icon.pin-on { color: var(--lv-brand); }

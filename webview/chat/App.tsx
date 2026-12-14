@@ -1,6 +1,8 @@
 import { Fragment, useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
 import { chatMarkdown, formatTokens } from "./exportMarkdown";
-import { duration } from "./toolSummary";
+import { commandResult, duration, toolSummary } from "./toolSummary";
+import { buildPrSummaryFromChat, extractChatWorkflowDraft, type PrCommandInfo } from "../../src/shared/prSummary";
+import { playChime } from "../shared/sound";
 import { buildSlashItems, resolveArg } from "./slash";
 import { SwarmPanel } from "./SwarmPanel";
 import { currentGoal, goalText, stripGoalMarkers, type GoalInfo } from "../../src/shared/goal";
@@ -40,7 +42,22 @@ export function App() {
   const scroller = useRef<HTMLDivElement>(null);
   const pinMark = useRef<HTMLDivElement>(null);
   const [pinStuck, setPinStuck] = useState(false);
+  const [scrolledUp, setScrolledUp] = useState(false);
+  const [unread, setUnread] = useState(false);
+  const [outlineOpen, setOutlineOpen] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
   const stick = useRef(true);
+  const prioritizedRef = useRef(false);
+  const outlineRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!outlineOpen) return;
+    const onDown = (e: MouseEvent) => { if (!outlineRef.current?.contains(e.target as Node)) setOutlineOpen(false); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setOutlineOpen(false); };
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => { window.removeEventListener("mousedown", onDown); window.removeEventListener("keydown", onKey); };
+  }, [outlineOpen]);
 
   useEffect(() => {
     const off = onHostMessage<HostToChat>((msg) => {
@@ -48,20 +65,26 @@ export function App() {
       if (msg.type === "insertText") setInsert((cur) => ({ text: msg.text, mentions: msg.mentions, n: (cur?.n ?? 0) + 1 }));
       if (msg.type === "requestExport") exportChat();
       if (msg.type === "sendPrompt") setHostSend((cur) => ({ p: { text: msg.text, mentions: msg.mentions }, n: (cur?.n ?? 0) + 1 }));
+      if (msg.type === "sound") playChime(msg.kind);
       dispatch({ type: "host", msg });
     });
     send({ type: "ready" });
     return off;
   }, []);
 
-  // Eingereihte Nachrichten nach Turn-Ende abschicken
+  // Eingereihte Nachrichten nach Turn-Ende einzeln abschicken (nie mehrere gleichzeitig, nicht nach Fehler oder manuellem Stopp)
   useEffect(() => {
-    if (!state.busy && state.queue.length && state.sessionId) {
-      const next = state.queue[0];
-      dispatch({ type: "dequeue" });
-      dispatchPrompt(next);
-    }
-  }, [state.busy, state.queue.length, state.sessionId]);
+    if (state.busy || state.dispatching || !state.queue.length || !state.sessionId) return;
+    const forced = prioritizedRef.current;
+    prioritizedRef.current = false;
+    if (state.lastStopReason === "error") return;
+    if (state.lastStopReason === "cancelled" && !forced) return;
+    const next = state.queue[0];
+    dispatch({ type: "dequeue" });
+    const check = checkModelQuota(modelOption, state.quota);
+    if (check) { setQuotaHold({ prompt: next, check }); return; }
+    dispatchPrompt(next);
+  }, [state.busy, state.dispatching, state.queue.length, state.sessionId, state.lastStopReason]);
 
   // Vom Host angestoßene Nachrichten (Team starten, „Mit agy beheben“, Kontingent zurück) wie eine Eingabe abschicken
   useEffect(() => {
@@ -71,17 +94,39 @@ export function App() {
   // Am Ende kleben, solange der Nutzer nicht hochgescrollt hat
   useLayoutEffect(() => {
     const el = scroller.current;
-    if (el && stick.current) el.scrollTop = el.scrollHeight;
+    if (el && stick.current) {
+      el.scrollTop = el.scrollHeight;
+    } else if (el && !stick.current && state.busy) {
+      setUnread(true);
+    }
   }, [state.items, state.busy]);
 
   function onScroll() {
     const el = scroller.current;
     if (!el) return;
-    stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+    stick.current = atBottom;
+    if (atBottom !== !scrolledUp) setScrolledUp(!atBottom);
+    if (atBottom && unread) setUnread(false);
     // Aktueller Prompt: oben angeheftet, sobald er aus dem Bild scrollt (dann auf zwei Zeilen gekürzt)
     const mark = pinMark.current;
     const now = !!mark && mark.getBoundingClientRect().top < el.getBoundingClientRect().top - 4;
     if (now !== pinStuck) setPinStuck(now);
+  }
+
+  function jumpBottom() {
+    const el = scroller.current;
+    if (!el) return;
+    stick.current = true;
+    setScrolledUp(false);
+    setUnread(false);
+    el.scrollTop = el.scrollHeight;
+  }
+
+  function jumpToItem(id: string) {
+    setOutlineOpen(false);
+    const el = scroller.current?.querySelector<HTMLElement>(`[data-msg-id="${id}"]`);
+    el?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
   const modelOption = state.configOptions.find((o) => o.id === "model" || o.category === "model");
@@ -94,7 +139,7 @@ export function App() {
 
   function onSend(p: QueuedPrompt) {
     stick.current = true;
-    if (state.busy) { dispatch({ type: "enqueue", prompt: p }); return; }
+    if (state.busy || state.dispatching) { dispatch({ type: "enqueue", prompt: p }); return; }
     // Limit-Warnung: Kontingent des gewählten Modells leer? Erst fragen.
     const check = checkModelQuota(modelOption, state.quota);
     if (check) { setQuotaHold({ prompt: p, check }); return; }
@@ -105,7 +150,9 @@ export function App() {
   function queueForQuota(p: QueuedPrompt) {
     send({ type: "queueForQuota", text: p.text, mentions: p.mentions });
   }
-  const lastUserText = () => [...state.items].reverse().find((it): it is Extract<typeof it, { kind: "user" }> => it.kind === "user")?.text;
+  const lastUserText = () => [...state.items].reverse().find(
+    (it): it is Extract<typeof it, { kind: "user" }> => it.kind === "user" && !parseRestartPrompt(it.text),
+  )?.text;
 
   function releaseQuotaHold(mode: "switch" | "anyway" | "cancel" | "wait") {
     const hold = quotaHold;
@@ -195,12 +242,118 @@ export function App() {
     permBadges.set(i.toolCall.toolCallId, allowed ? "allowed" : i.choice === "cancelled" ? "cancelled" : "denied");
   }
 
+  function copyPrSummary() {
+    const prompts = state.items
+      .filter((i): i is Extract<typeof i, { kind: "user" }> => i.kind === "user" && !parseRestartPrompt(i.text))
+      .map((i) => i.text);
+    const changes = state.items
+      .filter((i): i is Extract<typeof i, { kind: "changes" }> => i.kind === "changes")
+      .flatMap((i) => i.set.files.filter((f) => !i.undone.includes(f.path)));
+    const commands: PrCommandInfo[] = state.items
+      .filter((i): i is Extract<typeof i, { kind: "tool" }> => i.kind === "tool" && i.call.kind === "execute")
+      .map((i) => {
+        const s = toolSummary(i.call);
+        const r = commandResult(i.call);
+        return { command: s.full || s.detail || i.call.title || "", exitCode: r.exitCode, failed: i.call.status === "failed" };
+      })
+      .filter((c) => !!c.command);
+    const md = buildPrSummaryFromChat({ title: state.title, prompts, changes, commands, agents: state.agents });
+    send({ type: "copyPrSummary", markdown: md });
+    setCopiedId("pr");
+    setTimeout(() => setCopiedId((cur) => (cur === "pr" ? null : cur)), 1800);
+  }
+
+  function saveAsWorkflow() {
+    const prompts = state.items
+      .filter((i): i is Extract<typeof i, { kind: "user" }> => i.kind === "user" && !parseRestartPrompt(i.text))
+      .map((i) => i.text);
+    const draft = extractChatWorkflowDraft({ title: state.title, prompts, agents: state.agents });
+    send({ type: "openStudio", focus: draft });
+  }
+
+  function copyResponse(id: string, text: string) {
+    send({ type: "copy", text });
+    setCopiedId(id);
+    setTimeout(() => setCopiedId((cur) => (cur === id ? null : cur)), 1500);
+  }
+
+  function checkpointSetIdsAfter(itemIndex: number): string[] {
+    const ids: string[] = [];
+    for (let i = itemIndex + 1; i < state.items.length; i++) {
+      const it = state.items[i];
+      if (it.kind === "changes" && it.set.files.some((f) => f.undoable && !it.undone.includes(f.path))) {
+        ids.push(it.set.id);
+      }
+    }
+    return ids;
+  }
+
+  // Aktuelle Aktivitätsphase für die lebendige Statuszeile
+  const waitingApproval = state.items.some((i) => i.kind === "permission" && !i.resolved);
+  const livePhase = (() => {
+    if (!state.busy) return undefined;
+    if (waitingApproval) return t("Waiting for approval…");
+    const runningSubs = state.agents.filter((a) => a.parentId !== null && a.state === "running").length;
+    const runningTool = [...state.items].reverse().find(
+      (i): i is Extract<typeof i, { kind: "tool" }> => i.kind === "tool" && !i.endedAt,
+    );
+    if (runningTool) {
+      const s = toolSummary(runningTool.call);
+      const piece = s.detail ? `${t(s.label)}: ${s.detail.slice(0, 48)}` : `${t(s.label)}…`;
+      return runningSubs > 0 ? `${piece} · ${t("{0} subagents active", runningSubs)}` : piece;
+    }
+    if (runningSubs > 0) return t(runningSubs === 1 ? "1 subagent active…" : "{0} subagents active…", runningSubs);
+    const openThought = state.items[state.items.length - 1];
+    if (openThought?.kind === "thought" && !openThought.endedAt) return t("Thinking…");
+    return undefined;
+  })();
+
+  const userPrompts = state.items.filter((i): i is Extract<typeof i, { kind: "user" }> => i.kind === "user" && !parseRestartPrompt(i.text));
+
   const empty = state.items.every((i) => i.kind === "notice" && i.hint);
   const pinnedId = state.items.findLast((i) => i.kind === "user" && !parseRestartPrompt(i.text))?.id;
   const starting = !state.sessionId && !state.items.some((i) => i.kind === "notice");
 
   return (
     <div className="chat">
+      {!empty && !state.replaying && (
+        <div className="chat-tools" role="toolbar" aria-label={t("Session tools")}>
+          <span className="cb-spacer" />
+          {userPrompts.length >= 2 && (
+            <div className="chat-outline-wrap" ref={outlineRef}>
+              <button type="button" className={`lv-btn chat-tool-btn ${outlineOpen ? "on" : ""}`} aria-expanded={outlineOpen}
+                title={t("Jump to a prompt in this chat")} onClick={() => setOutlineOpen(!outlineOpen)}>
+                <Icon name="list" size={12} /> <span>{userPrompts.length}</span>
+              </button>
+              {outlineOpen && (
+                <div className="chat-outline-pop" role="menu">
+                  <div className="chat-outline-head">
+                    <span>{t("Prompts in this chat")}</span>
+                    <button type="button" className="lv-btn cb-icon" onClick={() => setOutlineOpen(false)}><Icon name="x" size={11} /></button>
+                  </div>
+                  <ul>
+                    {userPrompts.map((u, idx) => (
+                      <li key={u.id}>
+                        <button type="button" role="menuitem" onClick={() => jumpToItem(u.id)}>
+                          <span className="chat-outline-num">{idx + 1}</span>
+                          <span className="chat-outline-txt">{u.text.replace(/\s+/g, " ").trim().slice(0, 72)}</span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          )}
+          <button type="button" className="lv-btn chat-tool-btn" title={t("Copy PR summary")} onClick={copyPrSummary}>
+            <Icon name={copiedId === "pr" ? "check" : "copy"} size={12} /> <span>{copiedId === "pr" ? t("Copied") : t("PR summary")}</span>
+          </button>
+          <button type="button" className="lv-btn chat-tool-btn" title={t("Save this workflow as an agent or team in Agent Studio")} onClick={saveAsWorkflow}>
+            <Icon name="sparkles" size={12} /> <span>{t("Save as agent")}</span>
+          </button>
+        </div>
+      )}
+      <div className="chat-stage">
       <div className="chat-scroll" ref={scroller} onScroll={onScroll}>
         <div className="chat-inner">
           {empty && !state.replaying && (
@@ -235,7 +388,7 @@ export function App() {
           )}
           {state.replaying && empty && <p className="hero-status center"><span className="lv-dot run" /> {t("Loading conversation…")}</p>}
 
-          {state.items.map((it) => {
+          {state.items.map((it, itemIdx) => {
             switch (it.kind) {
               case "user": {
                 const restart = parseRestartPrompt(it.text);
@@ -250,10 +403,11 @@ export function App() {
                 );
                 const goalBody = goalText(it.text);
                 const pinned = it.id === pinnedId;
+                const cpSets = checkpointSetIdsAfter(itemIdx);
                 return (
                   <Fragment key={it.id}>
                   {pinned && <div ref={pinMark} className="pin-mark" aria-hidden="true" />}
-                  <div className={`msg-user ${goalBody !== undefined ? "goal" : ""} ${pinned ? "pinned" : ""} ${pinned && pinStuck ? "stuck" : ""}`}
+                  <div data-msg-id={it.id} className={`msg-user ${goalBody !== undefined ? "goal" : ""} ${pinned ? "pinned" : ""} ${pinned && pinStuck ? "stuck" : ""}`}
                     title={pinned && pinStuck ? t("Click to jump to the full prompt") : undefined}
                     onClick={pinned && pinStuck ? () => pinMark.current?.scrollIntoView({ block: "start", behavior: "smooth" }) : undefined}>
                     {goalBody !== undefined && <div className="goal-tag"><Icon name="target" size={12} /> {t("Goal")}</div>}
@@ -264,6 +418,26 @@ export function App() {
                         {it.attachments?.map((a) => <span key={a} className="mention-chip">{a}</span>)}
                       </div>
                     ) : null}
+                    {!(pinned && pinStuck) && (
+                      <div className="msg-actions" onClick={(e) => e.stopPropagation()}>
+                        <button type="button" className="lv-btn cb-icon" title={t("Edit and resend")} onClick={() => setInsertText(it.text)}>
+                          <Icon name="edit" size={11} />
+                        </button>
+                        <button type="button" className="lv-btn cb-icon" title={t("Save as prompt")} onClick={() => send({ type: "savePrompt", text: it.text })}>
+                          <Icon name="book" size={11} />
+                        </button>
+                        <button type="button" className="lv-btn cb-icon" title={t("Branch session from here")} disabled={state.busy}
+                          onClick={() => send({ type: "forkSession", promptText: it.text })}>
+                          <Icon name="branch" size={11} />
+                        </button>
+                        {cpSets.length > 0 && (
+                          <button type="button" className="lv-btn cb-icon" title={t("Restore code to before this prompt")} disabled={state.busy}
+                            onClick={() => send({ type: "restoreCheckpoint", setIds: cpSets, promptPreview: it.text })}>
+                            <Icon name="history" size={11} />
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </div>
                   </Fragment>
                 );
@@ -273,6 +447,13 @@ export function App() {
                 return (
                   <div key={it.id} className="msg-agent">
                     <Markdown text={text} />
+                    {text.trim() && (
+                      <div className="msg-agent-actions">
+                        <button type="button" className="lv-btn cb-icon" title={t("Copy response")} onClick={() => copyResponse(it.id, text)}>
+                          <Icon name={copiedId === it.id ? "check" : "copy"} size={11} />
+                        </button>
+                      </div>
+                    )}
                     {marker && (
                       <div className={`goal-result ${marker}`}>
                         <Icon name={marker === "done" ? "check" : "x"} size={12} />
@@ -330,7 +511,7 @@ export function App() {
                   </div>
                 );
               case "changes":
-                return <ChangesCard key={it.id} set={it.set} undone={it.undone} />;
+                return <ChangesCard key={it.id} set={it.set} undone={it.undone} onCopyPr={copyPrSummary} />;
               case "quota":
                 return <QuotaCard key={it.id} groups={it.groups} error={it.error} loading={it.loading} />;
               case "receipt":
@@ -351,24 +532,45 @@ export function App() {
                 );
             }
           })}
-          {state.busy && <Working since={state.turnStartedAt} />}
+          {state.busy && (
+            <Working
+              since={state.turnStartedAt}
+              lastActivityAt={state.lastActivityAt}
+              phase={livePhase}
+              waitingApproval={waitingApproval}
+              onCancel={() => send({ type: "cancel" })}
+            />
+          )}
           {state.queue.map((q, i) => (
             <div key={q.id} className="msg-user queued">
               <div className="queued-head">
                 <Icon name="clock" size={12} />
                 <span>{t("Queued")} · {i === 0 ? t("sent when agy is done") : `#${i + 1}`}</span>
                 <span className="cb-spacer" />
-                <button className="lv-btn cb-icon" title={t("Edit (take back into the input)")}
+                {state.busy && (
+                  <button type="button" className="lv-btn cb-icon" title={t("Cancel current answer and send this now")}
+                    onClick={() => { prioritizedRef.current = true; dispatch({ type: "prioritizeQueue", id: q.id! }); send({ type: "cancel" }); }}>
+                    <Icon name="bolt" size={12} />
+                  </button>
+                )}
+                <button type="button" className="lv-btn cb-icon" title={t("Edit (take back into the input)")}
                   onClick={() => { dispatch({ type: "unqueue", id: q.id! }); setInsert((cur) => ({ text: q.text, mentions: q.mentions, n: (cur?.n ?? 0) + 1 })); }}>
                   <Icon name="edit" size={12} />
                 </button>
-                <button className="lv-btn cb-icon" title={t("Remove from queue")} onClick={() => dispatch({ type: "unqueue", id: q.id! })}><Icon name="x" size={12} /></button>
+                <button type="button" className="lv-btn cb-icon" title={t("Remove from queue")} onClick={() => dispatch({ type: "unqueue", id: q.id! })}><Icon name="x" size={12} /></button>
               </div>
               <Markdown text={q.text} />
               {q.attachments?.length ? <div className="msg-attach">{q.attachments.map((a) => <span key={a} className="mention-chip">{a}</span>)}</div> : null}
             </div>
           ))}
         </div>
+      </div>
+      {scrolledUp && (
+        <button type="button" className={`jump-bottom ${unread ? "unread" : ""}`} onClick={jumpBottom} title={t("Scroll to bottom")}>
+          <Icon name="arrow-down" size={13} />
+          {unread && <span>{t("New output")}</span>}
+        </button>
+      )}
       </div>
       <div className="chat-bottom">
         {state.lastTurnError && !state.busy && (

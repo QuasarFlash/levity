@@ -22,7 +22,10 @@ export interface ChatState {
   title: string;
   items: Item[];
   busy: boolean;
+  dispatching?: boolean;
+  lastStopReason?: string;
   turnStartedAt?: number;
+  lastActivityAt?: number;
   configOptions: ConfigOption[];
   commands: AvailableCommand[];
   context?: { used: number; size: number };
@@ -59,6 +62,7 @@ export type Action =
   | { type: "enqueue"; prompt: QueuedPrompt }
   | { type: "dequeue" }
   | { type: "unqueue"; id: string }
+  | { type: "prioritizeQueue"; id: string }
   | { type: "clearQueue" }
   | { type: "quotaLoading" }
   | { type: "dismissWatch"; id: string }
@@ -85,13 +89,18 @@ export function reducer(state: ChatState, action: Action): ChatState {
   const now = Date.now();
   switch (action.type) {
     case "localPrompt":
-      return { ...state, goalSince: /^\s*\/goal\b/.test(action.text) ? now : state.goalSince, items: [...closeThought(state.items, now), { kind: "user", id: nid(), text: action.text, attachments: action.attachments, images: action.images }] };
+      return { ...state, dispatching: true, lastTurnError: false, goalSince: /^\s*\/goal\b/.test(action.text) ? now : state.goalSince, items: [...closeThought(state.items, now), { kind: "user", id: nid(), text: action.text, attachments: action.attachments, images: action.images }] };
     case "enqueue":
       return { ...state, queue: [...state.queue, { ...action.prompt, id: action.prompt.id ?? `q${++seq}` }] };
     case "dequeue":
       return { ...state, queue: state.queue.slice(1) };
     case "unqueue":
       return { ...state, queue: state.queue.filter((q) => q.id !== action.id) };
+    case "prioritizeQueue": {
+      const target = state.queue.find((q) => q.id === action.id);
+      if (!target) return state;
+      return { ...state, queue: [target, ...state.queue.filter((q) => q.id !== action.id)] };
+    }
     case "clearQueue":
       return { ...state, queue: [] };
     case "quotaLoading":
@@ -123,11 +132,11 @@ function hostReducer(state: ChatState, msg: HostToChat, now: number): ChatState 
         replaying: msg.init.resumed,
       };
     case "session":
-      return { ...state, sessionId: msg.sessionId, configOptions: msg.configOptions.length ? msg.configOptions : state.configOptions };
+      return { ...state, sessionId: msg.sessionId, lastTurnError: false, configOptions: msg.configOptions.length ? msg.configOptions : state.configOptions };
     case "replayDone":
-      return { ...state, replaying: false, items: closeThought(state.items, now) };
+      return { ...state, replaying: false, lastTurnError: false, items: closeThought(state.items, now) };
     case "turnStart":
-      return { ...state, busy: true, turnStartedAt: now, lastTurnError: false };
+      return { ...state, busy: true, dispatching: false, turnStartedAt: now, lastActivityAt: now, lastTurnError: false };
     case "turnEnd": {
       let items = closeThought(state.items, now);
       items = items.map((it) => it.kind === "tool" && !it.endedAt ? { ...it, endedAt: now } : it);
@@ -135,15 +144,16 @@ function hostReducer(state: ChatState, msg: HostToChat, now: number): ChatState 
       if (msg.usage && (msg.usage.totalTokens || msg.usage.inputTokens || msg.usage.outputTokens)) {
         items = [...items, { kind: "usage", id: nid(), usage: msg.usage, ms: state.turnStartedAt ? now - state.turnStartedAt : undefined }];
       }
-      return { ...state, busy: false, turnStartedAt: undefined, lastTurnError: msg.stopReason === "error", items, lastUsage: msg.usage ?? state.lastUsage };
+      return { ...state, busy: false, dispatching: false, lastStopReason: msg.stopReason, turnStartedAt: undefined, lastActivityAt: undefined, lastTurnError: msg.stopReason === "error", items, lastUsage: msg.usage ?? state.lastUsage };
     }
     case "hint":
       return { ...state, items: [...state.items, { kind: "notice", id: nid(), tone: "info", text: msg.message, hint: true }] };
     case "error":
-      return { ...state, items: [...closeThought(state.items, now), { kind: "notice", id: nid(), tone: "error", text: msg.message }] };
+      return { ...state, dispatching: false, items: [...closeThought(state.items, now), { kind: "notice", id: nid(), tone: "error", text: msg.message }] };
     case "permission":
       return {
         ...state,
+        lastActivityAt: now,
         items: [...closeThought(state.items, now), {
           kind: "permission", id: nid(), requestId: msg.requestId, toolCall: msg.toolCall, options: msg.options, resolved: false,
         }],
@@ -151,11 +161,12 @@ function hostReducer(state: ChatState, msg: HostToChat, now: number): ChatState 
     case "permissionResolved":
       return {
         ...state,
+        lastActivityAt: now,
         items: state.items.map((it) => it.kind === "permission" && it.requestId === msg.requestId && !it.resolved
           ? { ...it, resolved: true, choice: it.choice ?? msg.choice ?? "cancelled" } : it),
       };
     case "agents":
-      return { ...state, agents: unpackAgentPayload(msg.nodes, msg.definitions) };
+      return { ...state, lastActivityAt: state.busy ? now : state.lastActivityAt, agents: unpackAgentPayload(msg.nodes, msg.definitions) };
     case "swarm":
       return { ...state, swarm: msg.swarm };
     case "agentSupport":
@@ -198,10 +209,11 @@ function hostReducer(state: ChatState, msg: HostToChat, now: number): ChatState 
     case "insertText":
     case "files":
     case "requestExport":
+    case "sound":
     case "theme":
-      return state; // wird im Composer behandelt
+      return state; // wird im Composer/App behandelt
     case "update":
-      return applyUpdate(state, msg.update, now);
+      return applyUpdate({ ...state, lastActivityAt: state.busy ? now : state.lastActivityAt }, msg.update, now);
   }
 }
 

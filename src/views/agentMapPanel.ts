@@ -91,6 +91,15 @@ export class AgentMapPanel {
           await vscode.window.showTextDocument(vscode.Uri.file(m.path), { preview: true, viewColumn: vscode.ViewColumn.Active });
         }
         break;
+      case "openFile":
+        if (typeof m.path === "string" && !isUncPath(m.path)) {
+          const href = m.line && m.line > 0 ? `${m.path}#L${m.line}` : m.path;
+          this.openLink(href);
+        }
+        break;
+      case "dockBeside":
+        this.panel.reveal(vscode.ViewColumn.Beside, false);
+        break;
       case "restartSubagent":
         if (typeof m.agentId === "string" && isSubagentModel(m.model)) this.onRestart(m.agentId, m.model);
         break;
