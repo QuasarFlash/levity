@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { BrainReader, decodeArgs, emptyTranscript, mapState, readTranscriptIncremental } from "../src/agents/brain";
+import { BrainReader, applyTranscriptLine, decodeArgs, emptyTranscript, mapState, readTranscriptIncremental } from "../src/agents/brain";
 import { customRoots, findAgentFiles, parseFrontmatter } from "../src/agents/definitions";
 import { edgePath, layoutTree } from "../webview/agents/layout";
 
@@ -193,4 +193,11 @@ test("Agenten-Definition: YAML-Kopf wird nicht als Text angezeigt", () => {
   assert.equal(def.markdown, "*Writes docs.*\n\n# Docs Writer\n\nBe brief.");
   assert.ok(!def.markdown.includes("tools:"));
   fsx.rmSync(ws, { recursive: true, force: true });
+});
+
+test("brain: hook injections and agy's preamble are not shown as agent messages", () => {
+  const st = emptyTranscript();
+  applyTranscriptLine(st, { step_index: 0, type: "SYSTEM_MESSAGE", content: "The following is a <SYSTEM_MESSAGE> not actually sent by the user. It is provided by the system as important information to pay attention to.\n\n<SYSTEM_MESSAGE>\nThe following system message was injected by a SessionStart hook:\nYou have superpowers.\n</SYSTEM_MESSAGE>" });
+  applyTranscriptLine(st, { step_index: 1, type: "SYSTEM_MESSAGE", content: "The following is a <SYSTEM_MESSAGE> not actually sent by the user. It is provided by the system as important information to pay attention to.\n\n<SYSTEM_MESSAGE>\nRead src/cart.ts and list bugs.\n</SYSTEM_MESSAGE>" });
+  assert.deepEqual(st.steps.map((s) => s.text), ["Read src/cart.ts and list bugs."]);
 });

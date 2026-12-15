@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.1 – 2026-12-15
+
+- **New README and Marketplace listing**: Levity still opens Antigravity's black box – and now shows clearly how it keeps your quota under control (see it coming, spend less, keep working). New GIFs for the agent views, the quota display, "Ask Gemini via the clipboard" and the quota settings; a quick start and an FAQ (quota limits, Google's terms, Gemini reserve costs, supported editors, privacy).
+- **What's new** shows the quota features with direct actions: show usage, open the switching setting, set up the Gemini reserve, try "To Gemini".
+- Marketplace name, description and keywords now mention quota and usage, so Levity is easier to find.
+- **Quota receipt shows % used** like the sidebar and status bar: "+0.6 %" for this answer and the total used share; the bar shows what was used before and what this answer used.
+- **Fix**: subagent cards and the agent views no longer show texts injected by hooks of agy plugins (e.g. at session start) or agy's "not actually sent by the user" preamble as messages between agents.
+
 ## 0.8.0 – 2026-12-15
 
 - **Keeps going when a quota runs out** (`levity.quotaFallback`, default `auto`): when the selected model's quota is used up, the same chat continues without asking on a model from another quota group of your plan (Gemini ↔ Claude) and returns to your model – including its thinking level – as soon as its quota is back. Each switch appears as one note in the chat. Decisions always start from the model you chose, so the way back works; a model you pick yourself becomes the new choice. If `agy usage` lags behind a quota error, the group counts as empty for about 5 minutes. If agy had already written or used tools in the interrupted answer, Levity does not resend your message but tells agy to check the files and continue. Each quota pot is tried at most once per message; when everything is used up the quota card appears as before. `levity.fallbackModel` sets a preferred model to continue with.

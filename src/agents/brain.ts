@@ -37,7 +37,9 @@ export function decodeArgs(args: unknown): Record<string, unknown> {
 function systemMessageText(content: string): { sender?: string; text: string } {
   const m = /\[Message\][^\n]*?sender=(\S+)[^\n]*?content=([\s\S]*?)(?:<\/SYSTEM_MESSAGE>|$)/.exec(content);
   if (m) return { sender: m[1], text: m[2].trim() };
-  return { text: content.replace(/^[\s\S]*?<SYSTEM_MESSAGE>/, "").replace(/<\/SYSTEM_MESSAGE>[\s\S]*$/, "").trim() };
+  // agy stellt manchmal einen Vorspann voran („The following is a <SYSTEM_MESSAGE> not actually sent by the user …“)
+  const body = content.replace(/^The following is a <SYSTEM_MESSAGE>[^\n]*\n+/, "");
+  return { text: body.replace(/^[\s\S]*?<SYSTEM_MESSAGE>/, "").replace(/<\/SYSTEM_MESSAGE>[\s\S]*$/, "").trim() };
 }
 
 export interface TranscriptState {
@@ -82,7 +84,8 @@ export function applyTranscriptLine(st: TranscriptState, line: Record<string, un
 
   if (line.type === "SYSTEM_MESSAGE" && typeof line.content === "string") {
     const { text } = systemMessageText(line.content);
-    push({ index: idx, kind: "message", at, text: clip(text) });
+    // Von Hooks eingespielte Texte (z. B. Plugins beim Sitzungsstart) sind Rauschen, keine Agenten-Nachricht
+    if (!/^The following system message was injected by a \S+ hook/i.test(text)) push({ index: idx, kind: "message", at, text: clip(text) });
   } else if (line.type === "PLANNER_RESPONSE") {
     if (typeof line.content === "string" && line.content.trim()) push({ index: idx, kind: "text", at, text: clip(line.content.trim()) });
     for (const rawTc of toolCalls) {

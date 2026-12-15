@@ -50,6 +50,11 @@ export class WhatsNewPanel {
       else if (action === "demo") deps.openDemoReplay();
       else if (action === "changelog") void deps.openChangelog();
       else if (action === "sponsor") void deps.openSponsor();
+      // Kontingent-Funktionen: vorhandene Befehle bzw. Ansichten öffnen
+      else if (action === "usage") void vscode.commands.executeCommand("workbench.view.extension.levity");
+      else if (action === "fallback") void vscode.commands.executeCommand("workbench.action.openSettings", "levity.quotaFallback");
+      else if (action === "reserve") void vscode.commands.executeCommand("levity.setupGeminiReserve");
+      else if (action === "gemini") void vscode.commands.executeCommand("levity.sendToGemini");
     }, null, this.disposables);
     this.panel.onDidDispose(() => {
       WhatsNewPanel.current = undefined;
@@ -69,6 +74,7 @@ export class WhatsNewPanel {
       `script-src 'nonce-${nonce}'`,
     ].join("; ");
 
+    // Unter dem Dach „Black Box öffnen“: erst Einblick, dann Kontingent, dann Gestalten.
     const highlights = [
       {
         title: tr("Agent Map & 1-Click Model Switch"),
@@ -77,22 +83,34 @@ export class WhatsNewPanel {
         cta: tr("Preview Swarm Replay demo"),
       },
       {
+        title: tr("Your quota, under control"),
+        desc: tr("See it coming: % used in the sidebar and status bar, a forecast of when a quota runs empty, and what each answer and agent cost."),
+        action: "usage",
+        cta: tr("Show usage"),
+      },
+      {
+        title: tr("Keep working when a quota runs out"),
+        desc: tr("The chat continues on another model of your plan and switches back by itself as soon as your model has quota again."),
+        action: "fallback",
+        cta: tr("Open setting"),
+      },
+      {
+        title: tr("Gemini reserve (opt-in)"),
+        desc: tr("When your whole plan is used up, continue on your own Gemini API key – billed to your own Google Cloud project."),
+        action: "reserve",
+        cta: tr("Set up Gemini reserve"),
+      },
+      {
+        title: tr("Ask Gemini via the clipboard"),
+        desc: tr("Simple questions go with project context to the Gemini web app you use yourself – no agy quota used. Changes come back as diffs you accept."),
+        action: "gemini",
+        cta: tr("Try \"To Gemini\""),
+      },
+      {
         title: tr("Agent Studio & Starter Templates"),
         desc: tr("Create custom subagents with 1-click starter templates (Code Reviewer, Test Writer, Docs Writer, Bug Hunter) and visual multi-stage teams."),
         action: "studio",
         cta: tr("Open Agent Studio"),
-      },
-      {
-        title: tr("Hardened Security, Faster Search & Multi-Root"),
-        desc: tr("Async non-blocking session search, strict path & replay CSP guards, smarter Watchdog loop/burn detection, and Multi-Root workspace support."),
-        action: "project",
-        cta: tr("Open Project overview"),
-      },
-      {
-        title: tr("Plugins, MCP & Skills Catalog"),
-        desc: tr("Discover and manage MCP servers, plugins, skills, and schedules without leaving VS Code."),
-        action: "catalog",
-        cta: tr("Open Catalog"),
       },
     ];
 
@@ -129,7 +147,7 @@ export class WhatsNewPanel {
   <header>
     <span class="badge">Levity v${esc(this.deps.version)}</span>
     <h1>${esc(tr("What's new in Levity {0}", this.deps.version))}</h1>
-    <p class="sub">${esc(tr("Open Antigravity's black box. Then shape it. 100% open source, MIT-licensed & zero telemetry."))}</p>
+    <p class="sub">${esc(tr("Open Antigravity's black box. Keep your quota under control. Then shape it. 100% open source, MIT-licensed & zero telemetry."))}</p>
   </header>
   <section class="grid">
     ${highlights.map((h) => `

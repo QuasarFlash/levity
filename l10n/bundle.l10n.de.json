@@ -288,5 +288,18 @@
   "the file changed in the meantime – review the diff again": "die Datei hat sich inzwischen geändert – prüfen Sie den Diff erneut",
   "the change could not be applied": "die Änderung konnte nicht angewendet werden",
   "{0}% used": "{0} % verbraucht",
-  "• Terms: Google's Gemini API terms apply to your key (for example, you must be 18 or older). In the EEA, Switzerland and the UK, use a key from a Cloud project with billing enabled.": "• Bedingungen: Für Ihren Schlüssel gelten die Gemini-API-Bedingungen von Google (z. B. Mindestalter 18 Jahre). Im EWR, in der Schweiz und im Vereinigten Königreich einen Schlüssel aus einem Cloud-Projekt mit aktivierter Abrechnung verwenden."
+  "• Terms: Google's Gemini API terms apply to your key (for example, you must be 18 or older). In the EEA, Switzerland and the UK, use a key from a Cloud project with billing enabled.": "• Bedingungen: Für Ihren Schlüssel gelten die Gemini-API-Bedingungen von Google (z. B. Mindestalter 18 Jahre). Im EWR, in der Schweiz und im Vereinigten Königreich einen Schlüssel aus einem Cloud-Projekt mit aktivierter Abrechnung verwenden.",
+  "Your quota, under control": "Ihr Kontingent im Griff",
+  "See it coming: % used in the sidebar and status bar, a forecast of when a quota runs empty, and what each answer and agent cost.": "Kommen sehen: % verbraucht in Seitenleiste und Statusleiste, eine Prognose, wann ein Kontingent leer ist, und was jede Antwort und jeder Agent gekostet hat.",
+  "Show usage": "Nutzung anzeigen",
+  "Keep working when a quota runs out": "Weiterarbeiten, wenn ein Kontingent leer ist",
+  "The chat continues on another model of your plan and switches back by itself as soon as your model has quota again.": "Der Chat läuft auf einem anderen Modell Ihres Abos weiter und wechselt von selbst zurück, sobald Ihr Modell wieder Kontingent hat.",
+  "Open setting": "Einstellung öffnen",
+  "Gemini reserve (opt-in)": "Gemini-Reserve (optional)",
+  "When your whole plan is used up, continue on your own Gemini API key – billed to your own Google Cloud project.": "Ist Ihr ganzes Abo aufgebraucht, geht es mit Ihrem eigenen Gemini-API-Schlüssel weiter – abgerechnet über Ihr eigenes Google-Cloud-Projekt.",
+  "Set up Gemini reserve": "Gemini-Reserve einrichten",
+  "Ask Gemini via the clipboard": "Gemini über die Zwischenablage fragen",
+  "Simple questions go with project context to the Gemini web app you use yourself – no agy quota used. Changes come back as diffs you accept.": "Einfache Fragen gehen mit Projektkontext an die Gemini-Web-App, die Sie selbst nutzen – ohne agy-Kontingent. Änderungen kommen als Diffs zurück, die Sie bestätigen.",
+  "Try \"To Gemini\"": "„An Gemini“ ausprobieren",
+  "Open Antigravity's black box. Keep your quota under control. Then shape it. 100% open source, MIT-licensed & zero telemetry.": "Öffnen Sie die Black Box von Antigravity. Behalten Sie Ihr Kontingent im Griff. Dann gestalten Sie sie. 100 % Open Source, MIT-lizenziert & ohne Telemetrie."
 }

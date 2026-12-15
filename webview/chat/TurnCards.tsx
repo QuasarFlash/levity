@@ -21,7 +21,7 @@ export function ReceiptCard({ receipt }: { receipt: TurnReceipt }) {
         <Icon name="list" size={11} />
         <span className="receipt-title">{t("Quota receipt")}</span>
         {top
-          ? <span className="receipt-main">{top.group} · {windowLabel(top.window)} <strong>−{pct(top.used)} %</strong></span>
+          ? <span className="receipt-main">{top.group} · {windowLabel(top.window)} <strong>+{pct(top.used)} %</strong></span>
           : <span className="receipt-main lv-muted">{t("no measurable quota change")}</span>}
         {receipt.buckets.length > 1 && <span className="lv-muted">+{receipt.buckets.length - 1}</span>}
         {receipt.totalTokens > 0 && <span className="lv-muted">· {formatTokens(receipt.totalTokens)} {t("Tokens")}</span>}
@@ -34,12 +34,12 @@ export function ReceiptCard({ receipt }: { receipt: TurnReceipt }) {
             {receipt.buckets.map((b) => (
               <div key={b.group + b.window} className="receipt-row">
                 <span className="receipt-label">{b.group} · {windowLabel(b.window)}</span>
-                <span className="receipt-bar" title={`${t("used by this answer")}: ${pct(b.used)} % · ${t("left")}: ${pct(b.remaining)} %`}>
-                  <span className="rb-left" style={{ width: `${b.remaining * 100}%` }} />
+                <span className="receipt-bar" title={`${t("used by this answer")}: ${pct(b.used)} % · ${t("used")}: ${pct(1 - b.remaining)} %`}>
+                  <span className="rb-before" style={{ width: `${Math.max(0, 1 - b.remaining - b.used) * 100}%` }} />
                   <span className="rb-used" style={{ width: `${b.used * 100}%` }} />
                 </span>
-                <span className="receipt-val">−{pct(b.used)} %</span>
-                <span className="receipt-val lv-muted">{pct(b.remaining)} % {t("left")}</span>
+                <span className="receipt-val">+{pct(b.used)} %</span>
+                <span className="receipt-val lv-muted">{pct(1 - b.remaining)} % {t("used")}</span>
               </div>
             ))}
           </div>}

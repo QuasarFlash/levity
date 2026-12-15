@@ -288,5 +288,18 @@
   "the file changed in the meantime – review the diff again": "文件在此期间已更改，请重新查看差异",
   "the change could not be applied": "无法应用更改",
   "{0}% used": "已用 {0}%",
-  "• Terms: Google's Gemini API terms apply to your key (for example, you must be 18 or older). In the EEA, Switzerland and the UK, use a key from a Cloud project with billing enabled.": "• 条款：你的密钥适用 Google 的 Gemini API 条款（例如必须年满 18 岁）。在欧洲经济区、瑞士和英国，请使用已启用结算的 Cloud 项目中的密钥。"
+  "• Terms: Google's Gemini API terms apply to your key (for example, you must be 18 or older). In the EEA, Switzerland and the UK, use a key from a Cloud project with billing enabled.": "• 条款：你的密钥适用 Google 的 Gemini API 条款（例如必须年满 18 岁）。在欧洲经济区、瑞士和英国，请使用已启用结算的 Cloud 项目中的密钥。",
+  "Your quota, under control": "掌控你的配额",
+  "See it coming: % used in the sidebar and status bar, a forecast of when a quota runs empty, and what each answer and agent cost.": "提前预知：侧边栏和状态栏显示已用百分比，预测配额何时用完，并显示每个回答和每个代理的消耗。",
+  "Show usage": "显示用量",
+  "Keep working when a quota runs out": "配额用完时继续工作",
+  "The chat continues on another model of your plan and switches back by itself as soon as your model has quota again.": "聊天会改用你订阅中的其他模型继续，并在你的模型恢复配额后自动切回。",
+  "Open setting": "打开设置",
+  "Gemini reserve (opt-in)": "Gemini 备用额度（可选）",
+  "When your whole plan is used up, continue on your own Gemini API key – billed to your own Google Cloud project.": "整个订阅用完后，可改用你自己的 Gemini API 密钥继续，费用计入你自己的 Google Cloud 项目。",
+  "Set up Gemini reserve": "设置 Gemini 备用额度",
+  "Ask Gemini via the clipboard": "通过剪贴板询问 Gemini",
+  "Simple questions go with project context to the Gemini web app you use yourself – no agy quota used. Changes come back as diffs you accept.": "简单问题会连同项目上下文交给你自己使用的 Gemini 网页应用，不消耗 agy 配额。更改会以差异形式返回，由你确认。",
+  "Try \"To Gemini\"": "试试“交给 Gemini”",
+  "Open Antigravity's black box. Keep your quota under control. Then shape it. 100% open source, MIT-licensed & zero telemetry.": "打开 Antigravity 的黑箱。掌控你的配额。然后塑造它。100% 开源，MIT 许可，零遥测。"
 }

@@ -1,5 +1,5 @@
 {
-  "ext.description": "Abre la caja negra de Antigravity: ve cada subagente en directo – tarjetas de agentes, mapa de agentes, coste por agente, repetición del enjambre – cambia el modelo de un subagente y reinícialo con un clic. Después, dale forma: agentes propios con sus propios servidores MCP y skills, equipos construidos visualmente. Chat para la CLI Antigravity (agy). No oficial: sin relación con Google.",
+  "ext.description": "Abre la caja negra de Antigravity: cada subagente en vivo, mapa de agentes, coste por agente, repetición del enjambre; cambia el modelo de un subagente y reinícialo con un clic. Mantén tu cuota bajo control: uso en vivo con previsión, cambio automático dentro de tu plan, reserva opcional con tu propia clave de API de Gemini, pregunta a Gemini por el portapapeles. Después dale forma: agentes propios con sus propios servidores MCP y skills, equipos construidos visualmente. Chat para Antigravity CLI (agy). No oficial: sin relación con Google.",
   "view.sidebar": "Resumen",
   "cmd.newSession": "Nueva sesión",
   "cmd.refresh": "Actualizar",

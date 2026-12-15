@@ -1,5 +1,5 @@
 {
-  "ext.description": "Öffne die Blackbox von Antigravity: jeden Unteragenten live sehen – Agenten-Karten im Chat, Agentenkarte, Kosten pro Agent, Schwarm-Replay – Modell eines Unteragenten tauschen und mit einem Klick neu starten. Dann gestalten: eigene Agenten mit eigenen MCP-Servern & Skills, Teams grafisch bauen. Chat für die Antigravity CLI (agy). Inoffiziell – nicht mit Google verbunden.",
+  "ext.description": "Öffnen Sie die Black Box von Antigravity: jeder Subagent live, Agentenkarte, Kosten pro Agent, Swarm-Replay – Modell eines Subagenten tauschen und mit einem Klick neu starten. Behalten Sie Ihr Kontingent im Griff: Nutzung live mit Prognose, automatischer Wechsel innerhalb Ihres Abos, optionale Gemini-Reserve mit eigenem API-Schlüssel, Gemini über die Zwischenablage fragen. Dann gestalten Sie sie: eigene Agenten mit eigenen MCP-Servern & Skills, Teams visuell gebaut. Chat für die Antigravity CLI (agy). Inoffiziell – nicht mit Google verbunden.",
   "view.sidebar": "Übersicht",
   "cmd.newSession": "Neue Sitzung",
   "cmd.refresh": "Aktualisieren",

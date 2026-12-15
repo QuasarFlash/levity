@@ -1,27 +1,31 @@
 # Levity – open Antigravity's black box
 
+[![Open VSX](https://img.shields.io/open-vsx/v/Levity/levity?label=Open%20VSX&color=6c63ff)](https://open-vsx.org/extension/Levity/levity)
+[![Open VSX downloads](https://img.shields.io/open-vsx/dt/Levity/levity?label=downloads&color=6c63ff)](https://open-vsx.org/extension/Levity/levity)
+[![VS Code Marketplace](https://img.shields.io/badge/VS%20Code-Marketplace-007ACC.svg)](https://marketplace.visualstudio.com/items?itemName=Levity.levity)
 [![CI](https://github.com/YoutscheenDerEchte/levity/actions/workflows/ci.yml/badge.svg)](https://github.com/YoutscheenDerEchte/levity/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Zero Telemetry](https://img.shields.io/badge/Telemetry-Zero-brightgreen.svg)](#privacy)
 [![Languages: EN · DE · ES · 简体中文](https://img.shields.io/badge/Languages-EN%20%C2%B7%20DE%20%C2%B7%20ES%20%C2%B7%20%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-6c63ff.svg)](#everything-else)
 [![Support on Ko-fi](https://img.shields.io/badge/Ko--fi-Support%20Levity-ff5e5b.svg?logo=ko-fi&logoColor=white)](https://ko-fi.com/levity_youtscheen)
 
-**See what your agents do. Then shape how they work.**
+**See what your agents do – and what they cost. Shape how they work.
+Run out of quota less often, and keep working when you do.**
 
-Levity is a visual agent chat and observability cockpit for the Antigravity CLI (`agy`) in VS Code — fully localized in **English, Deutsch, Español, and 简体中文**, with **zero telemetry**. agy hands work to subagents, teams and swarms – Levity shows you who does what, what it costs, and lets you change it in one click.
+Levity is a visual agent chat and observability cockpit for the Antigravity CLI (`agy`) in VS Code and editors that
+use Open VSX – fully localized in **English, Deutsch, Español and 简体中文**, with **zero telemetry**. agy hands work to
+subagents, teams and swarms – Levity shows you who does what, what it costs, and lets you change it in one click.
 
-> Found a bug or missing something? Please report it
-> (sidebar → bug icon, or **Levity: Report a Problem** – opens a GitHub issue with your versions filled in).
->
+![Three subagents run in parallel: live agent cards in the chat, the agent map with a nested subagent, a hover card that restarts a subagent with another model, and the quota receipt with the cost per agent](media/screenshots/blackbox.gif)
+
 > Levity is an independent open-source project. It is **not affiliated with, endorsed by or sponsored by Google or Anthropic.**
 > "Antigravity" and "Gemini" are trademarks of Google LLC.
+> Found a bug or missing something? Sidebar → bug icon, or **Levity: Report a Problem**.
 
 ## 1 · See inside
 
-Usually agy is a black box: you send a prompt, wait, and get an answer. To improve your prompts and your results,
-you need to see what happened under the hood.
-
-![Three subagents run in parallel: live agent cards in the chat, the agent map with a nested subagent, a hover card that restarts the Bug Hunter with another model, and the quota receipt with the cost per agent](media/screenshots/blackbox.gif)
+Usually agy is a black box: you send a prompt, wait, and get an answer. To improve your prompts and your results –
+and to understand where your quota went – you need to see what happened under the hood.
 
 - **Subagent cards** right in the chat: live steps, status, model, tokens – nested agents included.
 - **Agent map**: a live tree of the main agent and all subagents, with the messages flowing between them.
@@ -34,7 +38,43 @@ you need to see what happened under the hood.
 
 ![Swarm replay: one lane per agent, the scrubber runs through the session and shows each step](media/screenshots/replay.gif)
 
-## 2 · Then shape it
+## 2 · Your quota, under control
+
+Antigravity quotas can run out fast – especially when subagents work in parallel. **Levity doesn't give you more
+quota.** It shows where it goes, helps you spend less of it, and keeps you working when a pot is empty.
+
+![The Usage card in the sidebar shows % used per quota with a time marker, reset time and forecast; the status bar shows the most used quota and a tooltip with every quota](media/screenshots/quota.gif)
+
+**See it coming**
+- **% used, live** in the sidebar and the status bar – with a time marker that shows how much of the window has
+  passed, so you see at a glance whether you are ahead of the pace.
+- **Forecast**: "At this pace: empty Saturday 06:00".
+- **Quota receipt** per answer and per agent, and an optional warning when one answer uses more than a set share
+  of a weekly quota (`levity.answerBudget`).
+- **Watchdog** against subagents that loop or burn tokens.
+
+**Spend less**
+- **Ask Gemini via the clipboard** ("To Gemini" next to the input field): simple questions go with project context
+  to the Gemini web app you use yourself – no agy quota used. The answer comes back as a card; suggested changes are
+  applied only after you accept the diff.
+- **Restart a subagent on Flash Lite** in one click, and **compact** a long conversation from the context meter.
+
+![Ask Gemini via the clipboard: the package preview with levels, parts, token estimates and a redacted key, then the "Copied" card with Paste answer](media/screenshots/gemini.gif)
+
+**Keep working**
+- **Switch within your plan**: when a model's quota is used up, the same chat continues on a model from another
+  quota group of your plan (Gemini ↔ Claude) and switches back by itself as soon as your model has quota again.
+  One note in the chat per switch; off with `levity.quotaFallback: off`.
+- **Gemini reserve** (opt-in): when **every** quota of your plan is used up, the chat continues on **your own Gemini
+  API key** and moves back once your plan has quota again. Billed to your own Google Cloud project – set a spending
+  limit there.
+- **Run when quota is back**: Levity keeps your message and sends it after the reset.
+
+![The quota settings: switching within your plan, the preferred model and the Gemini reserve – and the reserve's setup dialog that explains costs and terms](media/screenshots/keep-working.gif)
+
+All of this stays within your own plan and Google's terms – see [Google's Antigravity terms](#how-it-works--and-what-is-unofficial).
+
+## 3 · Then shape it
 
 Once you see how your agents work, take control: define your own agents and orchestrate them as a team.
 
@@ -47,12 +87,15 @@ Once you see how your agents work, take control: define your own agents and orch
 - **One click to run**: a team starts in a new chat; the agent map shows it working, stage by stage.
 - Your agents and teams have their own section in the sidebar.
 
+## Quick start
+
+1. **Install Levity** – from the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=Levity.levity),
+   or from [Open VSX](https://open-vsx.org/extension/Levity/levity) in editors that use it.
+2. **Set up agy** – the walkthrough installs the Antigravity CLI and signs you in, if you don't have it yet.
+3. **Chat** – open the Levity sidebar and start a session. Subagents show up as live cards.
+
 ## More highlights
 
-- **Keeps going when a quota runs out**: the chat continues on another model of your plan and switches back by itself –
-  and, if you set it up, on your own Gemini API key when the whole plan is used up (**Gemini reserve**).
-- **Ask Gemini via the clipboard** ("To Gemini"): simple questions go with project context to the Gemini web app you
-  use yourself – no agy quota used. Answers come back as a card; suggested changes are applied only after you accept the diff.
 - **Goal mode** (`/goal`): a goal bar with status, running time and pause / continue / end.
 - **Teamwork** (`/teamwork`) and **swarm** (`/swarm`) views: members, their status and model, and the swarm's message board.
   *Experimental – see below.*
@@ -68,6 +111,29 @@ Once you see how your agents work, take control: define your own agents and orch
 **Full-text session search** – finds words in your prompts and in agy's answers:
 
 ![Typing "missing tests" in the sidebar search finds the matching session with a highlighted snippet](media/screenshots/search.gif)
+
+## FAQ
+
+**Does Levity lift Antigravity's quota limits?**
+No. Levity uses your own plan exactly as agy does. It shows where your quota goes, helps you spend less of it, and
+continues on another model of **your** plan or – if you set it up – on **your own** Gemini API key.
+
+**Is this allowed by Google's terms?**
+Levity runs Google's unmodified `agy` over the agent client protocol, which Section 6 of the
+[Antigravity Additional Terms](https://antigravity.google/terms) names as a permitted way to wrap it. Details in
+[How it works](#how-it-works--and-what-is-unofficial). Google decides how its terms apply – check them yourself.
+
+**What does the Gemini reserve cost?**
+It is off until you set it up. Requests in the reserve are billed to your own Google Cloud project; Google AI Pro
+includes monthly Cloud credits you can claim in AI Studio. Set a spending limit there.
+
+**Which editors are supported?**
+VS Code 1.90 or newer (VS Code Marketplace). Editors that install extensions from Open VSX can install Levity from
+there; Levity needs the Antigravity CLI (`agy`) in every case.
+
+**Does Levity send my code anywhere?**
+No. Levity has no server and collects no telemetry. Your prompts go only to agy. With "Ask Gemini via the clipboard",
+**you** paste the package into the Gemini app yourself – see [Privacy](#privacy).
 
 ## Screenshots
 
@@ -93,37 +159,30 @@ Once you see how your agents work, take control: define your own agents and orch
 - **Side-by-side diffs in the chat**: old left, new right, changed words highlighted. "Show diff" opens the whole file
   in VS Code's diff view; optionally also with **Accept** / **Reject** when agy asks for permission.
 - **Changed files** after every answer, with diff and undo.
-- **Keeps going when a quota runs out**: the same chat continues without asking on a model from another quota group
-  of your plan (Gemini ↔ Claude) and switches back to your model by itself as soon as its quota is back. Every switch
-  shows up as one note in the chat. If agy had already started working, Levity does not repeat your message but tells
-  agy to check the files and continue. Off with `levity.quotaFallback: off`.
-- **Gemini reserve** (opt-in, `Levity: Set up Gemini reserve`): when **every** quota of your plan is used up, the
-  chat continues in a second, unchanged `agy acp` process that signs in with **your own Gemini API key**, and moves
-  back to your plan by itself once it has quota again. The chat's mode is restored first and checked – if the reserve
-  doesn't offer it (e.g. `auto`), the chat stays on your plan. Requests in the reserve are billed to your own Google
-  Cloud project (Google AI Pro includes monthly Cloud credits you can claim in AI Studio – set a spending limit there).
-  A rough monthly token count (`levity.geminiReserve.monthlyTokenLimit`) stops the reserve early; it is not a cost cap.
-  The sidebar shows the reserve's state under the account; `Levity: Remove Gemini reserve` deletes the key.
-- **Ask Gemini via the clipboard** ("To Gemini" button next to the input field, `Levity: Ask Gemini (via clipboard)`,
-  or the editor context menu): for simple questions, without using agy quota. Levity builds a package locally –
-  question, selection, open file, `@` files, their direct imports, problems, git diff, a short project map and
-  `AGENTS.md` / `GEMINI.md` / README – and shows it first: level (*Question only*, *Normal*, *Large*), every part with
-  its token estimate and a checkbox, and possible secrets it redacted. **Copy & open Gemini** copies the package and
-  opens the Gemini web app beside the editor (VS Code's built-in browser, or your normal browser). You paste and send
-  it there yourself, copy the answer's code block and click **Paste answer**: the answer appears as a
-  "Gemini (external)" card. Suggested changes are only offered as diffs, one file at a time, and applied after you
-  accept (undo works as usual). If Gemini asks for more files, one click packs just those. Follow-up questions in the
-  same Gemini chat only send what is new or changed. **Pass to agy** puts question and answer into the input field.
+- **Switching within your plan – details**: if agy had already started working when a quota ran out, Levity does not
+  repeat your message but tells agy to check the files and continue. `levity.fallbackModel` sets a preferred model.
+- **Gemini reserve – details** (`Levity: Set up Gemini reserve`): the reserve is a second, unchanged `agy acp`
+  process. The chat's mode is restored first and checked – if the reserve doesn't offer it (e.g. `auto`), the chat
+  stays on your plan. A rough monthly token count (`levity.geminiReserve.monthlyTokenLimit`) stops the reserve early;
+  it is not a cost cap. The sidebar shows the reserve's state under the account; `Levity: Remove Gemini reserve`
+  deletes the key.
+- **Ask Gemini via the clipboard – details** ("To Gemini", `Levity: Ask Gemini (via clipboard)`, or the editor context
+  menu): Levity builds a package locally – question, selection, open file, `@` files, their direct imports, problems,
+  git diff, a short project map and `AGENTS.md` / `GEMINI.md` / README – and shows it first: level (*Question only*,
+  *Normal*, *Large*), every part with its token estimate and a checkbox, and possible secrets it redacted.
+  **Copy & open Gemini** copies the package and opens the Gemini web app beside the editor (VS Code's built-in
+  browser, or your normal browser). You paste and send it there yourself, copy the answer's code block and click
+  **Paste answer**. Suggested changes are only offered as diffs, one file at a time, and applied after you accept
+  (undo works as usual). If Gemini asks for more files, one click packs just those. Follow-up questions in the same
+  Gemini chat only send what is new or changed. **Pass to agy** puts question and answer into the input field.
   Levity never controls, reads or changes the Gemini page, and the handoff never calls agy.
 - **Quota warning** before you send when every quota is used up (or switching is off); new sessions switch to a model
-  that still has quota. **Run when quota is back**: Levity keeps the message and sends it automatically after the reset.
-- **Quota forecast** in the sidebar: "At this pace: empty Saturday 06:00".
+  that still has quota.
 - **Context meter**: click it to compact the conversation (`/compact`); it turns orange from 80 %.
-- **Full-text session search**: the sidebar search also finds words in your prompts and agy's answers, with a snippet.
 - **Editor markers** for lines agy changed (gutter and scrollbar) and a **Fix with agy** quick fix on problems.
 - **Remote Control**: continue your agy sessions in the browser at [antigravity.google.com](https://antigravity.google.com) –
   also on your phone – with the same Google account (`agy remote-control`). Started and stopped from the sidebar.
-- **Account help**: when Google rejects an account ("Eligibility check failed"), Levity explains why and links to the fix.
+- **Account help**: when Google rejects an account ("Eligibility check failed"), Levity explains why and links to Google's fix.
 - Export as Markdown, command log, prompt library, tokens per answer, notifications, accent colours,
   setup assistant for installing and signing in to agy.
 - English, German, Spanish and Simplified Chinese – follows VS Code or set `levity.language`.
@@ -190,18 +249,10 @@ opened (e.g. a branch created in the reserve) are copied back into `~/.gemini/an
 - A **replay export** is a local HTML file you save yourself. It contains the session's prompts and answers – check it before you share it.
 - Settings and saved prompts stay in VS Code's local storage.
 
-## Development
-
-```sh
-npm ci
-npm run typecheck && npm test
-npm run package          # builds levity-<version>.vsix
-npm run tour             # opens an isolated VS Code with the newest .vsix and saves screenshots to .tour/shots
-npm run tour -- --live   # … including a real agy prompt (uses quota; the session is deleted afterwards)
-npm run check:brain      # after an agy update: does agy's brain folder still look the way Levity reads it?
-```
-
 ## Settings
+
+<details>
+<summary>All settings</summary>
 
 | Setting | Default | |
 |---|---|---|
@@ -224,6 +275,19 @@ npm run check:brain      # after an agy update: does agy's brain folder still lo
 | `levity.fixWithAgy` | `true` | Offer "Fix with agy" as a quick fix on problems |
 | `levity.language` | `auto` | Language of the Levity interface: auto (VS Code), en, de, es, zh-cn |
 | `levity.startAnimation` | `true` | Show the logo animation when the sidebar opens for the first time |
+
+</details>
+
+## Development
+
+```sh
+npm ci
+npm run typecheck && npm test
+npm run package          # builds levity-<version>.vsix
+npm run tour             # opens an isolated VS Code with the newest .vsix and saves screenshots to .tour/shots
+npm run tour -- --live   # … including a real agy prompt (uses quota; the session is deleted afterwards)
+npm run check:brain      # after an agy update: does agy's brain folder still look the way Levity reads it?
+```
 
 ## Support & Sustainability
 

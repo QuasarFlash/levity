@@ -1,8 +1,8 @@
 {
   "name": "levity",
-  "displayName": "Levity – Antigravity CLI (agy) Agent Chat",
+  "displayName": "Levity – Antigravity's Black Box, Agents & Quota (agy)",
   "description": "%ext.description%",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "publisher": "Levity",
   "license": "MIT",
   "repository": {
@@ -27,13 +27,23 @@
   },
   "categories": [
     "AI",
-    "Chat"
+    "Chat",
+    "Visualization"
   ],
   "keywords": [
     "agy",
     "antigravity",
     "antigravity cli",
+    "antigravity quota",
     "gemini",
+    "gemini api",
+    "claude",
+    "quota",
+    "usage limit",
+    "rate limit",
+    "429",
+    "token usage",
+    "cost",
     "subagents",
     "multi-agent",
     "agent orchestration",
@@ -41,7 +51,6 @@
     "agent map",
     "agents",
     "swarm",
-    "team",
     "acp",
     "mcp",
     "mcp server",
@@ -49,8 +58,7 @@
     "plugins",
     "coding agent",
     "ai agent",
-    "ai chat",
-    "diff"
+    "ai chat"
   ],
   "main": "./dist/extension.js",
   "l10n": "./l10n",

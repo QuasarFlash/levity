@@ -483,7 +483,7 @@ body { background: var(--lv-bg); overflow: hidden; }
 .receipt-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .receipt-val { text-align: right; min-width: 44px; }
 .receipt-bar { position: relative; height: 6px; border-radius: 3px; background: var(--lv-subtle-2); overflow: hidden; display: flex; }
-.rb-left { background: color-mix(in srgb, var(--lv-ok, #3fb950) 55%, transparent); }
+.rb-before { background: color-mix(in srgb, var(--lv-brand) 55%, transparent); }
 .rb-used { background: var(--lv-warn, #d29922); }
 .rb-share { background: color-mix(in srgb, var(--lv-brand-2) 80%, transparent); border-radius: 3px; }
 .rb-share.main { background: var(--lv-brand); }

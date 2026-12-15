@@ -694,5 +694,6 @@
   "The clipboard is empty. In Gemini, copy the code block of the answer first.": "剪贴板为空。请先在 Gemini 中复制回答的代码块。",
   "The clipboard still holds the package Levity copied. Send it in Gemini, copy the code block of the answer, then click Paste answer again.": "剪贴板中仍是 Levity 复制的包。请在 Gemini 中发送它，复制回答的代码块，然后再次点击“粘贴回答”。",
   "This answer belongs to another Levity package ({0}). Use it anyway?": "此回答属于另一个 Levity 包（{0}）。仍要使用吗？",
-  "Use anyway": "仍然使用"
+  "Use anyway": "仍然使用",
+  "used": "已用"
 }

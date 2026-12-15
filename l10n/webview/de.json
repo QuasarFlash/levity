@@ -694,5 +694,6 @@
   "The clipboard is empty. In Gemini, copy the code block of the answer first.": "Die Zwischenablage ist leer. Kopieren Sie in Gemini zuerst den Codeblock der Antwort.",
   "The clipboard still holds the package Levity copied. Send it in Gemini, copy the code block of the answer, then click Paste answer again.": "In der Zwischenablage liegt noch das Paket, das Levity kopiert hat. Senden Sie es in Gemini, kopieren Sie den Codeblock der Antwort und klicken Sie dann erneut auf „Antwort übernehmen“.",
   "This answer belongs to another Levity package ({0}). Use it anyway?": "Diese Antwort gehört zu einem anderen Levity-Paket ({0}). Trotzdem verwenden?",
-  "Use anyway": "Trotzdem verwenden"
+  "Use anyway": "Trotzdem verwenden",
+  "used": "verbraucht"
 }
