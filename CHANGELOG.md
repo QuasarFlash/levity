@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.2 – 2026-12-15
+
+- **Redesigned Usage & Quota card**: switched the sidebar quota display to **% remaining** (matching the status bar) with full-width fuel-gauge bars, a subtle window time-pace marker, inline refresh, automatic hiding of disabled buckets, and clear dual metadata rows showing **both** reset time and projected exhaustion time without truncation.
+- **Refreshed left sidebar hierarchy & polish**: promoted **Sessions** directly below Usage, unified spacing and section dividers across Dark, Light, and High Contrast themes, added an inline clear button (`×`) to session search, reduced session hover actions to Pin + overflow menu (`⋯`) so titles stay readable, refined Agent Studio sub-groups and button weight, and aligned MCP/plugins/skills rows with calmer toggles.
+
 ## 0.7.1 – 2026-12-14
 
 - **Restored Levity logo in the Activity Bar**: replaced the placeholder feather in `media/activity.svg` with a crisp monochrome vector version of the official Levity logo so it matches the sidebar, tab, and Marketplace icons across light, dark, and high-contrast themes.
