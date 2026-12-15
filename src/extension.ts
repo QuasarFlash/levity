@@ -63,6 +63,8 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand("levity.refresh", () => manager.refreshAll()),
     vscode.commands.registerCommand("levity.login", () => manager.login()),
     vscode.commands.registerCommand("levity.logout", () => manager.logout(false)),
+    vscode.commands.registerCommand("levity.setupGeminiReserve", () => manager.setupGeminiReserve()),
+    vscode.commands.registerCommand("levity.removeGeminiReserve", () => manager.removeGeminiReserve()),
     vscode.commands.registerCommand("levity.openReplay", () => withPanel(manager, (p) => manager.openReplay(p))),
     vscode.commands.registerCommand("levity.previewDemoReplay", () => manager.previewDemoReplay()),
     vscode.commands.registerCommand("levity.openStudio", (focus?: StudioFocus) => manager.openStudio(focus && typeof focus === "object" && "tab" in focus ? focus : undefined)),

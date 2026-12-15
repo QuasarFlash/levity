@@ -93,6 +93,13 @@ Once you see how your agents work, take control: define your own agents and orch
   of your plan (Gemini ↔ Claude) and switches back to your model by itself as soon as its quota is back. Every switch
   shows up as one note in the chat. If agy had already started working, Levity does not repeat your message but tells
   agy to check the files and continue. Off with `levity.quotaFallback: off`.
+- **Gemini reserve** (opt-in, `Levity: Set up Gemini reserve`): when **every** quota of your plan is used up, the
+  chat continues in a second, unchanged `agy acp` process that signs in with **your own Gemini API key**, and moves
+  back to your plan by itself once it has quota again. The chat's mode is restored first and checked – if the reserve
+  doesn't offer it (e.g. `auto`), the chat stays on your plan. Requests in the reserve are billed to your own Google
+  Cloud project (Google AI Pro includes monthly Cloud credits you can claim in AI Studio – set a spending limit there).
+  A rough monthly token count (`levity.geminiReserve.monthlyTokenLimit`) stops the reserve early; it is not a cost cap.
+  The sidebar shows the reserve's state under the account; `Levity: Remove Gemini reserve` deletes the key.
 - **Quota warning** before you send when every quota is used up (or switching is off); new sessions switch to a model
   that still has quota. **Run when quota is back**: Levity keeps the message and sends it automatically after the reset.
 - **Quota forecast** in the sidebar: "At this pace: empty Saturday 06:00".
@@ -128,13 +135,25 @@ Levity was tested with **agy 1.5.27** and checks the folder's structure before u
 
 Levity only **reads** this folder; it never writes to it.
 
+**Gemini reserve:** the reserve process runs with its own home folder inside Levity's VS Code storage, because agy's
+API-key sign-in applies to every agy process of the same home – your normal agy keeps your Google sign-in. To move a
+chat, Levity copies that one session's files (`conversations/<id>.db*`, `implicit/<id>.pb`, `brain/<id>/`) into the
+reserve and resumes it there. agy keeps the original open, so on the way back your normal agy reopens its own copy and
+gets a short summary of what happened in the reserve with your next message. Only sessions your normal agy never
+opened (e.g. a branch created in the reserve) are copied back into `~/.gemini/antigravity-cli`.
+
 **Experimental:** the teamwork and swarm views were only tested briefly and are marked as experimental in the UI.
 
 ## Privacy
 
 - **No telemetry.** Levity collects no usage data and contacts no server of its own.
-- The only network access by Levity itself: when you open **Plugins & MCP servers**, it downloads agy's public
+- Network access by Levity itself: when you open **Plugins & MCP servers**, it downloads agy's public
   plugin catalogs from `www.gstatic.com` (the same files `agy plugin install` uses). Nothing is sent along.
+- **Gemini reserve (only if you set it up):** Levity checks the key once with
+  `GET https://generativelanguage.googleapis.com/v1beta/models` (key in the `x-goog-api-key` header, not in the URL).
+  After that, only the reserve's agy process talks to the Gemini API with your key. The key is stored only in VS Code's
+  secret storage, passed only in the environment of the reserve process (so commands agy runs there can read it) and
+  replaced by `«API key»` in every log and error message. Levity never reads or reuses your Google sign-in.
 - Your prompts go only to agy, which talks to Google's services under your account.
 - **Remote Control** is off until you start it. agy then runs a background service that connects this computer to
   Antigravity Remote Control for your Google account, until you stop it or sign out of your computer.
@@ -164,8 +183,9 @@ npm run check:brain      # after an agy update: does agy's brain folder still lo
 | `levity.accent` | `feather` | Accent colour: feather, ocean, forest, sunset, mono |
 | `levity.quotaReceipts` | `true` | Show a quota receipt after each answer |
 | `levity.answerBudget` | `0` | Warn when one answer uses more than this % of a weekly quota (0 = off) |
-| `levity.quotaFallback` | `auto` | When a model's quota is used up: `auto` continues on another model of your plan, `sameModel` keeps Gemini on Gemini (reserve first, once available), `off` asks first as before |
+| `levity.quotaFallback` | `auto` | When a model's quota is used up: `auto` continues on another model of your plan, `sameModel` keeps Gemini on Gemini (Gemini reserve first, if set up), `off` asks first as before |
 | `levity.fallbackModel` | – | Preferred model to continue with (ID such as `claude-sonnet-5-5`, or its name); empty = first model with quota |
+| `levity.geminiReserve.monthlyTokenLimit` | `2000000` | Rough monthly count of tokens the Gemini reserve may use before Levity stops using it (0 = no limit). A token count, not a cost cap |
 | `levity.watchdog` | `true` | Warn about subagents that loop, stall or burn tokens fast |
 | `levity.highlightAgentChanges` | `true` | Mark lines agy changed in the editor gutter and scrollbar |
 | `levity.fixWithAgy` | `true` | Offer "Fix with agy" as a quick fix on problems |

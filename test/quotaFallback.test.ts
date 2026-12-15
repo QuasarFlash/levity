@@ -82,8 +82,10 @@ test("route: off → blocked; all empty → reserve if ready, else blocked; trie
   assert.equal(route({ ...base, model: m, wish: "gemini-4-neon", groups: usage(0, 0) }).kind, "blocked");
   assert.equal(route({ ...base, reserveReady: true, model: m, wish: "gemini-4-neon", groups: usage(0, 0) }).kind, "reserve");
   assert.equal(route({ ...base, reserveReady: true, model: m, wish: "gemini-4-neon", groups: usage(0, 0), tried: new Set([RESERVE_POT]) }).kind, "blocked");
-  // Claude-Wunsch: die Reserve kann kein Claude
-  assert.equal(route({ ...base, reserveReady: true, model: m, wish: "claude-sonnet-5-5", groups: usage(0, 0) }).kind, "blocked");
+  // Claude-Wunsch, ganzes Abo leer: weiter in der Reserve (mit einem Gemini-Modell) statt anzuhalten
+  assert.equal(route({ ...base, reserveReady: true, model: m, wish: "claude-sonnet-5-5", groups: usage(0, 0) }).kind, "reserve");
+  // … aber nicht, solange das Abo noch eine andere Gruppe hat
+  assert.equal(route({ ...base, reserveReady: true, model: m, wish: "claude-sonnet-5-5", groups: usage(0.5, 0) }).kind, "plan");
   // schon versuchte Gruppe zählt als leer, auch wenn usage sie noch als frei meldet
   const r = route({ ...base, model: m, wish: "gemini-4-neon", groups: usage(0.5, 0.5), tried: new Set(["Gemini Models"]) });
   assert.equal(r.kind === "plan" && r.model, "claude-sonnet-5-5");
@@ -170,7 +172,7 @@ async function harness(opts: { setting?: FallbackSetting; preferred?: string; us
   fs.writeFileSync(control, JSON.stringify(opts.control ?? {}));
   const env = { FAKE_AGY_STORE: path.join(dir, "store"), FAKE_AGY_CONTROL: control, FAKE_AGY_LOG: log };
   Object.assign(process.env, env); // der Kindprozess erbt process.env
-  const conn = new AcpConnection(process.execPath, dir, async () => null, () => {}, { prefixArgs: [FAKE_AGY] });
+  const conn = new AcpConnection(process.execPath, dir, async () => null, () => {}, { prefixArgs: [FAKE_AGY], env: { HOME: dir, USERPROFILE: dir } });
   conns.push(conn);
   await conn.start("test");
   const res = await conn.request<any>("session/new", { cwd: dir, mcpServers: [] });
@@ -209,7 +211,6 @@ async function harness(opts: { setting?: FallbackSetting; preferred?: string; us
     usage: () => groups,
     freshUsage: async () => { h.freshCalls++; h.onFresh?.(); return groups; },
     settings: () => ({ mode: opts.setting ?? "auto", preferred: opts.preferred }),
-    reserveReady: () => false,
     setOption: async (_t, configId, value) => {
       const r = await conn.request<any>("session/set_config_option", { sessionId: h.sessionId, configId, value });
       h.target.configOptions = r.configOptions;

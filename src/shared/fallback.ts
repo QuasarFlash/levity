@@ -73,7 +73,8 @@ export function route(input: RouteInput): Route {
   const pref = input.preferred?.trim().toLowerCase();
   const pick = (pref && candidates.find((o) => o.value.toLowerCase() === pref || o.name.toLowerCase() === pref)) || candidates[0];
   if (pick) return { kind: "plan", model: pick.value, switched: true, group: wishGroup.name };
-  if (reserveOk && geminiWish) return { kind: "reserve", group: wishGroup.name };
+  // Ganzes Abo leer: Gemini-Reserve (bedient nur Gemini-Modelle, auch wenn der Wunsch Claude ist)
+  if (reserveOk) return { kind: "reserve", group: wishGroup.name };
   return { kind: "blocked", group: wishGroup.name };
 }
 

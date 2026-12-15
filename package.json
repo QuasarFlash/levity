@@ -103,6 +103,16 @@
         "category": "Levity"
       },
       {
+        "command": "levity.setupGeminiReserve",
+        "title": "%cmd.setupGeminiReserve%",
+        "category": "Levity"
+      },
+      {
+        "command": "levity.removeGeminiReserve",
+        "title": "%cmd.removeGeminiReserve%",
+        "category": "Levity"
+      },
+      {
         "command": "levity.switchAccount",
         "title": "%cmd.switchAccount%",
         "category": "Levity"
@@ -435,6 +445,12 @@
           "type": "string",
           "default": "",
           "markdownDescription": "%cfg.fallbackModel%"
+        },
+        "levity.geminiReserve.monthlyTokenLimit": {
+          "type": "number",
+          "default": 2000000,
+          "minimum": 0,
+          "markdownDescription": "%cfg.geminiReserve.monthlyTokenLimit%"
         },
         "levity.answerBudget": {
           "type": "number",

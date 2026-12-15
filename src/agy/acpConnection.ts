@@ -24,6 +24,10 @@ const MAX_BUFFER_CHARS = 16 * 1024 * 1024;
 export interface AcpConnectionOptions {
   /** Argumente vor "acp" (z. B. ein Node-Skript, wenn agyPath = process.execPath; für Tests). */
   prefixArgs?: string[];
+  /** Zusätzliche Umgebungsvariablen nur für diesen Prozess (Gemini-Reserve: eigenes HOME, API-Schlüssel). */
+  env?: Record<string, string>;
+  /** Schritt nach `initialize` (z. B. `authenticate`); erst danach gilt die Verbindung als bereit. */
+  afterInit?: (conn: AcpConnection) => Promise<void>;
 }
 
 export class AcpError extends Error {
@@ -75,7 +79,7 @@ export class AcpConnection extends EventEmitter {
     this.log(`[acp] spawn ${this.agyPath} acp (cwd=${this.cwd ?? "-"})`);
     const child = spawn(this.agyPath, [...(this.options.prefixArgs ?? []), "acp"], {
       cwd: this.cwd,
-      env: { ...process.env, AGY_CLI_DISABLE_AUTO_UPDATE: process.env.AGY_CLI_DISABLE_AUTO_UPDATE ?? "true" },
+      env: { ...process.env, AGY_CLI_DISABLE_AUTO_UPDATE: process.env.AGY_CLI_DISABLE_AUTO_UPDATE ?? "true", ...this.options.env },
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
     });
@@ -108,12 +112,22 @@ export class AcpConnection extends EventEmitter {
       this.emit("exit", code);
     });
 
-    this.initResult = await this.request<AcpInitResult>("initialize", {
+    const init = await this.request<AcpInitResult>("initialize", {
       protocolVersion: 1,
       clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
       clientInfo: { name: "levity", title: "Levity", version: clientVersion },
     }, 60_000);
-    return this.initResult;
+    if (this.options.afterInit) {
+      try {
+        await this.options.afterInit(this);
+      } catch (e) {
+        if (this.child === child) this.dispose();
+        throw e;
+      }
+    }
+    if (this.child !== child) throw new AcpError("agy exited during start");
+    this.initResult = init;
+    return init;
   }
 
   request<T = unknown>(method: string, params: unknown, timeoutMs?: number): Promise<T> {

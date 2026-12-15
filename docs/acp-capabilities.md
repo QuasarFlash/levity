@@ -92,3 +92,22 @@ Reserve-Prozess mit eigenem HOME (im globalStorage der Erweiterung); Hinweg wie 
 und bekommt vor der nächsten Nachricht eine Übergabe-Notiz aus dem Reserve-Transkript
 (`brain/<id>/.system_generated/logs/transcript.jsonl`: Nutzerfragen, Antworten, geänderte Dateien, gekürzt).
 Für jeden neuen Hinweg den Reserve-Prozess neu starten (er hält die alte Kopie sonst ebenfalls offen).
+
+## Umsetzung Stufe 2 – Gegenprobe mit echtem agy 1.5.27 (2026-12-15)
+Umgesetzt wie oben vorgeschlagen (`src/features/geminiReserve.ts`); die Übergabe-Notiz entsteht aus den
+ACP-Ereignissen der Reserve (`ReserveJournal`), nicht aus internen Dateien. Gegenprobe der echten Klasse mit
+echtem agy und Test-Schlüssel (Wegwerf-Skript, Sitzung danach gelöscht):
+
+| Schritt | Ergebnis |
+|---|---|
+| Hinweg (close im Abo, kopieren, resume, Modus → Modell → Denkstufe) | ok, ~0,6 s; Modus `accept-edits` gesetzt und bestätigt |
+| Prompt in der Reserve | ok, ~9 600 Eingabe-Tokens (Gemini 4 Neon) |
+| Rückweg (load im Abo, Modus wiederherstellen) | ok, `accept-edits` wieder aktiv, Modellliste des Abos |
+| Übergabe-Notiz | ok, agy im Abo nennt das Ergebnis aus der Reserve |
+| Modus `auto` | Umzug abgebrochen, Chat wieder im Abo bedienbar |
+| Echtes HOME danach | Google-Anmeldung unverändert (Abo-Modelle inkl. Claude), `settings.json` byte-gleich |
+| Schlüssel | in keiner Logzeile |
+
+Nachtrag: Mit Gemini 4 Neon bietet die Reserve alle vier Denkstufen (low … xhigh); die Einschränkung auf
+low/high galt für Gemini 3.8 Flash. Die Modellliste der Reserve unterscheidet sich von der des Abos
+(z. B. `gemini-3.8-flash`, `gemini-3.1-pro`, keine Orchestrator-Modelle).

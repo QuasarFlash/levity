@@ -374,7 +374,7 @@ export type HostToChat =
   | { type: "watchAlert"; alert: WatchAlert }
   | { type: "quotaWait"; wait: QuotaWait | null }
   /** Levity weicht bei leerem Kontingent selbst aus (dann keine Limit-Karte vor dem Senden). */
-  | { type: "autoFallback"; available: boolean }
+  | { type: "autoFallback"; available: boolean; reserve?: ReserveState; inReserve?: boolean }
   | { type: "budgetHit"; used: number; budget: number }
   | { type: "supportBanner"; reason: "subagents" | "watchdog" | "replay"; count?: number }
   | { type: "sendPrompt"; text: string; mentions?: Mention[] } // wie vom Nutzer abgeschickt (z. B. „Mit agy beheben“)
@@ -441,7 +441,7 @@ export type ChatToHost =
   | { type: "runCommand"; command: LevityCommandId };
 
 /** Befehle, die das Slash-Menü im Host auslösen darf. */
-export type LevityCommandId = "levity.newSession" | "levity.manageMcp" | "levity.openCatalog" | "levity.whatsNew" | "levity.login" | "levity.refresh" | "levity.openSettings" | "levity.showUsage" | "levity.switchAccount";
+export type LevityCommandId = "levity.setupGeminiReserve" | "levity.newSession" | "levity.manageMcp" | "levity.openCatalog" | "levity.whatsNew" | "levity.login" | "levity.refresh" | "levity.openSettings" | "levity.showUsage" | "levity.switchAccount";
 
 // ---------- Sidebar-Webview ----------
 
@@ -513,6 +513,23 @@ export interface AccountInfo {
   signedIn: boolean;
   method?: string; // Name des Anmeldewegs, z. B. "Log in with Google"
   canLogout: boolean;
+  reserve?: ReserveInfo;
+}
+
+/** Gemini-Reserve: none = nicht eingerichtet, ready = nutzbar, paused = vorübergehend nicht (Fehler, Grenze). */
+export type ReserveState = "none" | "ready" | "paused";
+
+/** Gemini-Reserve (eigener API-Schlüssel) für den Kontobereich der Seitenleiste. */
+export interface ReserveInfo {
+  state: ReserveState;
+  /** Chats, die gerade in der Reserve laufen. */
+  chats: number;
+  /** Grund einer Pause. */
+  paused?: "error" | "key" | "limit";
+  pausedUntil?: string;
+  /** Grobe Token-Zählung dieses Monats und die eingestellte Grenze (0 = aus). */
+  tokens: number;
+  limit: number;
 }
 
 // ---------- Werkzeuge: MCP-Server, Plugins, Zeitpläne ----------
@@ -633,6 +650,7 @@ export type SidebarToHost =
   | { type: "cancelLogin" }
   | { type: "loginTerminal" }
   | { type: "logout"; switchAccount?: boolean }
+  | { type: "reserve"; action: "setup" | "remove" }
   | { type: "openUrl"; url: string }
   | { type: "cancelSetupJob" }
   | { type: "installTerminal" }

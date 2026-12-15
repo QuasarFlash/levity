@@ -646,3 +646,9 @@ button.sub-head:focus-visible { outline: 2px solid var(--lv-accent); outline-off
   text-decoration: underline; text-decoration-color: transparent;
 }
 .ag-step-link:hover { text-decoration-color: currentColor; }
+
+/* Gemini-Reserve: Chat läuft auf dem eigenen API-Schlüssel */
+.reserve-bar { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; padding: 5px 10px; border-radius: var(--lv-radius);
+  font-size: 11.5px; border: 1px solid color-mix(in srgb, var(--lv-brand) 35%, transparent);
+  background: color-mix(in srgb, var(--lv-brand) 8%, transparent); }
+.reserve-bar > svg { color: var(--lv-brand); flex: none; }

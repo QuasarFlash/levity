@@ -38,6 +38,9 @@ export interface ChatState {
   quota?: UsageGroup[];
   /** Host weicht bei leerem Kontingent selbst aus → keine Limit-Karte vor dem Senden. */
   autoFallback?: boolean;
+  /** Gemini-Reserve: eingerichtet/nutzbar? Läuft dieser Chat gerade dort? */
+  reserve?: "none" | "ready" | "paused";
+  inReserve?: boolean;
   prompts: SavedPrompt[];
   swarm: SwarmState | null;
   agentSupport?: AgentSupport;
@@ -178,7 +181,7 @@ function hostReducer(state: ChatState, msg: HostToChat, now: number): ChatState 
     case "quota":
       return { ...state, quota: msg.groups };
     case "autoFallback":
-      return { ...state, autoFallback: msg.available };
+      return { ...state, autoFallback: msg.available, reserve: msg.reserve, inReserve: !!msg.inReserve };
     case "quotaCard": {
       // die zuletzt angelegte Ladekarte füllen, sonst eine neue anhängen
       const card: Item = { kind: "quota", id: nid(), groups: msg.groups, error: msg.error };

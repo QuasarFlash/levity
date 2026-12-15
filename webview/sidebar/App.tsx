@@ -421,6 +421,7 @@ function Account({ state }: { state: SidebarState }) {
       </div>
       {elig}
       {state.remote && <Remote r={state.remote} />}
+      {acc.reserve && <Reserve r={acc.reserve} />}
       {state.usageError && !state.eligibility && (
         <div className="sb-card warn sb-small">
           <div>{state.usageError}</div>
@@ -474,6 +475,32 @@ function Remote({ r }: { r: NonNullable<SidebarState["remote"]> }) {
       <button type="button" className={`lv-btn ${on ? "" : "secondary"}`} disabled={r.busy} onClick={() => send({ type: "remoteControl", action: on ? "stop" : "start" })}>
         {on ? t("Stop") : t("Start")}
       </button>
+    </div>
+  );
+}
+
+/** Gemini-Reserve: eigener API-Schlüssel, wenn das ganze Abo leer ist. */
+function Reserve({ r }: { r: NonNullable<SidebarState["account"]["reserve"]> }) {
+  const fmt = (n: number) => n >= 1_000_000 ? `${(n / 1_000_000).toFixed(n >= 10_000_000 ? 0 : 1)} M` : n >= 1_000 ? `${Math.round(n / 1_000)} k` : String(n);
+  const usage = r.limit ? t("{0} of {1} tokens this month (rough count)").replace("{0}", fmt(r.tokens)).replace("{1}", fmt(r.limit))
+    : t("{0} tokens this month (rough count)").replace("{0}", fmt(r.tokens));
+  const sub = r.state === "none" ? t("Keep going with your own Gemini API key when every quota is used up")
+    : r.paused === "key" ? t("Google rejected the API key – set it up again")
+    : r.paused === "limit" ? t("Monthly token limit reached")
+    : r.paused === "error" ? `${t("Paused after an error until")} ${r.pausedUntil ? formatReset(r.pausedUntil) : ""}`
+    : r.chats ? `${t("Active in {0} chats").replace("{0}", String(r.chats))} · ${usage}`
+    : `${t("Ready")} · ${usage}`;
+  const on = r.state === "ready";
+  return (
+    <div className={`sb-remote ${on && r.chats ? "on" : ""}`} title={t("Used only when every quota of your plan is used up. Billed to your own Google Cloud project; set a spending limit in AI Studio.")}>
+      <span className="sb-remote-icon"><Icon name="bolt" size={12} /></span>
+      <div className="sb-who-text">
+        <span className="sb-remote-name">{t("Gemini reserve")}{on && r.chats > 0 && <span className="lv-dot ok" />}</span>
+        <span className={`sb-who-sub ${r.paused === "key" ? "sb-err" : ""}`}>{sub}</span>
+      </div>
+      {r.state === "none" || r.paused === "key"
+        ? <button type="button" className="lv-btn secondary" onClick={() => send({ type: "reserve", action: "setup" })}>{t("Set up")}</button>
+        : <button type="button" className="lv-btn" title={t("Remove the Gemini reserve and its API key")} onClick={() => send({ type: "reserve", action: "remove" })}>{t("Remove")}</button>}
     </div>
   );
 }

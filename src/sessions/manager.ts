@@ -45,6 +45,17 @@ import { TurnMeter } from "../features/turnMeter";
 import { QuotaQueue } from "../features/quotaQueue";
 import { QuotaFallback, type FallbackHint } from "../features/quotaFallback";
 import { CONTINUE_PROMPT, fallbackSetting } from "../shared/fallback";
+import { GeminiReserve, ReserveAbort } from "../features/geminiReserve";
+import { addTokens, isKeyRejected, mergeReserveConfig, ReserveJournal, tokensThisMonth, type MonthlyTokens } from "../shared/reserve";
+import { checkGeminiKey } from "../agy/keyCheck";
+import type { ReserveInfo, ReserveState } from "../shared/protocol";
+
+const RESERVE_KEY_SECRET = "levity.geminiReserveKey";
+const RESERVE_TOKENS_KEY = "levity.geminiReserveTokens";
+const RESERVE_HANDOVER_KEY = "levity.geminiReserveHandovers";
+const AI_STUDIO_URL = "https://aistudio.google.com/apikey";
+const modelOptOf = (opts: ConfigOption[]) => opts.find((o) => o.id === "model" || o.category === "model");
+const optOf = (opts: ConfigOption[], id: string) => opts.find((o) => o.id === id || o.category === id);
 import { Watchdog } from "../agents/watchdog";
 import { AgentMarks, fixPrompt } from "../editor/agentMarks";
 import type { RecordedChange } from "../editor/changes";
@@ -118,6 +129,17 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
   private readonly meter: TurnMeter;
   private readonly quotaQueue: QuotaQueue;
   private readonly fallback: QuotaFallback;
+  /** Gemini-Reserve: zweiter agy-Prozess mit eigenem HOME und dem API-Schlüssel des Nutzers (Stufe 2). */
+  private readonly reserve: GeminiReserve;
+  private reserveKeySet = false;
+  /** Chats, die gerade in der Reserve laufen (mit der Modellliste des Abos und einem Protokoll für die Übergabe). */
+  private reservePanels = new Map<ChatPanel, { aboConfig: ConfigOption[]; journal: ReserveJournal }>();
+  /** Übergabe-Notiz, die der nächsten Nachricht im Abo vorangestellt wird. */
+  private pendingHandover = new Map<ChatPanel, string>();
+  /** Sitzungen, die der laufende Abo-Prozess geöffnet hat (deren Dateien hält er offen). */
+  private mainOpened = new Set<string>();
+  /** Sitzungen, deren Wiedergabe beim Umzug nicht noch einmal im Chat erscheinen soll. */
+  private muted = new Set<string>();
   private watchdogs = new Map<string, Watchdog>();
   readonly marks: AgentMarks;
   private readonly promptsService: PromptLibraryService;
@@ -156,18 +178,46 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
         const cfg = vscode.workspace.getConfiguration("levity");
         return { mode: fallbackSetting(cfg.get("quotaFallback")), preferred: cfg.get<string>("fallbackModel") || undefined };
       },
-      reserveReady: () => false,
+      reserve: {
+        ready: () => this.reserveReady(),
+        active: (t) => this.reservePanels.has(t as ChatPanel),
+        canLeave: (t) => { const id = (t as ChatPanel).sessionId; return !id || !this.reserve.runningSubagents(id); },
+        enter: (t) => this.enterReserve(t as ChatPanel),
+        leave: (t) => this.leaveReserve(t as ChatPanel),
+        failed: (_t, msg) => this.reserveFailed(msg),
+      },
       setOption: async (target, configId, value) => {
         const panel = target as ChatPanel;
         if (!panel.sessionId) return undefined;
-        const conn = await this.connection();
+        const conn = await this.sessionConn(panel);
         const r = await conn.request<any>("session/set_config_option", { sessionId: panel.sessionId, configId, value }, 30_000);
-        if (r?.configOptions) panel.onUpdate({ sessionUpdate: "config_option_update", configOptions: r.configOptions });
+        if (r?.configOptions) panel.onUpdate({ sessionUpdate: "config_option_update", configOptions: this.forPanel(panel, r.configOptions) });
         return r?.configOptions;
       },
       hint: (target, h) => (target as ChatPanel).post({ type: "hint", message: fallbackHintText(h) }),
       log: (line) => this.output.info(line),
     });
+    this.reserve = new GeminiReserve({
+      agy: () => (this.agy ? { path: this.agy.path } : undefined),
+      realHome: os.homedir(),
+      reserveHome: path.join(context.globalStorageUri.fsPath, "gemini-reserve-home"),
+      cwd: () => this.workspaceCwd,
+      key: () => Promise.resolve(context.secrets.get(RESERVE_KEY_SECRET)),
+      clientVersion: String(context.extension.packageJSON.version ?? "0.0.0"),
+      onClientRequest: (method, params) => this.onClientRequest(method, params),
+      onNotification: (method, params) => this.onNotification(method, params),
+      onExit: () => this.onReserveExit(),
+      log: (line) => this.output.debug(line),
+    });
+    void Promise.resolve(context.secrets.get(RESERVE_KEY_SECRET)).then((k) => {
+      this.reserveKeySet = !!k;
+      this.changed.fire();
+      this.pushFallbackAll();
+    }, () => undefined);
+    context.subscriptions.push(context.secrets.onDidChange((e) => {
+      if (e.key !== RESERVE_KEY_SECRET) return;
+      void Promise.resolve(context.secrets.get(RESERVE_KEY_SECRET)).then((k) => { this.reserveKeySet = !!k; this.changed.fire(); this.pushFallbackAll(); });
+    }));
     this.marks = new AgentMarks(context.extensionUri);
     this.promptsService = new PromptLibraryService(context, (list) => {
       for (const p of this.panels) p.post({ type: "prompts", list });
@@ -210,7 +260,10 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
     this.studioDirty = studioDirty;
     this.editorCtx.onDidChange((ctx) => { for (const p of this.panels) p.post({ type: "editorContext", ctx }); });
     context.subscriptions.push(vscode.workspace.onDidChangeConfiguration((e) => {
-      if (e.affectsConfiguration("levity.quotaFallback") || e.affectsConfiguration("levity.fallbackModel")) this.pushFallbackAll();
+      if (e.affectsConfiguration("levity.quotaFallback") || e.affectsConfiguration("levity.fallbackModel") || e.affectsConfiguration("levity.geminiReserve")) {
+        this.pushFallbackAll();
+        this.changed.fire();
+      }
       if (!e.affectsConfiguration("levity.accent")) return;
       const theme = { type: "theme" as const, ...this.accent() };
       for (const p of this.panels) p.post(theme);
@@ -355,18 +408,27 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
 
   /** 1-Klick-Neuverbindung nach agy-Prozessabbruch (inkl. Wiederanbinden offener Sitzungen). */
   async reconnect(panel: ChatPanel): Promise<void> {
+    if (this.reservePanels.has(panel)) {
+      // Chat läuft in der Reserve: nur deren Prozess neu starten; die Sitzung wird vor der nächsten Nachricht neu geladen
+      this.reserve.stop();
+      panel.lastError = false;
+      panel.post({ type: "hint", message: tr("Reconnected to agy.") });
+      this.changed.fire();
+      return;
+    }
     this.conn?.dispose();
     this.conn = undefined;
     try {
       const conn = await this.connection();
       // Offene Sitzungen im frisch gestarteten agy-Prozess wieder laden, damit „Retry“ sofort funktioniert
       for (const p of this.panels) {
-        if (!p.sessionId || p.isClosed) continue;
+        if (!p.sessionId || p.isClosed || this.reservePanels.has(p)) continue;
         try {
           const remote = this.remoteSessions.find((s) => s.sessionId === p.sessionId);
           const cwd = remote?.cwd ? remote.cwd.replace(/^\/([A-Za-z]:)/, "$1") : (this.workspaceCwd ?? process.cwd());
           const res = await conn.request<any>("session/load", { sessionId: p.sessionId, cwd, mcpServers: [] }, 60_000);
           p.attachSession(p.sessionId, res?.configOptions ?? p.configOptions);
+          this.mainOpened.add(p.sessionId);
           if (!this.fallback.wish(p)) this.fallback.remember(p, p.configOptions);
           p.post({ type: "replayDone" });
         } catch (err) {
@@ -400,6 +462,8 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
     this.quotaQueue.dispose();
     this.marks.dispose();
     for (const w of this.watchers.values()) w.dispose();
+    for (const [p, rs] of this.reservePanels) if (p.sessionId && this.mainOpened.has(p.sessionId)) void this.storeHandover(p.sessionId, rs.journal);
+    this.reserve.stop();
     this.conn?.dispose();
     this.changed.dispose();
     this.agentsChanged.dispose();
@@ -468,7 +532,9 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
       );
       conn.on("notification", (method: string, params: any) => this.onNotification(method, params));
       conn.on("exit", () => {
+        if (this.conn === conn) this.mainOpened.clear();
         for (const p of this.panels) {
+          if (this.reservePanels.has(p)) continue; // läuft im Reserve-Prozess weiter
           if (p.busy) { p.busy = false; p.post({ type: "turnEnd", stopReason: "error" }); }
           p.cancelPendingPermissions();
         }
@@ -483,8 +549,17 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
   private onNotification(method: string, params: any): void {
     if (method !== "session/update") return;
     const panel = this.bySession.get(params?.sessionId);
-    const update = params?.update;
+    let update = params?.update;
     if (!update) return;
+    // Beim Umzug lädt agy den Verlauf erneut – der steht schon im Chat, nicht doppelt zeigen
+    if (this.muted.has(params.sessionId) && !["config_option_update", "current_mode_update", "available_commands_update", "usage_update"].includes(update.sessionUpdate)) return;
+    const rs = panel && this.reservePanels.get(panel);
+    if (rs) {
+      if (update.sessionUpdate === "config_option_update" && Array.isArray(update.configOptions)) {
+        update = { ...update, configOptions: mergeReserveConfig(rs.aboConfig, update.configOptions) };
+      }
+      if (panel!.busy) rs.journal.observe(update);
+    }
     if (update.sessionUpdate === "session_info_update" && update.title) {
       const custom = this.customTitle(params.sessionId);
       if (panel) panel.setTitle(custom ?? update.title);
@@ -757,6 +832,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
       if (auto) configOptions = auto.configOptions;
       if (panel.isClosed) return panel;
       this.bySession.set(res.sessionId, panel);
+      this.mainOpened.add(res.sessionId);
       panel.attachSession(res.sessionId, configOptions);
       // Automatisch gewechselt: das ursprüngliche Modell bleibt der Wunsch (Rückkehr, sobald Kontingent da ist)
       this.fallback.remember(panel, this.fallbackMode() === "off" ? configOptions : wished);
@@ -824,8 +900,15 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
         return;
       }
       panel.attachSession(sessionId, res?.configOptions ?? []);
+      this.mainOpened.add(sessionId);
       this.fallback.remember(panel, panel.configOptions);
       this.pushFallback(panel);
+      // Teil des Chats lief zuletzt in der Reserve: Zusammenfassung mit der nächsten Nachricht weitergeben
+      const note = this.context.globalState.get<Record<string, string>>(RESERVE_HANDOVER_KEY, {})[sessionId];
+      if (note) {
+        this.pendingHandover.set(panel, note);
+        panel.post({ type: "hint", message: tr("Part of this chat ran in the Gemini reserve. Levity passes a summary of it to agy with your next message.") });
+      }
       panel.post({ type: "replayDone" });
       this.startWatcher(panel);
       this.changed.fire();
@@ -846,8 +929,9 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
       void vscode.window.showInformationMessage(tr("Wait until the current answer is finished, then branch the session."));
       return;
     }
+    const rs = this.reservePanels.get(panel);
     try {
-      const conn = await this.connection();
+      const conn = await this.sessionConn(panel);
       if (!conn.initialized?.agentCapabilities?.sessionCapabilities?.fork) {
         void vscode.window.showWarningMessage(tr("This agy version cannot branch sessions."));
         return;
@@ -860,7 +944,8 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
       titles[id] = title;
       await this.context.globalState.update(TITLES_KEY, titles);
       this.output.info(`forked ${panel.sessionId} → ${id}`);
-      await this.openSession(id, title);
+      if (rs) await this.openReserveFork(panel, rs, id, title);
+      else await this.openSession(id, title);
       if (promptText) this.bySession.get(id)?.insertText(promptText);
       void this.refreshSessions();
     } catch (e) {
@@ -908,6 +993,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
     this.watchers.get(panel.sessionId)?.poke();
     this.changed.fire();
     let ok = false;
+    let fromReserve = false; // Fehler der Reserve markieren nie den Google-Login als abgelaufen
     // Die Änderungskarte muss VOR turnEnd ankommen: Mit turnEnd schickt der Chat sofort
     // die nächste Nachricht aus der Warteschlange ab, sonst landet die Karte darunter.
     let changesShown = false;
@@ -917,20 +1003,30 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
       try { panel.endTurn(); } catch (e) { this.output.warn(`changes: ${errorText(e)}`); }
     };
     try {
-      const conn = await this.connection();
+      await this.connection(); // Abo-Prozess bereit (auch Reserve-Chats brauchen ihn für den Rückweg)
       const blocks = promptBlocks(text, mentions, extras, this.editorCtx.current);
       // Leeres Kontingent: ohne Rückfrage auf einen anderen Topf ausweichen (src/features/quotaFallback.ts)
       const attempt = await this.fallback.run(panel, async (continuation) => {
         panel.activity.reset();
+        const rs = this.reservePanels.get(panel);
         try {
-          const prompt = continuation ? [{ type: "text", text: CONTINUE_PROMPT }] : blocks;
-          const result = await conn.request<any>("session/prompt", { sessionId, prompt });
+          const c = await this.sessionConn(panel);
+          let prompt: unknown[] = continuation ? [{ type: "text", text: CONTINUE_PROMPT }] : blocks;
+          const handover = rs ? undefined : this.pendingHandover.get(panel);
+          if (handover) prompt = [{ type: "text", text: handover }, ...prompt];
+          if (rs) { rs.journal.user(continuation ? "(continue after an interruption)" : text); this.reserve.setBusy(sessionId, true); }
+          const result = await c.request<any>("session/prompt", { sessionId, prompt });
+          if (handover) { this.pendingHandover.delete(panel); void this.forgetHandover(sessionId); }
+          if (rs) this.countReserveTokens(result?.usage);
           return { result, errorText: result?.stopReason === "cancelled" ? undefined : panel.activity.errorText, started: panel.activity.started };
         } catch (error) {
           return { error, started: panel.activity.started };
+        } finally {
+          if (rs) this.reserve.setBusy(sessionId, false);
         }
       }, () => panel.cancelRequested || panel.isClosed || panel.turnSeq !== turn);
       if (panel.turnSeq !== turn) return false; // durch Cancel-Timeout bereits abgeschlossen & neuer Turn läuft
+      fromReserve = !!attempt.reserve;
       if (attempt.skipped) {
         showChanges();
         panel.post({ type: "turnEnd", stopReason: "cancelled" });
@@ -951,9 +1047,9 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
       }
     } catch (e) {
       if (panel.turnSeq !== turn) return false;
-      this.noteAuthError(e);
+      if (!fromReserve) this.noteAuthError(e);
       panel.lastError = true;
-      panel.post({ type: "error", message: errorText(e) });
+      panel.post({ type: "error", message: this.reserve.redact(errorText(e)) });
       showChanges();
       panel.post({ type: "turnEnd", stopReason: "error" });
     } finally {
@@ -975,9 +1071,10 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
 
   cancel(panel: ChatPanel): void {
     if (panel.busy) panel.cancelRequested = true;
-    if (!panel.sessionId || !this.conn) return;
+    const conn = this.reservePanels.has(panel) ? this.reserve.current : this.conn;
+    if (!panel.sessionId || !conn) return;
     panel.cancelPendingPermissions();
-    this.conn.notify("session/cancel", { sessionId: panel.sessionId });
+    conn.notify("session/cancel", { sessionId: panel.sessionId });
     // Sicherheits-Timeout: bleibt session/prompt nach cancel hängen, busy nach 5 s freigeben
     const turn = panel.turnSeq;
     if (!this.cancelTimers.has(panel) && panel.busy) {
@@ -998,13 +1095,23 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
   async setConfig(panel: ChatPanel, configId: string, value: string): Promise<void> {
     if (!panel.sessionId) return;
     try {
-      const conn = await this.connection();
+      const rs = this.reservePanels.get(panel);
+      const isModel = configId === "model" || configId === modelOptOf(panel.configOptions)?.id;
+      if (rs && isModel && !(this.reserve.models ?? []).includes(value)) {
+        // Im Chat steht die Modellliste des Abos; die Reserve kann dieses Modell nicht → neuer Wunsch, Wechsel sobald möglich
+        this.fallback.userChose(panel, configId, value, panel.configOptions);
+        const name = modelOptOf(panel.configOptions)?.options.find((o) => o.value === value)?.name ?? value;
+        panel.post({ type: "hint", message: tr("{0} is not available in the Gemini reserve – Levity switches to it as soon as your plan has quota again.", name) });
+        this.pushFallback(panel);
+        return;
+      }
+      const conn = await this.sessionConn(panel);
       const r = await conn.request<any>("session/set_config_option", { sessionId: panel.sessionId, configId, value }, 30_000);
-      if (r?.configOptions) panel.onUpdate({ sessionUpdate: "config_option_update", configOptions: r.configOptions });
+      if (r?.configOptions) panel.onUpdate({ sessionUpdate: "config_option_update", configOptions: this.forPanel(panel, r.configOptions) });
       this.fallback.userChose(panel, configId, value, panel.configOptions);
       this.pushFallback(panel);
     } catch (e) {
-      panel.post({ type: "error", message: errorText(e) });
+      panel.post({ type: "error", message: this.reserve.redact(errorText(e)) });
     }
   }
 
@@ -1014,10 +1121,276 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
 
   /** Der Webview melden, ob Levity in diesem Chat selbst ausweichen kann (dann keine Limit-Karte). */
   private pushFallback(panel: ChatPanel): void {
-    if (!panel.isClosed) panel.post({ type: "autoFallback", available: this.fallback.canFallback(panel) });
+    if (!panel.isClosed) {
+      panel.post({ type: "autoFallback", available: this.fallback.canFallback(panel), reserve: this.reserveState(), inReserve: this.reservePanels.has(panel) });
+    }
   }
 
   private pushFallbackAll(): void { for (const p of this.panels) this.pushFallback(p); }
+
+  // ---------------- Gemini-Reserve (Stufe 2) ----------------
+
+  /** Verbindung des Prozesses, in dem dieser Chat gerade läuft (Reserve-Chats nach einem Prozessende neu laden). */
+  private async sessionConn(panel: ChatPanel): Promise<AcpConnection> {
+    const rs = this.reservePanels.get(panel);
+    if (!rs) return this.connection();
+    const conn = await this.reserve.connection();
+    const id = panel.sessionId;
+    if (id && !this.reserve.hasSession(id)) {
+      this.muted.add(id);
+      try {
+        const opts = await this.reserve.reload({
+          sessionId: id, cwd: this.sessionCwd(id),
+          mode: optOf(panel.configOptions, "mode")?.currentValue,
+          wishModel: modelOptOf(panel.configOptions)?.currentValue,
+          wishThought: optOf(panel.configOptions, "thought_level")?.currentValue,
+          preferred: vscode.workspace.getConfiguration("levity").get<string>("fallbackModel") || undefined,
+        });
+        if (opts.length) panel.onUpdate({ sessionUpdate: "config_option_update", configOptions: mergeReserveConfig(rs.aboConfig, opts) });
+      } catch (e) {
+        // Nicht wieder ladbar (z. B. Modus fehlt): zurück ins Abo, damit der Chat bedienbar bleibt
+        this.output.warn(`[reserve] reload failed: ${this.reserve.redact(errorText(e))}`);
+        await this.leaveReserve(panel);
+        throw e;
+      } finally {
+        this.muted.delete(id);
+      }
+    }
+    return conn;
+  }
+
+  /** configOptions für die Anzeige: in der Reserve mit der Modellliste des Abos. */
+  private forPanel(panel: ChatPanel, opts: ConfigOption[]): ConfigOption[] {
+    const rs = this.reservePanels.get(panel);
+    return rs ? mergeReserveConfig(rs.aboConfig, opts) : opts;
+  }
+
+  private sessionCwd(sessionId: string): string {
+    const remote = this.remoteSessions.find((s) => s.sessionId === sessionId);
+    return remote?.cwd ? remote.cwd.replace(/^\/([A-Za-z]:)/, "$1") : (this.workspaceCwd ?? process.cwd());
+  }
+
+  private reserveLimit(): number {
+    const v = vscode.workspace.getConfiguration("levity").get<number>("geminiReserve.monthlyTokenLimit", 2_000_000);
+    return typeof v === "number" && v > 0 ? v : 0;
+  }
+
+  private reserveTokens(): number {
+    return tokensThisMonth(this.context.globalState.get<MonthlyTokens>(RESERVE_TOKENS_KEY));
+  }
+
+  private countReserveTokens(usage: { totalTokens?: number; inputTokens?: number; outputTokens?: number } | undefined): void {
+    const n = usage?.totalTokens ?? ((usage?.inputTokens ?? 0) + (usage?.outputTokens ?? 0));
+    if (!n) return;
+    const limit = this.reserveLimit();
+    const before = this.reserveTokens();
+    void this.context.globalState.update(RESERVE_TOKENS_KEY, addTokens(this.context.globalState.get<MonthlyTokens>(RESERVE_TOKENS_KEY), n));
+    if (limit && before < limit && before + n >= limit) {
+      void vscode.window.showWarningMessage(tr("The Gemini reserve reached this month's token limit ({0}). Levity stops using it until next month or until you raise levity.geminiReserve.monthlyTokenLimit.", limit.toLocaleString()));
+    }
+    this.changed.fire();
+  }
+
+  /** Reserve gerade nutzbar? (eingerichtet, agy da, keine Pause, Monatsgrenze nicht erreicht) */
+  private reserveReady(): boolean {
+    if (!this.reserveKeySet || !this.agy || this.reserve.paused()) return false;
+    const limit = this.reserveLimit();
+    return !limit || this.reserveTokens() < limit;
+  }
+
+  private reserveState(): ReserveState {
+    if (!this.reserveKeySet) return "none";
+    return this.reserveReady() ? "ready" : "paused";
+  }
+
+  private reserveInfo(): ReserveInfo {
+    const limit = this.reserveLimit();
+    const tokens = this.reserveTokens();
+    const pause = this.reserve.paused();
+    const paused = pause ?? (limit && tokens >= limit ? "limit" : undefined);
+    return {
+      state: this.reserveState(), chats: this.reservePanels.size, tokens, limit, paused,
+      pausedUntil: pause ? new Date(this.reserve.pausedUntilMs).toISOString() : undefined,
+    };
+  }
+
+  /** Fehler in der Reserve: pausieren (abgelehnter Schlüssel → Hinweis in der Seitenleiste). Nie den Google-Login antasten. */
+  private reserveFailed(message: string): void {
+    const rejected = isKeyRejected(message);
+    this.reserve.pause(rejected ? "key" : "error");
+    this.output.warn(`[reserve] paused after error: ${this.reserve.redact(message).slice(0, 300)}`);
+    this.changed.fire();
+    this.pushFallbackAll();
+  }
+
+  /** Abo → Reserve. Modus zuerst, sonst Abbruch (Chat bleibt im Abo-Prozess). */
+  private async enterReserve(panel: ChatPanel): Promise<boolean> {
+    const id = panel.sessionId;
+    if (!id) return false;
+    const aboConfig = panel.configOptions;
+    const mode = optOf(aboConfig, "mode")?.currentValue;
+    const wish = this.fallback.wish(panel);
+    this.muted.add(id);
+    try {
+      const main = await this.connection();
+      const opts = await this.reserve.enter({
+        sessionId: id, cwd: this.sessionCwd(id), mode, main,
+        wishModel: wish?.model ?? modelOptOf(aboConfig)?.currentValue,
+        wishThought: wish?.thought ?? optOf(aboConfig, "thought_level")?.currentValue,
+        preferred: vscode.workspace.getConfiguration("levity").get<string>("fallbackModel") || undefined,
+      });
+      this.reservePanels.set(panel, { aboConfig, journal: new ReserveJournal() });
+      panel.onUpdate({ sessionUpdate: "config_option_update", configOptions: mergeReserveConfig(aboConfig, opts) });
+      this.output.info(`[reserve] chat ${id} moved to the Gemini reserve`);
+      this.changed.fire();
+      return true;
+    } catch (e) {
+      const msg = this.reserve.redact(errorText(e));
+      this.output.warn(`[reserve] could not move chat ${id}: ${msg}`);
+      if (e instanceof ReserveAbort && e.reason === "mode" && mode) {
+        panel.post({ type: "hint", message: tr("The Gemini reserve has no \"{0}\" mode, so this chat stays on your plan. Choose another mode to continue in the reserve.", mode) });
+      } else if (!(e instanceof ReserveAbort && e.reason === "busy")) {
+        this.reserveFailed(msg);
+      }
+      return false;
+    } finally {
+      this.muted.delete(id);
+      this.pushFallback(panel);
+    }
+  }
+
+  /** Reserve → Abo. Der Abo-Prozess bekommt eine Übergabe-Notiz, wenn er den Verlauf der Reserve nicht laden kann. */
+  private async leaveReserve(panel: ChatPanel): Promise<boolean> {
+    const rs = this.reservePanels.get(panel);
+    const id = panel.sessionId;
+    if (!rs || !id) return false;
+    this.muted.add(id);
+    try {
+      const main = await this.connection();
+      const mainKnows = this.mainOpened.has(id);
+      const { configOptions, copiedBack } = await this.reserve.leave({
+        sessionId: id, cwd: this.sessionCwd(id), mode: optOf(panel.configOptions, "mode")?.currentValue, main, mainKnows,
+      });
+      this.reservePanels.delete(panel);
+      this.mainOpened.add(id);
+      panel.onUpdate({ sessionUpdate: "config_option_update", configOptions });
+      const note = copiedBack ? undefined : rs.journal.handover();
+      if (note) this.pendingHandover.set(panel, note);
+      this.output.info(`[reserve] chat ${id} is back on the plan${copiedBack ? " (history copied back)" : ""}`);
+      this.changed.fire();
+      return true;
+    } catch (e) {
+      this.output.warn(`[reserve] could not move chat ${id} back: ${this.reserve.redact(errorText(e))}`);
+      return false;
+    } finally {
+      this.muted.delete(id);
+      this.pushFallback(panel);
+    }
+  }
+
+  /** Verzweigung eines Reserve-Chats: Die Kopie entsteht in der Reserve und öffnet sich dort. */
+  private async openReserveFork(origin: ChatPanel, rs: { aboConfig: ConfigOption[]; journal: ReserveJournal }, id: string, title: string): Promise<void> {
+    const panel = this.addPanel(title, true);
+    this.bySession.set(id, panel);
+    const conn = await this.reserve.connection();
+    const res = await conn.request<any>("session/load", { sessionId: id, cwd: this.sessionCwd(origin.sessionId ?? id), mcpServers: [] }, 120_000);
+    this.reserve.adopt(id);
+    this.reservePanels.set(panel, { aboConfig: rs.aboConfig, journal: rs.journal.clone() });
+    panel.attachSession(id, mergeReserveConfig(rs.aboConfig, res?.configOptions ?? []));
+    this.fallback.copyWish(origin, panel);
+    panel.post({ type: "replayDone" });
+    this.pushFallback(panel);
+    this.changed.fire();
+  }
+
+  /** Reserve-Prozess beendet: nur dessen Chats abschließen; vor der nächsten Nachricht wird neu geladen. */
+  private onReserveExit(): void {
+    for (const p of this.reservePanels.keys()) p.cancelPendingPermissions();
+    this.changed.fire();
+  }
+
+  /** Übergabe-Notiz für eine geschlossene Sitzung aufbewahren (wird beim nächsten Öffnen weitergegeben). */
+  private async storeHandover(sessionId: string, journal: ReserveJournal): Promise<void> {
+    const note = journal.handover();
+    if (!note) return;
+    const all = { ...this.context.globalState.get<Record<string, string>>(RESERVE_HANDOVER_KEY, {}) };
+    all[sessionId] = note;
+    const keys = Object.keys(all);
+    for (const k of keys.slice(0, Math.max(0, keys.length - 30))) delete all[k];
+    await this.context.globalState.update(RESERVE_HANDOVER_KEY, all);
+  }
+
+  private async forgetHandover(sessionId: string): Promise<void> {
+    const all = this.context.globalState.get<Record<string, string>>(RESERVE_HANDOVER_KEY, {});
+    if (!(sessionId in all)) return;
+    const next = { ...all };
+    delete next[sessionId];
+    await this.context.globalState.update(RESERVE_HANDOVER_KEY, next);
+  }
+
+  /** Befehl „Gemini-Reserve einrichten“: erklärt Kosten und Risiken, prüft den Schlüssel einmal, speichert ihn im SecretStorage. */
+  async setupGeminiReserve(): Promise<void> {
+    const detail = [
+      tr("When every quota of your plan is used up, Levity continues the chat in a second agy process that signs in with your own Gemini API key. As soon as your plan has quota again, the chat switches back."),
+      tr("• Costs: requests are billed to your own Google Cloud project and can cost money."),
+      tr("• Credits: Google AI Pro subscribers can claim monthly Google Cloud credits in AI Studio. Set a spending limit there."),
+      tr("• Security: commands that agy runs (terminal, scripts) can read the key from their environment."),
+      tr("• Levity keeps the key in VS Code's secret storage and passes it only to the reserve process."),
+    ].join("\n\n");
+    const open = tr("Open AI Studio");
+    const enter = tr("Enter API key");
+    const choice = await vscode.window.showInformationMessage(tr("Set up the Gemini reserve?"), { modal: true, detail }, open, enter);
+    if (!choice) return;
+    if (choice === open) await vscode.env.openExternal(vscode.Uri.parse(AI_STUDIO_URL));
+    const key = (await vscode.window.showInputBox({
+      title: tr("Gemini reserve"),
+      prompt: tr("Paste your Gemini API key from {0}", AI_STUDIO_URL),
+      password: true,
+      ignoreFocusOut: true,
+      validateInput: (v) => (/^\S{20,}$/.test(v.trim()) ? undefined : tr("This does not look like an API key.")),
+    }))?.trim();
+    if (!key) return;
+    const check = await vscode.window.withProgress(
+      { location: vscode.ProgressLocation.Notification, title: tr("Checking the API key…") },
+      () => checkGeminiKey(key),
+    );
+    if (check.verdict === "rejected") {
+      void vscode.window.showErrorMessage(tr("Google rejected this API key (HTTP {0}). Nothing was saved.", String(check.status)));
+      return;
+    }
+    await this.context.secrets.store(RESERVE_KEY_SECRET, key);
+    this.reserveKeySet = true;
+    this.reserve.stop(); // neuer Schlüssel → neuer Prozess
+    this.reserve.resume();
+    this.output.info(`[reserve] API key saved (${check.verdict})`);
+    if (check.verdict === "ok") void vscode.window.showInformationMessage(tr("The Gemini reserve is ready. Levity uses it only when every quota of your plan is used up."));
+    else void vscode.window.showWarningMessage(tr("The API key could not be checked right now ({0}). It was saved anyway – Levity will see at the first use whether it works.", check.error ?? `HTTP ${check.status}`));
+    this.changed.fire();
+    this.pushFallbackAll();
+  }
+
+  /** Befehl „Gemini-Reserve entfernen“: Chats zurück ins Abo, Prozess beenden, Schlüssel und Sitzungskopien löschen. */
+  async removeGeminiReserve(): Promise<void> {
+    if (!this.reserveKeySet) { void vscode.window.showInformationMessage(tr("The Gemini reserve is not set up.")); return; }
+    const ok = tr("Remove");
+    const detail = this.reservePanels.size ? tr("{0} chats running in the reserve move back to your plan.", this.reservePanels.size) : undefined;
+    if (await vscode.window.showWarningMessage(tr("Remove the Gemini reserve and delete the API key from VS Code?"), { modal: true, detail }, ok) !== ok) return;
+    for (const p of [...this.reservePanels.keys()]) {
+      if (p.busy) this.cancel(p);
+      await waitFor(() => !p.busy, 10_000);
+      if (!(await this.leaveReserve(p)) && p.sessionId) {
+        const rs = this.reservePanels.get(p);
+        if (rs) void this.storeHandover(p.sessionId, rs.journal);
+        this.reservePanels.delete(p);
+      }
+    }
+    await this.context.secrets.delete(RESERVE_KEY_SECRET);
+    this.reserveKeySet = false;
+    await this.reserve.remove();
+    this.output.info("[reserve] removed");
+    this.changed.fire();
+    this.pushFallbackAll();
+  }
 
   disposed(panel: ChatPanel): void {
     this.panels.delete(panel);
@@ -1025,8 +1398,16 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
     if (ct) { clearTimeout(ct); this.cancelTimers.delete(panel); }
     this.meter.stop(panel);
     this.quotaQueue.cancel(panel, false);
+    const rs = this.reservePanels.get(panel);
+    this.pendingHandover.delete(panel);
     if (panel.sessionId) {
-      if (panel.busy) this.conn?.notify("session/cancel", { sessionId: panel.sessionId });
+      if (panel.busy) (rs ? this.reserve.current : this.conn)?.notify("session/cancel", { sessionId: panel.sessionId });
+      if (rs) {
+        this.reservePanels.delete(panel);
+        const known = this.mainOpened.has(panel.sessionId);
+        if (known) void this.storeHandover(panel.sessionId, rs.journal);
+        void this.reserve.release(panel.sessionId, !known);
+      }
       if (this.bySession.get(panel.sessionId) === panel) this.bySession.delete(panel.sessionId);
       const map = this.agentMaps.get(panel.sessionId);
       if (map) {
@@ -1258,7 +1639,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
     void vscode.commands.executeCommand("levity.sidebar.focus");
     const agyPath = (this.outdatedAgy ?? this.agy)?.path;
     // Unter Windows ist eine laufende agy.exe gesperrt – vor dem Aktualisieren beenden
-    if (kind === "update") { this.conn?.dispose(); this.conn = undefined; }
+    if (kind === "update") { this.conn?.dispose(); this.conn = undefined; this.reserve.stop(); }
     const job = new SetupJob(kind, agyPath, (u) => {
       this.jobState = { kind, ...u };
       this.changed.fire();
@@ -1447,7 +1828,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
     const signedIn = !!this.agy && !this.needsLogin && !!(this.usage || this.tier);
     const method = methodId ? (this.authMethods()?.find((m) => m.id === methodId)?.name ?? methodId) : undefined;
     const canLogout = !this.conn?.initialized || !!this.conn.initialized.agentCapabilities?.auth?.logout;
-    return { signedIn, method, canLogout };
+    return { signedIn, method, canLogout, reserve: this.reserveInfo() };
   }
 
   /** Anmeldung über ACP `authenticate`: agy öffnet selbst den Browser, Levity wartet auf das Ergebnis. */
@@ -1517,7 +1898,9 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
     if (await vscode.window.showWarningMessage(title, { modal: true, detail }, ok) !== ok) return;
     try {
       const conn = await this.connection();
-      for (const p of this.panels) if (p.busy && p.sessionId) conn.notify("session/cancel", { sessionId: p.sessionId });
+      for (const p of this.panels) {
+        if (p.busy && p.sessionId) (this.reservePanels.has(p) ? this.reserve.current : conn)?.notify("session/cancel", { sessionId: p.sessionId });
+      }
       await conn.request("logout", {}, 30_000);
     } catch (e) {
       void vscode.window.showErrorMessage(tr("Sign-out failed: {0}", errorText(e)));
@@ -1604,6 +1987,8 @@ function waitFor(cond: () => boolean, timeoutMs: number): Promise<boolean> {
 }
 
 function fallbackHintText(h: FallbackHint): string {
+  if (h.kind === "reserve") return tr("Your plan's quota is used up – continuing in the Gemini reserve with {0} (your own API key).", h.to);
+  if (h.kind === "back" && h.fromReserve) return tr("Your plan has quota again – back from the Gemini reserve to {0}.", h.to);
   if (h.kind === "back") return tr("Quota is available again – back to {0}.", h.to);
   return h.group ? tr("{0} has no quota left – continuing with {1}.", h.group, h.to) : tr("No quota left – continuing with {0}.", h.to);
 }

@@ -621,6 +621,12 @@ export function App() {
           onContinue={() => sendGoalPrompt(t("Continue working on the goal."))}
           onEnd={() => sendGoalPrompt(t("Cancel the goal. Stop working on it."))} />}
         {state.quotaWait && <QuotaWaitBar wait={state.quotaWait} />}
+        {state.inReserve && (
+          <div className="reserve-bar" title={t("Your plan's quota is used up. This chat runs on your own Gemini API key and switches back by itself as soon as your plan has quota again.")}>
+            <Icon name="bolt" size={12} />
+            <span><strong>{t("Gemini reserve")}</strong> <span className="lv-muted">· {t("own API key · switches back automatically")}</span></span>
+          </div>
+        )}
         {quotaHold && (
           <div className="quota-card">
             <div className="quota-title"><Icon name="warn" size={13} /> {t("Quota used up")}: {quotaHold.check.group.name}</div>
@@ -635,6 +641,12 @@ export function App() {
                 </button>
               )}
               <button className="lv-btn secondary" onClick={() => releaseQuotaHold("wait")}><Icon name="clock" size={11} /> {t("Run when quota is back")}</button>
+              {state.reserve === "none" && (
+                <button className="lv-btn" title={t("Continue with your own Gemini API key when every quota of your plan is used up")}
+                  onClick={() => send({ type: "runCommand", command: "levity.setupGeminiReserve" })}>
+                  <Icon name="bolt" size={11} /> {t("Set up Gemini reserve")}
+                </button>
+              )}
               <button className="lv-btn" onClick={() => releaseQuotaHold("anyway")}>{t("Send anyway")}</button>
               <button className="lv-btn" onClick={() => releaseQuotaHold("cancel")}>{t("Cancel")}</button>
             </div>

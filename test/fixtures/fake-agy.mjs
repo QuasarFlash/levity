@@ -1,34 +1,52 @@
 // Simuliertes `agy acp` für Tests (NDJSON über stdio), nachgebaut nach docs/acp-capabilities.md.
 //  - zwei Anmeldearten: oauth-personal (Abo, Gemini + Claude) und gemini-api-key (nur Gemini, braucht GEMINI_API_KEY)
-//  - gemeinsamer Sitzungsspeicher: Ordner aus FAKE_AGY_STORE (eine JSON-Datei je Sitzung)
+//  - Sitzungsspeicher: Ordner aus FAKE_AGY_STORE, sonst <HOME>/.gemini/antigravity-cli/conversations (<id>.db, JSON)
+//  - Anmeldung gilt wie beim echten agy für ALLE Prozesse desselben HOME (Datei fake-auth.json);
+//    gemini-api-key schreibt modelProvider "gemini" in settings.json des HOME.
+//  - Startet nicht, wenn settings.json modelProvider "gemini" verlangt und GEMINI_API_KEY fehlt.
+//  - Schlüssel mit "bad" im Text lehnt "Google" beim ersten Prompt ab (Fehlertext wie agy 1.5.27).
+//  - FAKE_AGY_LEAK=1: schreibt den Schlüssel nach stderr (prüft das Schwärzen in Logs).
 //  - Steuerdatei FAKE_AGY_CONTROL (JSON, wird bei jedem Prompt neu gelesen):
-//      { empty: ["gemini"|"claude"|"api"], errorStyle: "rpc"|"text", workBeforeError: bool, delayMs: number }
+//      { empty: ["gemini"|"claude"|"api"], errorStyle: "rpc"|"text", workBeforeError: bool, delayMs: number,
+//        exitOnPrompt: bool (API-Prozess stirbt beim Prompt) }
 //  - Protokoll aller Prompts und Optionswechsel: FAKE_AGY_LOG (eine JSON-Zeile je Ereignis)
 // Aufruf: node fake-agy.mjs acp   |   node fake-agy.mjs conversations clean --yes <id>
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 
-const store = process.env.FAKE_AGY_STORE;
-if (!store) { process.stderr.write("FAKE_AGY_STORE missing\n"); process.exit(2); }
+const home = process.env.USERPROFILE || process.env.HOME || "";
+const agyDir = path.join(home, ".gemini", "antigravity-cli");
+const store = process.env.FAKE_AGY_STORE || path.join(agyDir, "conversations");
 fs.mkdirSync(store, { recursive: true });
-const file = (id) => path.join(store, `${id}.json`);
+const file = (id) => path.join(store, `${id}.db`);
+const authFile = path.join(agyDir, "fake-auth.json");
+const settingsFile = path.join(agyDir, "settings.json");
+const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, "utf8")); } catch { return undefined; } };
+const KEY = process.env.GEMINI_API_KEY;
 
 if (process.argv[2] === "conversations") {
   fs.rmSync(file(process.argv.at(-1)), { force: true });
   process.exit(0);
 }
 
+if (process.argv[2] === "acp" && readJson(settingsFile)?.modelProvider === "gemini" && !KEY) {
+  process.stderr.write("modelProvider is gemini but GEMINI_API_KEY is not set\n");
+  process.exit(1);
+}
+if (process.env.FAKE_AGY_LEAK && KEY) process.stderr.write(`debug: using key ${KEY}\n`);
+
 const control = () => { try { return JSON.parse(fs.readFileSync(process.env.FAKE_AGY_CONTROL, "utf8")); } catch { return {}; } };
 const logEvent = (e) => { if (process.env.FAKE_AGY_LOG) fs.appendFileSync(process.env.FAKE_AGY_LOG, JSON.stringify({ pid: process.pid, ...e }) + "\n"); };
 
-let api = false;
+/** Anmeldung des HOME (global für alle Prozesse dort, wie beim echten agy). */
+const isApi = () => readJson(authFile)?.method === "gemini-api-key";
 const MODELS_ABO = [["gemini-4-neon", "Gemini 4 Neon"], ["gemini-3.8-flash", "Gemini 3.8 Flash"], ["claude-sonnet-5-5", "Claude Sonnet 5.5"], ["claude-opus-5-5", "Claude Opus 5.5"]];
 const MODELS_API = [["gemini-4-neon", "Gemini 4 Neon"], ["gemini-3.8-flash", "Gemini 3.8 Flash"]];
-const models = () => (api ? MODELS_API : MODELS_ABO);
-const thoughts = () => (api ? ["low", "high"] : ["low", "medium", "high", "xhigh"]);
-const modes = () => (api ? ["default", "accept-edits", "plan"] : ["default", "accept-edits", "auto", "plan"]);
-const pot = (model) => (api ? "api" : model.startsWith("claude") ? "claude" : "gemini");
+const models = () => (isApi() ? MODELS_API : MODELS_ABO);
+const thoughts = () => (isApi() ? ["low", "high"] : ["low", "medium", "high", "xhigh"]);
+const modes = () => (isApi() ? ["default", "accept-edits", "plan"] : ["default", "accept-edits", "auto", "plan"]);
+const pot = (model) => (isApi() ? "api" : model.startsWith("claude") ? "claude" : "gemini");
 
 const open = new Map(); // in diesem Prozess geöffnete Sitzungen → { model, thought, mode }
 const load = (id) => JSON.parse(fs.readFileSync(file(id), "utf8"));
@@ -70,9 +88,13 @@ async function handle(m) {
       });
     case "authenticate":
       if (p.methodId === "gemini-api-key") {
-        if (!process.env.GEMINI_API_KEY) return err("GEMINI_API_KEY is not set");
-        api = true;
+        if (!KEY) return err("GEMINI_API_KEY is not set");
+        fs.mkdirSync(agyDir, { recursive: true });
+        fs.writeFileSync(settingsFile, JSON.stringify({ ...(readJson(settingsFile) ?? {}), modelProvider: "gemini" }));
       }
+      fs.mkdirSync(agyDir, { recursive: true });
+      fs.writeFileSync(authFile, JSON.stringify({ method: p.methodId }));
+      logEvent({ ev: "auth", methodId: p.methodId });
       return ok({});
     case "session/new": {
       const s = { id: randomUUID(), history: [] };
@@ -96,14 +118,14 @@ async function handle(m) {
       open.delete(p.sessionId);
       return ok({});
     case "session/list":
-      return ok({ sessions: fs.readdirSync(store).map((f) => ({ sessionId: f.replace(/\.json$/, "") })) });
+      return ok({ sessions: fs.readdirSync(store).filter((f) => f.endsWith(".db")).map((f) => ({ sessionId: f.replace(/\.db$/, "") })) });
     case "session/set_config_option": {
       const st = open.get(p.sessionId);
       if (!st) return err("session not loaded");
       if (p.configId === "model") { if (!models().some(([v]) => v === p.value)) return err(`unknown model ${p.value}`); st.model = p.value; }
       else if (p.configId === "thought_level") { if (!thoughts().includes(p.value)) return err(`unknown level ${p.value}`); st.thought = p.value; }
       else if (p.configId === "mode") { if (!modes().includes(p.value)) return err(`unknown mode ${p.value}`); st.mode = p.value; }
-      logEvent({ ev: "set", sessionId: p.sessionId, configId: p.configId, value: p.value, api });
+      logEvent({ ev: "set", sessionId: p.sessionId, configId: p.configId, value: p.value, api: isApi() });
       return ok({ configOptions: cfg(st) });
     }
     case "session/cancel": {
@@ -116,7 +138,7 @@ async function handle(m) {
       const s = load(p.sessionId);
       const text = (p.prompt ?? []).map((b) => b.text ?? "").join(" ");
       const c = control();
-      logEvent({ ev: "prompt", sessionId: p.sessionId, model: st.model, thought: st.thought, mode: st.mode, api, text });
+      logEvent({ ev: "prompt", sessionId: p.sessionId, model: st.model, thought: st.thought, mode: st.mode, api: isApi(), text });
       s.history.push({ role: "user", text });
       save(s);
       if (c.delayMs) {
@@ -127,6 +149,11 @@ async function handle(m) {
         pendingPrompts.delete(p.sessionId);
         if (stop === "cancelled") return ok({ stopReason: "cancelled" });
       }
+      if (isApi() && KEY?.includes("bad")) {
+        update(p.sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "\n⚠ agent executor error: generating and executing: Error 400, Message: API key not valid. Please pass a valid API key." } });
+        return ok({ stopReason: "end_turn" });
+      }
+      if (c.exitOnPrompt && isApi()) process.exit(3);
       if ((c.empty ?? []).includes(pot(st.model))) {
         if (c.workBeforeError) {
           update(p.sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Starting the task…" } });
