@@ -491,7 +491,6 @@ export function App() {
                             {e.url
                               ? <button className="lv-btn primary" onClick={() => send({ type: "openUrl", url: e.url! })}>{t("Verify account")}</button>
                               : e.kind === "age" && <button className="lv-btn primary" onClick={() => send({ type: "openUrl", url: AGE_HELP_URL })}>{t("Open Google account")}</button>}
-                            <button className="lv-btn secondary" onClick={() => send({ type: "runCommand", command: "levity.switchAccount" })}>{t("Use another account")}</button>
                           </div>
                         );
                       })()}

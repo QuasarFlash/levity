@@ -287,5 +287,6 @@
   "{0} – Gemini's suggested change": "{0} – Gemini 建议的更改",
   "the file changed in the meantime – review the diff again": "文件在此期间已更改，请重新查看差异",
   "the change could not be applied": "无法应用更改",
-  "{0}% used": "已用 {0}%"
+  "{0}% used": "已用 {0}%",
+  "• Terms: Google's Gemini API terms apply to your key (for example, you must be 18 or older). In the EEA, Switzerland and the UK, use a key from a Cloud project with billing enabled.": "• 条款：你的密钥适用 Google 的 Gemini API 条款（例如必须年满 18 岁）。在欧洲经济区、瑞士和英国，请使用已启用结算的 Cloud 项目中的密钥。"
 }

@@ -1,5 +1,5 @@
 {
-  "ext.description": "Abre la caja negra de Antigravity: ve cada subagente en directo – tarjetas de agentes, mapa de agentes, coste por agente, repetición del enjambre – cambia el modelo de un subagente y reinícialo con un clic. Después, dale forma: agentes propios con sus propios servidores MCP y skills, equipos construidos visualmente. Chat para la CLI Antigravity (agy).",
+  "ext.description": "Abre la caja negra de Antigravity: ve cada subagente en directo – tarjetas de agentes, mapa de agentes, coste por agente, repetición del enjambre – cambia el modelo de un subagente y reinícialo con un clic. Después, dale forma: agentes propios con sus propios servidores MCP y skills, equipos construidos visualmente. Chat para la CLI Antigravity (agy). No oficial: sin relación con Google.",
   "view.sidebar": "Resumen",
   "cmd.newSession": "Nueva sesión",
   "cmd.refresh": "Actualizar",

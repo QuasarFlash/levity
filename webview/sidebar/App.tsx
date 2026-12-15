@@ -403,7 +403,7 @@ function Section(props: { title: string; open: boolean; onToggle: () => void; co
 }
 
 function Account({ state }: { state: SidebarState }) {
-  const elig = state.eligibility && <Eligibility e={state.eligibility} canSwitch={state.account.canLogout} />;
+  const elig = state.eligibility && <Eligibility e={state.eligibility} />;
   if (state.setup.step !== "ready") return <>{elig}<Setup state={state} /></>;
   const acc = state.account;
   return (
@@ -433,7 +433,8 @@ function Account({ state }: { state: SidebarState }) {
 }
 
 /** agy lehnt das Konto ab: verständlich erklären und den passenden Ausweg anbieten. */
-function Eligibility({ e, canSwitch }: { e: NonNullable<SidebarState["eligibility"]>; canSwitch: boolean }) {
+// Bewusst kein „anderes Konto verwenden“: eine Ablehnung durch Google wird nicht umgangen.
+function Eligibility({ e }: { e: NonNullable<SidebarState["eligibility"]> }) {
   const text = e.kind === "age"
     ? t("Google could not confirm that this account belongs to someone 18 or older. Check the birthday in your Google account or verify your age, then try again.")
     : e.kind === "verify"
@@ -446,7 +447,6 @@ function Eligibility({ e, canSwitch }: { e: NonNullable<SidebarState["eligibilit
       <div className="sb-elig-actions">
         {e.url && <button type="button" className="lv-btn primary" onClick={() => send({ type: "openUrl", url: e.url! })}>{t("Verify account")}</button>}
         {!e.url && e.kind === "age" && <button type="button" className="lv-btn primary" onClick={() => send({ type: "openUrl", url: AGE_HELP_URL })}>{t("Open Google account")}</button>}
-        {canSwitch && <button type="button" className="lv-btn secondary" onClick={() => send({ type: "logout", switchAccount: true })}><Icon name="swap" size={11} /> {t("Use another account")}</button>}
         <button type="button" className="lv-btn" onClick={() => send({ type: "refresh" })}>{t("Check again")}</button>
       </div>
       <details className="sb-elig-raw"><summary>{t("agy's message")}</summary><div className="lv-mono">{e.message}</div></details>

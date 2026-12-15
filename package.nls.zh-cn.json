@@ -1,5 +1,5 @@
 {
-  "ext.description": "打开 Antigravity 的黑盒：实时查看每个子代理——代理卡片、代理地图、每个代理的成本、蜂群回放——一键更换子代理的模型并重新运行。然后加以塑造：拥有自己 MCP 服务器和技能的自定义代理，可视化构建团队。Antigravity CLI（agy）的聊天界面。",
+  "ext.description": "打开 Antigravity 的黑盒：实时查看每个子代理——代理卡片、代理地图、每个代理的成本、蜂群回放——一键更换子代理的模型并重新运行。然后加以塑造：拥有自己 MCP 服务器和技能的自定义代理，可视化构建团队。Antigravity CLI（agy）的聊天界面。 非官方，与 Google 无关联。",
   "view.sidebar": "概览",
   "cmd.newSession": "新建会话",
   "cmd.refresh": "刷新",

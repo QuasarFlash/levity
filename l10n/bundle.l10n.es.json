@@ -287,5 +287,6 @@
   "{0} – Gemini's suggested change": "{0}: cambio propuesto por Gemini",
   "the file changed in the meantime – review the diff again": "el archivo ha cambiado mientras tanto: revisa el diff de nuevo",
   "the change could not be applied": "no se pudo aplicar el cambio",
-  "{0}% used": "{0} % utilizado"
+  "{0}% used": "{0} % utilizado",
+  "• Terms: Google's Gemini API terms apply to your key (for example, you must be 18 or older). In the EEA, Switzerland and the UK, use a key from a Cloud project with billing enabled.": "• Condiciones: a tu clave se le aplican las condiciones de la API de Gemini de Google (por ejemplo, debes tener 18 años o más). En el EEE, Suiza y el Reino Unido, usa una clave de un proyecto de Cloud con la facturación habilitada."
 }

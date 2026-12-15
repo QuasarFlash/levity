@@ -1335,6 +1335,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
       tr("When every quota of your plan is used up, Levity continues the chat in a second agy process that signs in with your own Gemini API key. As soon as your plan has quota again, the chat switches back."),
       tr("• Costs: requests are billed to your own Google Cloud project and can cost money."),
       tr("• Credits: Google AI Pro subscribers can claim monthly Google Cloud credits in AI Studio. Set a spending limit there."),
+      tr("• Terms: Google's Gemini API terms apply to your key (for example, you must be 18 or older). In the EEA, Switzerland and the UK, use a key from a Cloud project with billing enabled."),
       tr("• Security: commands that agy runs (terminal, scripts) can read the key from their environment."),
       tr("• Levity keeps the key in VS Code's secret storage and passes it only to the reserve process."),
     ].join("\n\n");

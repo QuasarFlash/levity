@@ -8,6 +8,7 @@
 - **Quota shown as % used again**: the sidebar bars now fill up as a quota is used, and the time marker shows how much of the window has passed, so you can see at a glance whether you are ahead of the pace. The status bar reads e.g. "42% used" for the most used quota (warning icon from 90 %); its tooltip lists the used share of every active quota.
 - **Hide quota groups** (`levity.sidebar.hiddenQuotaGroups`, default empty): hide quota groups in the sidebar and status bar by part of their name, e.g. `["claude", "gpt"]`. Switching models when a quota runs out is not affected.
 - **Calmer sidebar**: smaller "Today" / "Yesterday" headings with a hairline, tighter session rows, more compact quota rows (reset and forecast times with the full text on hover), and Agent Studio without the explanation text (just a "Create your first agent" link while you have no agents or teams).
+- **Account help without a detour**: when Google rejects an account (age check, verification), Levity now only links to Google's own fix and no longer offers "Use another account" next to it. The Gemini reserve setup names Google's Gemini API terms (18+, billing-enabled project in the EEA, Switzerland and the UK), and the Marketplace description says that Levity is unofficial.
 - **Fix**: the "available again" time of a quota group with several empty windows (e.g. 5-hour and weekly) now uses the latest reset instead of the earliest.
 - **Fix**: mode changes reported by agy (`current_mode_update`) now also update the chat's settings on the extension side.
 

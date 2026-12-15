@@ -1,5 +1,5 @@
 {
-  "ext.description": "Open Antigravity's black box: see every subagent live – agent cards, agent map, cost per agent, swarm replay – swap a subagent's model and rerun in one click. Then shape it: custom agents with their own MCP servers & skills, teams built visually. Chat for the Antigravity CLI (agy).",
+  "ext.description": "Open Antigravity's black box: see every subagent live – agent cards, agent map, cost per agent, swarm replay – swap a subagent's model and rerun in one click. Then shape it: custom agents with their own MCP servers & skills, teams built visually. Chat for the Antigravity CLI (agy). Unofficial – not affiliated with Google.",
   "view.sidebar": "Overview",
   "cmd.newSession": "New Session",
   "cmd.refresh": "Refresh",
