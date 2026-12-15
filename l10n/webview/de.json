@@ -609,5 +609,9 @@
   "Waiting for approval": "Wartet auf Freigabe",
   "Pinned": "Angepinnt",
   "Unpin": "Lösen",
-  "Pin": "Anpinnen"
+  "Pin": "Anpinnen",
+  "Est. empty": "Vorauss. leer",
+  "Clear search": "Suche leeren",
+  "Time remaining in this window: {0}%": "Restzeit in diesem Zeitraum: {0} %",
+  "Teams": "Teams"
 }

@@ -609,5 +609,9 @@
   "Waiting for approval": "Esperando aprobación",
   "Pinned": "Fijadas",
   "Unpin": "Desfijar",
-  "Pin": "Fijar"
+  "Pin": "Fijar",
+  "Est. empty": "Vacía aprox.",
+  "Clear search": "Borrar búsqueda",
+  "Time remaining in this window: {0}%": "Tiempo restante en esta ventana: {0} %",
+  "Teams": "Equipos"
 }

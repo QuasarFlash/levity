@@ -609,5 +609,9 @@
   "Waiting for approval": "等待批准",
   "Pinned": "已置顶",
   "Unpin": "取消置顶",
-  "Pin": "置顶"
+  "Pin": "置顶",
+  "Est. empty": "预计耗尽",
+  "Clear search": "清除搜索",
+  "Time remaining in this window: {0}%": "本周期剩余时间：{0}%",
+  "Teams": "团队"
 }

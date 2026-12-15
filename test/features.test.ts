@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { forecastExhaustion } from "../src/shared/forecast";
+import { forecastExhaustion, windowRemainingFraction } from "../src/shared/forecast";
+import { buildQuotaBucketView, prepareQuotaGroups, selectCompactBuckets } from "../src/shared/sidebarQuota";
 import { agentShares, maxUsed, quotaDelta, tokenSnapshot } from "../src/shared/receipt";
 import { Watchdog, detectLoop, isStalled } from "../src/agents/watchdog";
 import { eligibilityIssue } from "../src/shared/eligibility";
@@ -34,6 +35,68 @@ test("forecast: projects exhaustion before the reset at the current pace", () =>
   // Leer oder ohne Fenster: keine Prognose
   assert.equal(forecastExhaustion({ id: "w", name: "w", window: "weekly", remainingFraction: 0, resetTime: reset }, now), undefined);
   assert.equal(forecastExhaustion({ id: "x", name: "x", window: "daily", remainingFraction: 0.5, resetTime: reset }, now), undefined);
+});
+
+test("windowRemainingFraction and sidebarQuota: remaining %, disabled filtering, pace marker, and dual reset/forecast", () => {
+  const now = Date.parse("2026-12-10T12:00:00Z");
+  const reset = new Date(now + 3.5 * 24 * H).toISOString();
+  assert.equal(windowRemainingFraction({ id: "w", name: "w", window: "weekly", remainingFraction: 0.2, resetTime: reset }, now), 0.5);
+  assert.equal(windowRemainingFraction({ id: "w", name: "w", window: "weekly", remainingFraction: 0.2, resetTime: new Date(now - H).toISOString() }, now), 0);
+  assert.equal(windowRemainingFraction({ id: "w", name: "w", window: "weekly", disabled: true, remainingFraction: 1, resetTime: reset }, now), undefined);
+  assert.equal(windowRemainingFraction({ id: "x", name: "x", window: "daily", remainingFraction: 0.5, resetTime: reset }, now), undefined);
+
+  const groups: UsageGroup[] = [
+    {
+      name: "Gemini Models",
+      buckets: [
+        { id: "g-w", name: "Weekly", window: "weekly", remainingFraction: 0.2, resetTime: reset },
+        { id: "g-5h", name: "5h", window: "5h", disabled: true, remainingFraction: 1 },
+      ],
+    },
+    {
+      name: "Claude and GPT",
+      buckets: [
+        { id: "c-w", name: "Weekly", window: "weekly", remainingFraction: 0.85, resetTime: reset },
+      ],
+    },
+    {
+      name: "Legacy",
+      buckets: [
+        { id: "l-5h", name: "5h", window: "5h", disabled: true, remainingFraction: 1 },
+      ],
+    },
+  ];
+  const prepared = prepareQuotaGroups(groups, now);
+  assert.equal(prepared.length, 3);
+  // Inaktive Buckets werden ausgeblendet, solange aktive vorhanden sind
+  assert.deepEqual(prepared[0].buckets.map((b) => b.bucket.id), ["g-w"]);
+  const gRow = prepared[0].buckets[0];
+  assert.equal(gRow.remainingPct, 20);
+  assert.equal(gRow.windowRemainingPct, 50);
+  assert.equal(gRow.level, "warn");
+  // Sowohl Reset als auch Prognose bleiben gleichzeitig erhalten
+  assert.equal(gRow.bucket.resetTime, reset);
+  assert.ok(gRow.forecastAt && gRow.forecastAt < Date.parse(reset));
+
+  const cRow = prepared[1].buckets[0];
+  assert.equal(cRow.remainingPct, 85);
+  assert.equal(cRow.level, "ok");
+  assert.equal(cRow.forecastAt, undefined);
+
+  // Fallback: Gruppe mit ausschließlich deaktivierten Buckets bleibt erhalten
+  assert.equal(prepared[2].buckets[0].level, "disabled");
+
+  // Sehr kleiner positiver Rest wird als 1 % statt 0 % („Limit erreicht“) dargestellt
+  const tiny = buildQuotaBucketView({ id: "t", name: "t", window: "weekly", remainingFraction: 0.004, resetTime: reset }, now);
+  assert.equal(tiny.remainingPct, 1);
+  assert.equal(tiny.level, "warn");
+  const zero = buildQuotaBucketView({ id: "z", name: "z", window: "weekly", remainingFraction: 0, resetTime: reset }, now);
+  assert.equal(zero.remainingPct, 0);
+  assert.equal(zero.level, "empty");
+
+  // Kompaktauswahl wählt kritischste aktive Buckets zuerst
+  const top = selectCompactBuckets(prepared, 2);
+  assert.deepEqual(top.map((e) => e.item.bucket.id), ["g-w", "c-w"]);
 });
 
 test("receipt: quota delta per window and token shares per agent", () => {
