@@ -100,6 +100,17 @@ Once you see how your agents work, take control: define your own agents and orch
   Cloud project (Google AI Pro includes monthly Cloud credits you can claim in AI Studio – set a spending limit there).
   A rough monthly token count (`levity.geminiReserve.monthlyTokenLimit`) stops the reserve early; it is not a cost cap.
   The sidebar shows the reserve's state under the account; `Levity: Remove Gemini reserve` deletes the key.
+- **Ask Gemini via the clipboard** ("To Gemini" button next to the input field, `Levity: Ask Gemini (via clipboard)`,
+  or the editor context menu): for simple questions, without using agy quota. Levity builds a package locally –
+  question, selection, open file, `@` files, their direct imports, problems, git diff, a short project map and
+  `AGENTS.md` / `GEMINI.md` / README – and shows it first: level (*Question only*, *Normal*, *Large*), every part with
+  its token estimate and a checkbox, and possible secrets it redacted. **Copy & open Gemini** copies the package and
+  opens the Gemini web app beside the editor (VS Code's built-in browser, or your normal browser). You paste and send
+  it there yourself, copy the answer's code block and click **Paste answer**: the answer appears as a
+  "Gemini (external)" card. Suggested changes are only offered as diffs, one file at a time, and applied after you
+  accept (undo works as usual). If Gemini asks for more files, one click packs just those. Follow-up questions in the
+  same Gemini chat only send what is new or changed. **Pass to agy** puts question and answer into the input field.
+  Levity never controls, reads or changes the Gemini page, and the handoff never calls agy.
 - **Quota warning** before you send when every quota is used up (or switching is off); new sessions switch to a model
   that still has quota. **Run when quota is back**: Levity keeps the message and sends it automatically after the reset.
 - **Quota forecast** in the sidebar: "At this pace: empty Saturday 06:00".
@@ -155,6 +166,13 @@ opened (e.g. a branch created in the reserve) are copied back into `~/.gemini/an
   secret storage, passed only in the environment of the reserve process (so commands agy runs there can read it) and
   replaced by `«API key»` in every log and error message. Levity never reads or reuses your Google sign-in.
 - Your prompts go only to agy, which talks to Google's services under your account.
+- **Ask Gemini via the clipboard:** Levity builds the package locally (files, project map, `git diff`), copies it to
+  the clipboard and opens the Gemini web page – nothing else. **You** paste it into the Gemini app and send it, so
+  Google's terms and privacy rules for the Gemini app apply to it; don't hand over confidential code. Files such as
+  `.env*`, keys, certificates and credentials are never included, `.gitignore` is respected, and text that looks like
+  a secret is redacted unless you lift a redaction yourself. Levity reads the clipboard only when you click
+  **Paste answer**, writes no context file into your project, and never controls, reads or changes the Gemini page.
+  Levity is not affiliated with or endorsed by Google; "Gemini" only names the web app you use yourself.
 - **Remote Control** is off until you start it. agy then runs a background service that connects this computer to
   Antigravity Remote Control for your Google account, until you stop it or sign out of your computer.
 - A **replay export** is a local HTML file you save yourself. It contains the session's prompts and answers – check it before you share it.
@@ -186,6 +204,8 @@ npm run check:brain      # after an agy update: does agy's brain folder still lo
 | `levity.quotaFallback` | `auto` | When a model's quota is used up: `auto` continues on another model of your plan, `sameModel` keeps Gemini on Gemini (Gemini reserve first, if set up), `off` asks first as before |
 | `levity.fallbackModel` | – | Preferred model to continue with (ID such as `claude-sonnet-5-5`, or its name); empty = first model with quota |
 | `levity.geminiReserve.monthlyTokenLimit` | `2000000` | Rough monthly count of tokens the Gemini reserve may use before Levity stops using it (0 = no limit). A token count, not a cost cap |
+| `levity.gemini.maxTokens` | `15000` | Size limit of a "To Gemini" package at level *Normal* (tokens estimated as characters / 4). Shortened in this order: project map, imports, diff, project knowledge, open file; never the question or the selection. *Large* only warns |
+| `levity.gemini.openIn` | `integrated` | Where "Copy & open Gemini" opens the Gemini web app: VS Code's built-in browser beside the editor, or `external` (your normal browser) |
 | `levity.watchdog` | `true` | Warn about subagents that loop, stall or burn tokens fast |
 | `levity.highlightAgentChanges` | `true` | Mark lines agy changed in the editor gutter and scrollbar |
 | `levity.fixWithAgy` | `true` | Offer "Fix with agy" as a quick fix on problems |
