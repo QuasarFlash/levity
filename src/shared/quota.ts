@@ -22,10 +22,19 @@ export function isExhausted(g: UsageGroup | undefined): boolean {
   return !!g && g.buckets.some((b) => !b.disabled && b.remainingFraction <= 0);
 }
 
-/** Frühester Zeitpunkt, zu dem ein leeres Kontingent der Gruppe wieder frei wird. */
+/**
+ * Zeitpunkt, zu dem die Gruppe wieder nutzbar ist. Sind mehrere Fenster leer (z. B. 5 h und Woche),
+ * reicht die früheste Rücksetzung nicht – frei ist die Gruppe erst nach der spätesten.
+ */
 export function resetTime(g: UsageGroup): string | undefined {
-  return g.buckets.filter((b) => !b.disabled && b.remainingFraction <= 0 && b.resetTime)
-    .map((b) => b.resetTime!).sort()[0];
+  let best: { at: number; raw: string } | undefined;
+  for (const b of g.buckets) {
+    if (b.disabled || b.remainingFraction > 0 || !b.resetTime) continue;
+    const at = Date.parse(b.resetTime);
+    if (!Number.isFinite(at)) continue;
+    if (!best || at > best.at) best = { at, raw: b.resetTime };
+  }
+  return best?.raw;
 }
 
 export interface QuotaCheck { group: UsageGroup; alternative?: { value: string; name: string } }

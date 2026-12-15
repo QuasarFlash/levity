@@ -416,6 +416,26 @@
           "default": true,
           "markdownDescription": "%cfg.quotaReceipts%"
         },
+        "levity.quotaFallback": {
+          "type": "string",
+          "default": "auto",
+          "enum": [
+            "auto",
+            "sameModel",
+            "off"
+          ],
+          "enumDescriptions": [
+            "%cfg.quotaFallback.auto%",
+            "%cfg.quotaFallback.sameModel%",
+            "%cfg.quotaFallback.off%"
+          ],
+          "markdownDescription": "%cfg.quotaFallback%"
+        },
+        "levity.fallbackModel": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "%cfg.fallbackModel%"
+        },
         "levity.answerBudget": {
           "type": "number",
           "default": 0,

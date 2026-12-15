@@ -81,7 +81,8 @@ export function App() {
     if (state.lastStopReason === "cancelled" && !forced) return;
     const next = state.queue[0];
     dispatch({ type: "dequeue" });
-    const check = checkModelQuota(modelOption, state.quota);
+    // Kann der Host selbst ausweichen, entfällt die Limit-Karte; ist alles leer, erscheint sie wie bisher
+    const check = state.autoFallback ? undefined : checkModelQuota(modelOption, state.quota);
     if (check) { setQuotaHold({ prompt: next, check }); return; }
     dispatchPrompt(next);
   }, [state.busy, state.dispatching, state.queue.length, state.sessionId, state.lastStopReason]);
@@ -140,8 +141,8 @@ export function App() {
   function onSend(p: QueuedPrompt) {
     stick.current = true;
     if (state.busy || state.dispatching) { dispatch({ type: "enqueue", prompt: p }); return; }
-    // Limit-Warnung: Kontingent des gewählten Modells leer? Erst fragen.
-    const check = checkModelQuota(modelOption, state.quota);
+    // Limit-Warnung: Kontingent des gewählten Modells leer? Erst fragen – außer Levity weicht selbst aus.
+    const check = state.autoFallback ? undefined : checkModelQuota(modelOption, state.quota);
     if (check) { setQuotaHold({ prompt: p, check }); return; }
     dispatchPrompt(p);
   }

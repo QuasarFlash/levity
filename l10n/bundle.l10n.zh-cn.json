@@ -215,5 +215,8 @@
   "Restore {0} files to before this prompt?": "将 {0} 个文件恢复到此提示之前的状态？",
   "Checkpoint restored ({0} files)": "已恢复检查点（{0} 个文件）",
   "PR summary copied to clipboard": "PR 摘要已复制到剪贴板",
-  "Older snapshots from this session were already evicted; only the most recent changes can be restored.": "此会话中较早的快照已被清除；仅可恢复最近的更改。"
+  "Older snapshots from this session were already evicted; only the most recent changes can be restored.": "此会话中较早的快照已被清除；仅可恢复最近的更改。",
+  "Quota is available again – back to {0}.": "配额已恢复——切回 {0}。",
+  "{0} has no quota left – continuing with {1}.": "{0} 的配额已用完——改用 {1} 继续。",
+  "No quota left – continuing with {0}.": "配额已用完——改用 {0} 继续。"
 }

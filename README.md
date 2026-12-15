@@ -89,8 +89,12 @@ Once you see how your agents work, take control: define your own agents and orch
 - **Side-by-side diffs in the chat**: old left, new right, changed words highlighted. "Show diff" opens the whole file
   in VS Code's diff view; optionally also with **Accept** / **Reject** when agy asks for permission.
 - **Changed files** after every answer, with diff and undo.
-- **Quota warning** before you send to a model with no quota left; new sessions switch to a model that still has quota.
-  **Run when quota is back**: Levity keeps the message and sends it automatically after the reset.
+- **Keeps going when a quota runs out**: the same chat continues without asking on a model from another quota group
+  of your plan (Gemini ↔ Claude) and switches back to your model by itself as soon as its quota is back. Every switch
+  shows up as one note in the chat. If agy had already started working, Levity does not repeat your message but tells
+  agy to check the files and continue. Off with `levity.quotaFallback: off`.
+- **Quota warning** before you send when every quota is used up (or switching is off); new sessions switch to a model
+  that still has quota. **Run when quota is back**: Levity keeps the message and sends it automatically after the reset.
 - **Quota forecast** in the sidebar: "At this pace: empty Saturday 06:00".
 - **Context meter**: click it to compact the conversation (`/compact`); it turns orange from 80 %.
 - **Full-text session search**: the sidebar search also finds words in your prompts and agy's answers, with a snippet.
@@ -160,6 +164,8 @@ npm run check:brain      # after an agy update: does agy's brain folder still lo
 | `levity.accent` | `feather` | Accent colour: feather, ocean, forest, sunset, mono |
 | `levity.quotaReceipts` | `true` | Show a quota receipt after each answer |
 | `levity.answerBudget` | `0` | Warn when one answer uses more than this % of a weekly quota (0 = off) |
+| `levity.quotaFallback` | `auto` | When a model's quota is used up: `auto` continues on another model of your plan, `sameModel` keeps Gemini on Gemini (reserve first, once available), `off` asks first as before |
+| `levity.fallbackModel` | – | Preferred model to continue with (ID such as `claude-sonnet-5-5`, or its name); empty = first model with quota |
 | `levity.watchdog` | `true` | Warn about subagents that loop, stall or burn tokens fast |
 | `levity.highlightAgentChanges` | `true` | Mark lines agy changed in the editor gutter and scrollbar |
 | `levity.fixWithAgy` | `true` | Offer "Fix with agy" as a quick fix on problems |

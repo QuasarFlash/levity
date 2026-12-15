@@ -11,6 +11,7 @@ import { isSafeExternalUrl, isUncPath } from "../util/security";
 import type { DiffContentProvider } from "../editor/diff";
 import { ChangeTracker, canonicalPath, readSnapshot, restoreFile, type RecordedChange } from "../editor/changes";
 import { tr, uiLanguage } from "../l10n";
+import { TurnActivity } from "../shared/fallback";
 
 const FILE_EXCLUDES = "**/{node_modules,.git,dist,out,build,.next,.venv,__pycache__}/**";
 
@@ -90,6 +91,10 @@ export class ChatPanel {
   autoTitle = false;
   get waitingApproval(): boolean { return this.permissions.size > 0; }
   configOptions: ConfigOption[] = [];
+  /** Was agy im laufenden Sendeversuch schon getan hat (für das Ausweichen bei leerem Kontingent). */
+  readonly activity = new TurnActivity();
+  /** Abbrechen wurde angefordert: nach einem Kontingent-Wechsel darf dann kein Prompt mehr rausgehen. */
+  cancelRequested = false;
   private ready = false;
   private closed = false; // Fenster geschlossen: nichts mehr senden
   get isClosed(): boolean { return this.closed; }
@@ -151,8 +156,14 @@ export class ChatPanel {
     if (update.sessionUpdate === "config_option_update") {
       const next = (update as { configOptions?: ConfigOption[] }).configOptions;
       if (Array.isArray(next)) this.configOptions = next;
+    } else if (update.sessionUpdate === "current_mode_update") {
+      const mode = String((update as { currentModeId?: string }).currentModeId ?? "");
+      if (mode) this.configOptions = this.configOptions.map((o) => (o.id === "mode" || o.category === "mode") ? { ...o, currentValue: mode } : o);
     }
-    if (this.busy) this.changes.observe(update); // nur eigene Antworten, nicht das Wiederladen
+    if (this.busy) {
+      this.changes.observe(update); // nur eigene Antworten, nicht das Wiederladen
+      this.activity.observe(update as { sessionUpdate?: string; content?: unknown });
+    }
     if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") {
       recordCommand(this.commands, update as unknown as ToolCall);
       while (this.commands.size > MAX_COMMANDS) this.commands.delete(this.commands.keys().next().value!);

@@ -43,6 +43,8 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { TurnMeter } from "../features/turnMeter";
 import { QuotaQueue } from "../features/quotaQueue";
+import { QuotaFallback, type FallbackHint } from "../features/quotaFallback";
+import { CONTINUE_PROMPT, fallbackSetting } from "../shared/fallback";
 import { Watchdog } from "../agents/watchdog";
 import { AgentMarks, fixPrompt } from "../editor/agentMarks";
 import type { RecordedChange } from "../editor/changes";
@@ -115,6 +117,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
   private timers = new Set<NodeJS.Timeout>();
   private readonly meter: TurnMeter;
   private readonly quotaQueue: QuotaQueue;
+  private readonly fallback: QuotaFallback;
   private watchdogs = new Map<string, Watchdog>();
   readonly marks: AgentMarks;
   private readonly promptsService: PromptLibraryService;
@@ -145,6 +148,25 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
     this.quotaQueue = new QuotaQueue(() => this.usage, () => this.freshUsage(), (target) => {
       const panel = target as ChatPanel;
       this.notify(panel, tr("Quota is back – Levity sent your message in \"{0}\".", panel.title));
+    });
+    this.fallback = new QuotaFallback({
+      usage: () => this.usage,
+      freshUsage: () => this.freshUsage(),
+      settings: () => {
+        const cfg = vscode.workspace.getConfiguration("levity");
+        return { mode: fallbackSetting(cfg.get("quotaFallback")), preferred: cfg.get<string>("fallbackModel") || undefined };
+      },
+      reserveReady: () => false,
+      setOption: async (target, configId, value) => {
+        const panel = target as ChatPanel;
+        if (!panel.sessionId) return undefined;
+        const conn = await this.connection();
+        const r = await conn.request<any>("session/set_config_option", { sessionId: panel.sessionId, configId, value }, 30_000);
+        if (r?.configOptions) panel.onUpdate({ sessionUpdate: "config_option_update", configOptions: r.configOptions });
+        return r?.configOptions;
+      },
+      hint: (target, h) => (target as ChatPanel).post({ type: "hint", message: fallbackHintText(h) }),
+      log: (line) => this.output.info(line),
     });
     this.marks = new AgentMarks(context.extensionUri);
     this.promptsService = new PromptLibraryService(context, (list) => {
@@ -188,6 +210,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
     this.studioDirty = studioDirty;
     this.editorCtx.onDidChange((ctx) => { for (const p of this.panels) p.post({ type: "editorContext", ctx }); });
     context.subscriptions.push(vscode.workspace.onDidChangeConfiguration((e) => {
+      if (e.affectsConfiguration("levity.quotaFallback") || e.affectsConfiguration("levity.fallbackModel")) this.pushFallbackAll();
       if (!e.affectsConfiguration("levity.accent")) return;
       const theme = { type: "theme" as const, ...this.accent() };
       for (const p of this.panels) p.post(theme);
@@ -344,6 +367,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
           const cwd = remote?.cwd ? remote.cwd.replace(/^\/([A-Za-z]:)/, "$1") : (this.workspaceCwd ?? process.cwd());
           const res = await conn.request<any>("session/load", { sessionId: p.sessionId, cwd, mcpServers: [] }, 60_000);
           p.attachSession(p.sessionId, res?.configOptions ?? p.configOptions);
+          if (!this.fallback.wish(p)) this.fallback.remember(p, p.configOptions);
           p.post({ type: "replayDone" });
         } catch (err) {
           this.output.warn(`reconnect session/load ${p.sessionId}: ${errorText(err)}`);
@@ -728,11 +752,15 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
       this.learnTier(res);
       let configOptions: ConfigOption[] = res?.configOptions ?? [];
       configOptions = await this.applyDefaults(res.sessionId, configOptions);
+      const wished = configOptions;
       const auto = await this.avoidEmptyModel(res.sessionId, configOptions);
       if (auto) configOptions = auto.configOptions;
       if (panel.isClosed) return panel;
       this.bySession.set(res.sessionId, panel);
       panel.attachSession(res.sessionId, configOptions);
+      // Automatisch gewechselt: das ursprüngliche Modell bleibt der Wunsch (Rückkehr, sobald Kontingent da ist)
+      this.fallback.remember(panel, this.fallbackMode() === "off" ? configOptions : wished);
+      this.pushFallback(panel);
       if (auto) panel.post({ type: "hint", message: tr("{0} has no quota left – this session uses {1}.", auto.from, auto.to) });
       this.startWatcher(panel);
       this.changed.fire();
@@ -796,6 +824,8 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
         return;
       }
       panel.attachSession(sessionId, res?.configOptions ?? []);
+      this.fallback.remember(panel, panel.configOptions);
+      this.pushFallback(panel);
       panel.post({ type: "replayDone" });
       this.startWatcher(panel);
       this.changed.fire();
@@ -867,6 +897,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
       if (pt) panel.setTitle(pt);
     }
     panel.beginTurn();
+    panel.cancelRequested = false;
     const turn = panel.turnSeq;
     this.meter.start(panel, panel.sessionId);
     const sessionId = panel.sessionId;
@@ -888,8 +919,25 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
     try {
       const conn = await this.connection();
       const blocks = promptBlocks(text, mentions, extras, this.editorCtx.current);
-      const res = await conn.request<any>("session/prompt", { sessionId: panel.sessionId, prompt: blocks });
+      // Leeres Kontingent: ohne Rückfrage auf einen anderen Topf ausweichen (src/features/quotaFallback.ts)
+      const attempt = await this.fallback.run(panel, async (continuation) => {
+        panel.activity.reset();
+        try {
+          const prompt = continuation ? [{ type: "text", text: CONTINUE_PROMPT }] : blocks;
+          const result = await conn.request<any>("session/prompt", { sessionId, prompt });
+          return { result, errorText: result?.stopReason === "cancelled" ? undefined : panel.activity.errorText, started: panel.activity.started };
+        } catch (error) {
+          return { error, started: panel.activity.started };
+        }
+      }, () => panel.cancelRequested || panel.isClosed || panel.turnSeq !== turn);
       if (panel.turnSeq !== turn) return false; // durch Cancel-Timeout bereits abgeschlossen & neuer Turn läuft
+      if (attempt.skipped) {
+        showChanges();
+        panel.post({ type: "turnEnd", stopReason: "cancelled" });
+        return false;
+      }
+      if (attempt.error !== undefined) throw attempt.error;
+      const res = attempt.result;
       ok = true;
       if (this.eligibilityError) { this.eligibilityError = undefined; this.changed.fire(); }
       showChanges();
@@ -914,6 +962,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
         if (ct) { clearTimeout(ct); this.cancelTimers.delete(panel); }
         showChanges();
         panel.busy = false;
+        this.pushFallback(panel); // Sperren nach Kontingentfehlern ändern, ob Levity ausweichen kann
         this.changed.fire();
         // Beleg: Kontingent vorher/nachher (lädt dabei auch die Anzeige neu)
         void this.meter.finish(panel, sessionId).then((receipt) => {
@@ -925,6 +974,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
   }
 
   cancel(panel: ChatPanel): void {
+    if (panel.busy) panel.cancelRequested = true;
     if (!panel.sessionId || !this.conn) return;
     panel.cancelPendingPermissions();
     this.conn.notify("session/cancel", { sessionId: panel.sessionId });
@@ -951,10 +1001,23 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
       const conn = await this.connection();
       const r = await conn.request<any>("session/set_config_option", { sessionId: panel.sessionId, configId, value }, 30_000);
       if (r?.configOptions) panel.onUpdate({ sessionUpdate: "config_option_update", configOptions: r.configOptions });
+      this.fallback.userChose(panel, configId, value, panel.configOptions);
+      this.pushFallback(panel);
     } catch (e) {
       panel.post({ type: "error", message: errorText(e) });
     }
   }
+
+  // ---------------- Ausweichen bei leerem Kontingent ----------------
+
+  private fallbackMode() { return fallbackSetting(vscode.workspace.getConfiguration("levity").get("quotaFallback")); }
+
+  /** Der Webview melden, ob Levity in diesem Chat selbst ausweichen kann (dann keine Limit-Karte). */
+  private pushFallback(panel: ChatPanel): void {
+    if (!panel.isClosed) panel.post({ type: "autoFallback", available: this.fallback.canFallback(panel) });
+  }
+
+  private pushFallbackAll(): void { for (const p of this.panels) this.pushFallback(p); }
 
   disposed(panel: ChatPanel): void {
     this.panels.delete(panel);
@@ -1152,6 +1215,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
       // außerhalb von try: ein Fehler beim Senden ist kein Verbrauchs- oder Anmeldefehler
       if (!this.usageError) {
         for (const p of this.panels) p.post({ type: "quota", groups: this.usage! });
+        this.pushFallbackAll();
         void this.fetchTierQuietly();
       }
       this.changed.fire();
@@ -1537,6 +1601,11 @@ function waitFor(cond: () => boolean, timeoutMs: number): Promise<boolean> {
     };
     tick();
   });
+}
+
+function fallbackHintText(h: FallbackHint): string {
+  if (h.kind === "back") return tr("Quota is available again – back to {0}.", h.to);
+  return h.group ? tr("{0} has no quota left – continuing with {1}.", h.group, h.to) : tr("No quota left – continuing with {0}.", h.to);
 }
 
 function errorText(e: unknown): string {

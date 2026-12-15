@@ -21,6 +21,11 @@ export interface AcpInitResult {
 
 const MAX_BUFFER_CHARS = 16 * 1024 * 1024;
 
+export interface AcpConnectionOptions {
+  /** Argumente vor "acp" (z. B. ein Node-Skript, wenn agyPath = process.execPath; für Tests). */
+  prefixArgs?: string[];
+}
+
 export class AcpError extends Error {
   constructor(message: string, public readonly code?: number, public readonly data?: unknown) {
     super(message);
@@ -46,6 +51,7 @@ export class AcpConnection extends EventEmitter {
     private readonly cwd: string | undefined,
     private readonly onClientRequest: ClientRequestHandler,
     private readonly log: (line: string) => void,
+    private readonly options: AcpConnectionOptions = {},
   ) {
     super();
   }
@@ -67,7 +73,7 @@ export class AcpConnection extends EventEmitter {
 
   private async doStart(clientVersion: string): Promise<AcpInitResult> {
     this.log(`[acp] spawn ${this.agyPath} acp (cwd=${this.cwd ?? "-"})`);
-    const child = spawn(this.agyPath, ["acp"], {
+    const child = spawn(this.agyPath, [...(this.options.prefixArgs ?? []), "acp"], {
       cwd: this.cwd,
       env: { ...process.env, AGY_CLI_DISABLE_AUTO_UPDATE: process.env.AGY_CLI_DISABLE_AUTO_UPDATE ?? "true" },
       stdio: ["pipe", "pipe", "pipe"],

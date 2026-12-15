@@ -215,5 +215,8 @@
   "Restore {0} files to before this prompt?": "{0} Dateien auf den Stand vor dieser Nachricht zurücksetzen?",
   "Checkpoint restored ({0} files)": "Checkpoint wiederhergestellt ({0} Dateien)",
   "PR summary copied to clipboard": "PR-Zusammenfassung in die Zwischenablage kopiert",
-  "Older snapshots from this session were already evicted; only the most recent changes can be restored.": "Ältere Schnappschüsse dieser Sitzung wurden bereits verworfen; nur die jüngsten Änderungen können wiederhergestellt werden."
+  "Older snapshots from this session were already evicted; only the most recent changes can be restored.": "Ältere Schnappschüsse dieser Sitzung wurden bereits verworfen; nur die jüngsten Änderungen können wiederhergestellt werden.",
+  "Quota is available again – back to {0}.": "Kontingent ist wieder da – zurück zu {0}.",
+  "{0} has no quota left – continuing with {1}.": "{0} hat kein Kontingent mehr – weiter mit {1}.",
+  "No quota left – continuing with {0}.": "Kein Kontingent mehr – weiter mit {0}."
 }

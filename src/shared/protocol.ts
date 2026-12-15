@@ -373,6 +373,8 @@ export type HostToChat =
   | { type: "receipt"; receipt: TurnReceipt }
   | { type: "watchAlert"; alert: WatchAlert }
   | { type: "quotaWait"; wait: QuotaWait | null }
+  /** Levity weicht bei leerem Kontingent selbst aus (dann keine Limit-Karte vor dem Senden). */
+  | { type: "autoFallback"; available: boolean }
   | { type: "budgetHit"; used: number; budget: number }
   | { type: "supportBanner"; reason: "subagents" | "watchdog" | "replay"; count?: number }
   | { type: "sendPrompt"; text: string; mentions?: Mention[] } // wie vom Nutzer abgeschickt (z. B. „Mit agy beheben“)

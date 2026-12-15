@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Keeps going when a quota runs out** (`levity.quotaFallback`, default `auto`): when the selected model's quota is used up, the same chat continues without asking on a model from another quota group of your plan (Gemini ↔ Claude) and returns to your model – including its thinking level – as soon as its quota is back. Each switch appears as one note in the chat. Decisions always start from the model you chose, so the way back works; a model you pick yourself becomes the new choice. If `agy usage` lags behind a quota error, the group counts as empty for about 5 minutes. If agy had already written or used tools in the interrupted answer, Levity does not resend your message but tells agy to check the files and continue. Each quota pot is tried at most once per message; when everything is used up the quota card appears as before. `levity.fallbackModel` sets a preferred model to continue with.
+- **Fix**: the "available again" time of a quota group with several empty windows (e.g. 5-hour and weekly) now uses the latest reset instead of the earliest.
+- **Fix**: mode changes reported by agy (`current_mode_update`) now also update the chat's settings on the extension side.
+
 ## 0.7.2 – 2026-12-15
 
 - **Redesigned Usage & Quota card**: switched the sidebar quota display to **% remaining** (matching the status bar) with full-width fuel-gauge bars, a subtle window time-pace marker, inline refresh, automatic hiding of disabled buckets, and clear dual metadata rows showing **both** reset time and projected exhaustion time without truncation.
