@@ -688,6 +688,8 @@ export interface SidebarState {
   eligibility?: { kind: "age" | "verify" | "other"; url?: string; message: string };
   tier?: string;
   usage?: UsageGroup[];
+  /** levity.sidebar.hiddenQuotaGroups: Namensteile ausgeblendeter Kontingent-Gruppen. */
+  hiddenQuotaGroups?: string[];
   usageError?: string;
   sessions: SessionListItem[];
   sessionsError?: string;

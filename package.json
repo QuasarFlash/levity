@@ -456,6 +456,14 @@
           "default": "",
           "markdownDescription": "%cfg.fallbackModel%"
         },
+        "levity.sidebar.hiddenQuotaGroups": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "markdownDescription": "%cfg.sidebar.hiddenQuotaGroups%"
+        },
         "levity.gemini.maxTokens": {
           "type": "number",
           "default": 15000,
@@ -464,8 +472,14 @@
         },
         "levity.gemini.openIn": {
           "type": "string",
-          "enum": ["integrated", "external"],
-          "enumDescriptions": ["%cfg.gemini.openIn.integrated%", "%cfg.gemini.openIn.external%"],
+          "enum": [
+            "integrated",
+            "external"
+          ],
+          "enumDescriptions": [
+            "%cfg.gemini.openIn.integrated%",
+            "%cfg.gemini.openIn.external%"
+          ],
           "default": "integrated",
           "markdownDescription": "%cfg.gemini.openIn%"
         },

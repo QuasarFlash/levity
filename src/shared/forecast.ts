@@ -5,17 +5,17 @@ import type { UsageBucket } from "./protocol";
 export const WINDOW_MS: Record<string, number> = { weekly: 7 * 24 * 3600_000, "5h": 5 * 3600_000 };
 
 /**
- * Anteil der noch verbleibenden Zeit im aktuellen Kontingent-Fenster (0..1).
- * Dient als dezente Referenzmarke neben dem verbleibenden Kontingent.
+ * Anteil der bereits verstrichenen Zeit im aktuellen Kontingent-Fenster (0..1).
+ * Dient als dezente Referenzmarke neben dem verbrauchten Kontingent.
  */
-export function windowRemainingFraction(b: UsageBucket, now = Date.now()): number | undefined {
+export function windowElapsedFraction(b: UsageBucket, now = Date.now()): number | undefined {
   if (b.disabled || !b.resetTime) return undefined;
   const win = WINDOW_MS[b.window];
   const reset = Date.parse(b.resetTime);
   if (!win || !Number.isFinite(reset)) return undefined;
-  const rem = reset - now;
-  if (rem <= 0) return 0;
-  return Math.min(1, rem / win);
+  const elapsed = now - (reset - win);
+  if (elapsed <= 0) return 0;
+  return Math.min(1, elapsed / win);
 }
 
 /**

@@ -11,6 +11,7 @@
   "Delete the session \"{0}\"? This removes the conversation from agy and cannot be undone.": "¿Eliminar la sesión \"{0}\"? Esto borra la conversación de agy y no se puede deshacer.",
   "Could not delete the session: {0}": "No se pudo eliminar la sesión: {0}",
   "remaining quota": "cuota restante",
+  "used quota": "cuota utilizada",
   "5 hours": "5 horas",
   "Weekly": "Semanal",
   "Agents": "Agentes",
@@ -285,5 +286,6 @@
   "Preparing the Gemini package…": "Preparando el paquete de Gemini…",
   "{0} – Gemini's suggested change": "{0}: cambio propuesto por Gemini",
   "the file changed in the meantime – review the diff again": "el archivo ha cambiado mientras tanto: revisa el diff de nuevo",
-  "the change could not be applied": "no se pudo aplicar el cambio"
+  "the change could not be applied": "no se pudo aplicar el cambio",
+  "{0}% used": "{0} % utilizado"
 }

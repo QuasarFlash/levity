@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { forecastExhaustion, windowRemainingFraction } from "../src/shared/forecast";
-import { buildQuotaBucketView, prepareQuotaGroups, selectCompactBuckets } from "../src/shared/sidebarQuota";
+import { forecastExhaustion, windowElapsedFraction } from "../src/shared/forecast";
+import { buildQuotaBucketView, prepareQuotaGroups, selectCompactBuckets, visibleQuotaGroups } from "../src/shared/sidebarQuota";
 import { agentShares, maxUsed, quotaDelta, tokenSnapshot } from "../src/shared/receipt";
 import { Watchdog, detectLoop, isStalled } from "../src/agents/watchdog";
 import { eligibilityIssue } from "../src/shared/eligibility";
@@ -37,13 +37,13 @@ test("forecast: projects exhaustion before the reset at the current pace", () =>
   assert.equal(forecastExhaustion({ id: "x", name: "x", window: "daily", remainingFraction: 0.5, resetTime: reset }, now), undefined);
 });
 
-test("windowRemainingFraction and sidebarQuota: remaining %, disabled filtering, pace marker, and dual reset/forecast", () => {
+test("windowElapsedFraction and sidebarQuota: used %, disabled filtering, pace marker, and dual reset/forecast", () => {
   const now = Date.parse("2026-12-10T12:00:00Z");
   const reset = new Date(now + 3.5 * 24 * H).toISOString();
-  assert.equal(windowRemainingFraction({ id: "w", name: "w", window: "weekly", remainingFraction: 0.2, resetTime: reset }, now), 0.5);
-  assert.equal(windowRemainingFraction({ id: "w", name: "w", window: "weekly", remainingFraction: 0.2, resetTime: new Date(now - H).toISOString() }, now), 0);
-  assert.equal(windowRemainingFraction({ id: "w", name: "w", window: "weekly", disabled: true, remainingFraction: 1, resetTime: reset }, now), undefined);
-  assert.equal(windowRemainingFraction({ id: "x", name: "x", window: "daily", remainingFraction: 0.5, resetTime: reset }, now), undefined);
+  assert.equal(windowElapsedFraction({ id: "w", name: "w", window: "weekly", remainingFraction: 0.2, resetTime: reset }, now), 0.5);
+  assert.equal(windowElapsedFraction({ id: "w", name: "w", window: "weekly", remainingFraction: 0.2, resetTime: new Date(now - H).toISOString() }, now), 1);
+  assert.equal(windowElapsedFraction({ id: "w", name: "w", window: "weekly", disabled: true, remainingFraction: 1, resetTime: reset }, now), undefined);
+  assert.equal(windowElapsedFraction({ id: "x", name: "x", window: "daily", remainingFraction: 0.5, resetTime: reset }, now), undefined);
 
   const groups: UsageGroup[] = [
     {
@@ -71,30 +71,30 @@ test("windowRemainingFraction and sidebarQuota: remaining %, disabled filtering,
   // Inaktive Buckets werden ausgeblendet, solange aktive vorhanden sind
   assert.deepEqual(prepared[0].buckets.map((b) => b.bucket.id), ["g-w"]);
   const gRow = prepared[0].buckets[0];
-  assert.equal(gRow.remainingPct, 20);
-  assert.equal(gRow.windowRemainingPct, 50);
+  assert.equal(gRow.usedPct, 80);
+  assert.equal(gRow.windowElapsedPct, 50);
   assert.equal(gRow.level, "warn");
   // Sowohl Reset als auch Prognose bleiben gleichzeitig erhalten
   assert.equal(gRow.bucket.resetTime, reset);
   assert.ok(gRow.forecastAt && gRow.forecastAt < Date.parse(reset));
 
   const cRow = prepared[1].buckets[0];
-  assert.equal(cRow.remainingPct, 85);
+  assert.equal(cRow.usedPct, 15);
   assert.equal(cRow.level, "ok");
   assert.equal(cRow.forecastAt, undefined);
 
   // Fallback: Gruppe mit ausschließlich deaktivierten Buckets bleibt erhalten
   assert.equal(prepared[2].buckets[0].level, "disabled");
 
-  // Sehr kleiner positiver Rest wird als 1 % statt 0 % („Limit erreicht“) dargestellt
+  // Sehr kleiner positiver Rest wird als 99 % verbraucht statt 100 % („Limit erreicht“) dargestellt
   const tiny = buildQuotaBucketView({ id: "t", name: "t", window: "weekly", remainingFraction: 0.004, resetTime: reset }, now);
-  assert.equal(tiny.remainingPct, 1);
+  assert.equal(tiny.usedPct, 99);
   assert.equal(tiny.level, "warn");
   const zero = buildQuotaBucketView({ id: "z", name: "z", window: "weekly", remainingFraction: 0, resetTime: reset }, now);
-  assert.equal(zero.remainingPct, 0);
+  assert.equal(zero.usedPct, 100);
   assert.equal(zero.level, "empty");
 
-  // Kompaktauswahl wählt kritischste aktive Buckets zuerst
+  // Kompaktauswahl wählt am stärksten ausgelastete aktive Buckets zuerst
   const top = selectCompactBuckets(prepared, 2);
   assert.deepEqual(top.map((e) => e.item.bucket.id), ["g-w", "c-w"]);
 });
@@ -253,4 +253,14 @@ test("replay: plainText entfernt Markdown für einzeilige Anzeige", async () => 
   const { plainText } = await import("../src/agents/replay");
   assert.equal(plainText("**Livetest** of [bug.ts](file:///./bug.ts) and `notes.md`"), "Livetest of bug.ts and notes.md");
   assert.equal(plainText("## Title\n- item"), "Title\n• item");
+});
+
+test("visibleQuotaGroups: hides groups by part of their name, case-insensitive; empty list shows all", () => {
+  const g = (name: string): UsageGroup => ({ name, buckets: [] });
+  const all = [g("Gemini Models"), g("Claude and GPT Models"), g("Other")];
+  assert.equal(visibleQuotaGroups(all, []), all);
+  assert.equal(visibleQuotaGroups(all, undefined), all);
+  assert.equal(visibleQuotaGroups(undefined, ["claude"]), undefined);
+  assert.deepEqual(visibleQuotaGroups(all, ["CLAUDE"])?.map((x) => x.name), ["Gemini Models", "Other"]);
+  assert.deepEqual(visibleQuotaGroups(all, ["gpt", " ", "other"])?.map((x) => x.name), ["Gemini Models"]);
 });

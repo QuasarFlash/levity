@@ -72,5 +72,6 @@
   "cfg.gemini.maxTokens": "“普通”级别下 Gemini 包的大小上限，单位为 Token（按字符数 / 4 估算）。Levity 依次缩减项目地图、导入、差异、项目知识和打开的文件；问题和选中内容永不截断。“大”级别只发出警告。",
   "cfg.gemini.openIn": "“复制并打开 Gemini”在何处打开 Gemini 网页应用。",
   "cfg.gemini.openIn.integrated": "VS Code 内置浏览器，在编辑器旁边打开（不可用时改用你的常规浏览器）。",
-  "cfg.gemini.openIn.external": "你的常规浏览器。"
+  "cfg.gemini.openIn.external": "你的常规浏览器。",
+  "cfg.sidebar.hiddenQuotaGroups": "在侧边栏和状态栏中隐藏的配额组，按名称的一部分匹配（不区分大小写），例如 `[\"claude\", \"gpt\"]`。留空 = 全部显示。不影响配额用完时切换到其他模型。"
 }

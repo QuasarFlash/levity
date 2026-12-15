@@ -72,5 +72,6 @@
   "cfg.gemini.maxTokens": "Größengrenze eines Gemini-Pakets auf Stufe Normal, in Tokens (geschätzt als Zeichen / 4). Levity kürzt in dieser Reihenfolge Projektkarte, Importe, Diff, Projektwissen und offene Datei; Frage und Auswahl werden nie gekürzt. Stufe Groß warnt nur.",
   "cfg.gemini.openIn": "Wo „Kopieren & Gemini öffnen“ die Gemini-Web-App öffnet.",
   "cfg.gemini.openIn.integrated": "Eingebauter Browser von VS Code, neben dem Editor (fällt auf Ihren normalen Browser zurück, wenn nicht verfügbar).",
-  "cfg.gemini.openIn.external": "Ihr normaler Browser."
+  "cfg.gemini.openIn.external": "Ihr normaler Browser.",
+  "cfg.sidebar.hiddenQuotaGroups": "Kontingent-Gruppen, die Seitenleiste und Statusleiste ausblenden, über einen Teil ihres Namens (Groß-/Kleinschreibung egal), z. B. `[\"claude\", \"gpt\"]`. Leer = alle anzeigen. Der Wechsel auf ein anderes Modell bei leerem Kontingent bleibt davon unberührt."
 }

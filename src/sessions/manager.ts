@@ -260,6 +260,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
     this.studioDirty = studioDirty;
     this.editorCtx.onDidChange((ctx) => { for (const p of this.panels) p.post({ type: "editorContext", ctx }); });
     context.subscriptions.push(vscode.workspace.onDidChangeConfiguration((e) => {
+      if (e.affectsConfiguration("levity.sidebar.hiddenQuotaGroups")) this.changed.fire();
       if (e.affectsConfiguration("levity.quotaFallback") || e.affectsConfiguration("levity.fallbackModel") || e.affectsConfiguration("levity.geminiReserve")) {
         this.pushFallbackAll();
         this.changed.fire();
@@ -1773,7 +1774,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
       account: this.accountInfo(),
       remote: this.remoteService.info,
       eligibility: this.eligibilityError ? { ...eligibilityIssue(this.eligibilityError)!, message: this.eligibilityError } : undefined,
-      tier: this.tier, usage: this.usage, usageError: this.usageError,
+      tier: this.tier, usage: this.usage, hiddenQuotaGroups: this.hiddenQuotaGroups(), usageError: this.usageError,
       sessions, sessionsError: this.sessionsError,
       workspaceCwd: this.workspaceCwd ? pathKey(this.workspaceCwd) : undefined,
       loading: this.loading, locale: uiLanguage(),
@@ -1793,6 +1794,12 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
 
   /** Für die Statusleiste: aktuelle Kontingentdaten. */
   get usageGroups(): UsageGroup[] | undefined { return this.usage; }
+
+  /** Namensteile der Kontingent-Gruppen, die Seitenleiste und Statusleiste ausblenden. */
+  hiddenQuotaGroups(): string[] {
+    const v = vscode.workspace.getConfiguration("levity").get<unknown>("sidebar.hiddenQuotaGroups");
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+  }
 
   /** Anmeldewege, die agy anbietet – ohne API-Schlüssel (dafür bräuchte es eine Eingabe, die ACP nicht vorsieht). */
   private authMethods(): AuthMethodInfo[] | undefined {

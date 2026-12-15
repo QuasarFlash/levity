@@ -1,8 +1,9 @@
-// Statusleisten-Eintrag: zeigt das knappste Kontingent, Tooltip mit allen Balken, Klick öffnet die Seitenleiste.
+// Statusleisten-Eintrag: zeigt den höchsten Kontingent-Verbrauch, Tooltip mit allen Balken, Klick öffnet die Seitenleiste.
 import * as vscode from "vscode";
 import type { SessionManager } from "../sessions/manager";
 import type { UsageGroup } from "../shared/protocol";
 import { tr, uiLanguage } from "../l10n";
+import { visibleQuotaGroups } from "../shared/sidebarQuota";
 
 export function createStatusBar(manager: SessionManager): vscode.Disposable {
   const item = vscode.window.createStatusBarItem("levity.usage", vscode.StatusBarAlignment.Right, 100);
@@ -10,19 +11,32 @@ export function createStatusBar(manager: SessionManager): vscode.Disposable {
   item.command = "levity.sidebar.focus";
 
   const render = () => {
-    const groups = manager.usageGroups;
+    const groups = visibleQuotaGroups(manager.usageGroups, manager.hiddenQuotaGroups());
     if (!groups?.length) {
-      item.text = "$(feather) Levity";
+      item.text = "$(sparkle) Levity";
       item.tooltip = "Levity";
       item.backgroundColor = undefined;
+      item.color = undefined;
       item.show();
       return;
     }
-    const usable = groups.flatMap((g) => g.buckets.filter((b) => !b.disabled && b.remainingFraction > 0).map((b) => ({ g, b })));
-    const min = usable.sort((a, b) => a.b.remainingFraction - b.b.remainingFraction)[0];
-    const pct = min ? Math.round(min.b.remainingFraction * 100) : 0;
-    item.text = `$(feather) ${tr("{0}% left", pct)}`;
-    item.backgroundColor = pct <= 10 ? new vscode.ThemeColor("statusBarItem.warningBackground") : undefined;
+    const active = groups.flatMap((g) => g.buckets.filter((b) => !b.disabled).map((b) => ({ g, b })));
+    const highest = active.sort((a, b) => a.b.remainingFraction - b.b.remainingFraction)[0];
+    if (!highest) {
+      item.text = "$(sparkle) Levity";
+      item.tooltip = tooltip(groups);
+      item.backgroundColor = undefined;
+      item.color = undefined;
+      item.show();
+      return;
+    }
+    const rem = Math.max(0, Math.min(1, highest.b.remainingFraction));
+    const used = rem <= 0 ? 100 : rem >= 1 ? 0 : Math.min(99, Math.round((1 - rem) * 100));
+    const icon = used >= 90 ? "$(warning)" : "$(sparkle)";
+    // „verbraucht“ ausgeschrieben, damit die Zahl nicht als Rest gelesen wird
+    item.text = `${icon} ${tr("{0}% used", used)}`;
+    item.backgroundColor = undefined;
+    item.color = undefined;
     item.tooltip = tooltip(groups);
     item.show();
   };
@@ -34,12 +48,16 @@ export function createStatusBar(manager: SessionManager): vscode.Disposable {
 
 function tooltip(groups: UsageGroup[]): vscode.MarkdownString {
   const md = new vscode.MarkdownString(undefined, true);
-  md.appendMarkdown(`**Levity** – ${tr("remaining quota")}\n\n`);
+  md.appendMarkdown(`**Levity** – ${tr("used quota")}\n\n`);
   for (const g of groups) {
+    const active = g.buckets.filter((b) => !b.disabled);
+    const list = active.length ? active : g.buckets;
     md.appendMarkdown(`**${g.name}**\n\n`);
-    for (const b of g.buckets) {
+    for (const b of list) {
       const label = b.window === "5h" ? tr("5 hours") : b.window === "weekly" ? tr("Weekly") : b.name;
-      const value = b.disabled ? "–" : `${Math.round(b.remainingFraction * 100)}%`;
+      const rem = Math.max(0, Math.min(1, b.remainingFraction));
+      const used = rem <= 0 ? 100 : rem >= 1 ? 0 : Math.min(99, Math.round((1 - rem) * 100));
+      const value = b.disabled ? "–" : `${used}%`;
       const reset = b.resetTime && !b.disabled ? ` · ${new Date(b.resetTime).toLocaleString(uiLanguage())}` : "";
       md.appendMarkdown(`- ${label}: ${value}${reset}\n`);
     }

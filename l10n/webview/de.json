@@ -628,7 +628,7 @@
   "Pin": "Anpinnen",
   "Est. empty": "Vorauss. leer",
   "Clear search": "Suche leeren",
-  "Time remaining in this window: {0}%": "Restzeit in diesem Zeitraum: {0} %",
+  "Time elapsed in this window: {0}%": "Verstrichene Zeit in diesem Zeitraum: {0} %",
   "Teams": "Teams",
   "Ask Gemini via the clipboard – saves agy quota. Nothing is sent to agy.": "Gemini über die Zwischenablage fragen – spart agy-Kontingent. An agy wird nichts gesendet.",
   "To Gemini": "An Gemini",

@@ -7,7 +7,7 @@ import { Icon } from "../shared/Icon";
 import { TeamRunDialog, type RunnableTeam } from "../shared/TeamRun";
 import logo from "../shared/logo.png?inline";
 import { Splash } from "./Splash";
-import { COMPACT_BUCKET_LIMIT, prepareQuotaGroups, selectCompactBuckets, type QuotaBucketView } from "../../src/shared/sidebarQuota";
+import { COMPACT_BUCKET_LIMIT, prepareQuotaGroups, selectCompactBuckets, visibleQuotaGroups, type QuotaBucketView } from "../../src/shared/sidebarQuota";
 import { AGE_HELP_URL } from "../../src/shared/eligibility";
 import { REMOTE_CONTROL_URL } from "../../src/shared/links";
 
@@ -153,7 +153,8 @@ const bucketLabel = (b: UsageBucket) => (b.window === "5h" ? t("5 hours") : b.wi
 function Quota({ state, open, onToggle, expanded, onToggleExpanded }: {
   state: SidebarState; open: boolean; onToggle: () => void; expanded: boolean; onToggleExpanded: () => void;
 }) {
-  const groups = useMemo(() => prepareQuotaGroups(state.usage), [state.usage]);
+  // levity.sidebar.hiddenQuotaGroups: einzelne Kontingent-Gruppen (z. B. "claude") ausblenden
+  const groups = useMemo(() => prepareQuotaGroups(visibleQuotaGroups(state.usage, state.hiddenQuotaGroups)), [state.usage, state.hiddenQuotaGroups]);
   const totalBuckets = groups.reduce((n, g) => n + g.buckets.length, 0);
   const canCompact = totalBuckets > COMPACT_BUCKET_LIMIT;
   const compact = canCompact && !expanded;
@@ -219,12 +220,12 @@ function Quota({ state, open, onToggle, expanded, onToggleExpanded }: {
 }
 
 function QuotaRow({ item }: { item: QuotaBucketView }) {
-  const { bucket: b, remainingPct, windowRemainingPct, forecastAt, level } = item;
+  const { bucket: b, usedPct, windowElapsedPct, forecastAt, level } = item;
   const label = bucketLabel(b);
-  const showPace = windowRemainingPct !== undefined && windowRemainingPct > 2 && windowRemainingPct < 98 && level !== "disabled" && level !== "empty";
+  const showPace = windowElapsedPct !== undefined && windowElapsedPct > 2 && windowElapsedPct < 98 && level !== "disabled" && level !== "empty";
   const tip = [
     b.description,
-    showPace ? t("Time remaining in this window: {0}%", windowRemainingPct) : "",
+    showPace ? t("Time elapsed in this window: {0}%", windowElapsedPct) : "",
     forecastAt ? t("Projected from your average pace in this window") : "",
   ].filter(Boolean).join("\n");
 
@@ -236,9 +237,9 @@ function QuotaRow({ item }: { item: QuotaBucketView }) {
           {level === "disabled" ? (
             <span className="lv-muted">–</span>
           ) : level === "empty" ? (
-            <span className="sb-q-empty">{t("limit reached")}</span>
+            <span className="sb-q-empty">100% · {t("limit reached")}</span>
           ) : (
-            <><strong>{remainingPct}%</strong> <span className="sb-q-unit">{t("left")}</span></>
+            <strong>{usedPct}%</strong>
           )}
         </span>
       </div>
@@ -248,24 +249,24 @@ function QuotaRow({ item }: { item: QuotaBucketView }) {
         aria-label={label}
         aria-valuemin={0}
         aria-valuemax={100}
-        aria-valuenow={level === "disabled" ? 0 : remainingPct}
-        aria-valuetext={level === "disabled" ? t("disabled") : level === "empty" ? t("limit reached") : `${remainingPct}% ${t("left")}`}
+        aria-valuenow={level === "disabled" ? 0 : usedPct}
+        aria-valuetext={level === "disabled" ? t("disabled") : level === "empty" ? t("limit reached") : `${usedPct}%`}
       >
-        <div className="sb-meter-fill" style={{ width: `${level === "disabled" ? 0 : remainingPct}%` }} />
-        {showPace && <span className="sb-meter-pace" style={{ left: `${windowRemainingPct}%` }} aria-hidden="true" />}
+        <div className="sb-meter-fill" style={{ width: `${level === "disabled" ? 0 : usedPct}%` }} />
+        {showPace && <span className="sb-meter-pace" style={{ left: `${windowElapsedPct}%` }} aria-hidden="true" />}
       </div>
       {(b.resetTime || forecastAt) && level !== "disabled" && (
         <div className="sb-q-meta">
           {b.resetTime && (
-            <span className="sb-q-reset">
-              <Icon name="refresh" size={10} />
-              <span>{level === "empty" ? t("Available again") : t("Resets")}: {formatReset(b.resetTime)}</span>
+            <span className="sb-q-reset" title={`${level === "empty" ? t("Available again") : t("Resets")}: ${formatReset(b.resetTime)}`}>
+              <Icon name="refresh" size={9} />
+              <span>{formatReset(b.resetTime)}</span>
             </span>
           )}
           {forecastAt && (
             <span className="sb-q-forecast" title={t("Projected from your average pace in this window")}>
-              <Icon name="clock" size={10} />
-              <span>{t("Est. empty")}: {formatReset(new Date(forecastAt).toISOString())}</span>
+              <Icon name="clock" size={9} />
+              <span>{t("empty")} {formatReset(new Date(forecastAt).toISOString())}</span>
             </span>
           )}
         </div>
@@ -313,9 +314,8 @@ function Studio({ studio, ready, onRun }: { studio: StudioSummary; ready: boolea
             ))}
           </ul>
         </div>
-      ) : (
-        <div className="sb-quick-empty lv-muted sb-small">
-          {t("Custom agents are specialists agy can hand work to – a reviewer, a test writer, a docs writer …")}{" "}
+      ) : !hasTeams && (
+        <div className="sb-quick-empty sb-small">
           <button type="button" className="sb-link" onClick={() => open({ tab: "agents", create: true })}>{t("Create your first agent")}</button>
         </div>
       )}

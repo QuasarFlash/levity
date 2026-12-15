@@ -72,5 +72,6 @@
   "cfg.gemini.maxTokens": "Límite de tamaño de un paquete de Gemini en el nivel Normal, en tokens (estimados como caracteres / 4). Levity recorta en este orden el mapa del proyecto, las importaciones, el diff, el conocimiento del proyecto y el archivo abierto; la pregunta y la selección nunca se recortan. El nivel Grande solo avisa.",
   "cfg.gemini.openIn": "Dónde abre «Copiar y abrir Gemini» la aplicación web de Gemini.",
   "cfg.gemini.openIn.integrated": "Navegador integrado de VS Code, junto al editor (si no está disponible, se usa tu navegador habitual).",
-  "cfg.gemini.openIn.external": "Tu navegador habitual."
+  "cfg.gemini.openIn.external": "Tu navegador habitual.",
+  "cfg.sidebar.hiddenQuotaGroups": "Grupos de cuota que se ocultan en la barra lateral y en la barra de estado, por parte de su nombre (sin distinguir mayúsculas), p. ej. `[\"claude\", \"gpt\"]`. Vacío = mostrar todos. No afecta al cambio a otro modelo cuando se agota una cuota."
 }

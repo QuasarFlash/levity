@@ -628,7 +628,7 @@
   "Pin": "Fijar",
   "Est. empty": "Vacía aprox.",
   "Clear search": "Borrar búsqueda",
-  "Time remaining in this window: {0}%": "Tiempo restante en esta ventana: {0} %",
+  "Time elapsed in this window: {0}%": "Tiempo transcurrido en esta ventana: {0} %",
   "Teams": "Equipos",
   "Ask Gemini via the clipboard – saves agy quota. Nothing is sent to agy.": "Preguntar a Gemini por el portapapeles: ahorra cuota de agy. No se envía nada a agy.",
   "To Gemini": "A Gemini",

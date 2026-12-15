@@ -11,6 +11,7 @@
   "Delete the session \"{0}\"? This removes the conversation from agy and cannot be undone.": "删除会话“{0}”？这会从 agy 中移除该对话，且无法撤销。",
   "Could not delete the session: {0}": "无法删除会话：{0}",
   "remaining quota": "剩余配额",
+  "used quota": "已用配额",
   "5 hours": "5 小时",
   "Weekly": "每周",
   "Agents": "代理",
@@ -285,5 +286,6 @@
   "Preparing the Gemini package…": "正在准备 Gemini 包…",
   "{0} – Gemini's suggested change": "{0} – Gemini 建议的更改",
   "the file changed in the meantime – review the diff again": "文件在此期间已更改，请重新查看差异",
-  "the change could not be applied": "无法应用更改"
+  "the change could not be applied": "无法应用更改",
+  "{0}% used": "已用 {0}%"
 }

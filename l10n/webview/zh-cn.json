@@ -628,7 +628,7 @@
   "Pin": "置顶",
   "Est. empty": "预计耗尽",
   "Clear search": "清除搜索",
-  "Time remaining in this window: {0}%": "本周期剩余时间：{0}%",
+  "Time elapsed in this window: {0}%": "本周期已过时间：{0}%",
   "Teams": "团队",
   "Ask Gemini via the clipboard – saves agy quota. Nothing is sent to agy.": "通过剪贴板询问 Gemini，节省 agy 配额。不会向 agy 发送任何内容。",
   "To Gemini": "交给 Gemini",
