@@ -92,6 +92,10 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand("levity.openAgentMap", () => withPanel(manager, (p) => manager.openAgentMap(p))),
     vscode.commands.registerCommand("levity.manageMcp", () => manager.mcpPick()),
     vscode.commands.registerCommand("levity.openCatalog", () => manager.openCatalog()),
+    vscode.commands.registerCommand("levity.sendToGemini", async () => {
+      const panel = manager.focusedPanel() ?? await manager.activePanel();
+      panel.requestHandoff();
+    }),
     vscode.commands.registerCommand("levity.addSelectionToChat", async () => {
       const editor = vscode.window.activeTextEditor;
       if (!editor || editor.selection.isEmpty) return;

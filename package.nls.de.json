@@ -67,5 +67,10 @@
   "cmd.previewDemoReplay": "Swarm-Replay-Demo ansehen",
   "wt.shape.title": "Agenten gestalten & Schwärme inspizieren",
   "wt.shape.desc": "Erstelle eigene Subagenten aus 1-Klick-Starter-Vorlagen, baue visuelle Team-Vorlagen, entdecke geprüfte MCP-Server & Plugins oder teste die interaktive Swarm-Replay-Demo.\n[Agent Studio öffnen](command:levity.openStudio) · [Swarm-Replay-Demo ansehen](command:levity.previewDemoReplay) · [Katalog öffnen](command:levity.openCatalog) · [Projektseite öffnen](command:levity.openProject)",
-  "cfg.notificationSound": "Spielt einen dezenten Ton ab, wenn agy eine längere Antwort beendet oder auf eine Freigabe wartet."
+  "cfg.notificationSound": "Spielt einen dezenten Ton ab, wenn agy eine längere Antwort beendet oder auf eine Freigabe wartet.",
+  "cmd.sendToGemini": "Gemini fragen (über die Zwischenablage)",
+  "cfg.gemini.maxTokens": "Größengrenze eines Gemini-Pakets auf Stufe Normal, in Tokens (geschätzt als Zeichen / 4). Levity kürzt in dieser Reihenfolge Projektkarte, Importe, Diff, Projektwissen und offene Datei; Frage und Auswahl werden nie gekürzt. Stufe Groß warnt nur.",
+  "cfg.gemini.openIn": "Wo „Kopieren & Gemini öffnen“ die Gemini-Web-App öffnet.",
+  "cfg.gemini.openIn.integrated": "Eingebauter Browser von VS Code, neben dem Editor (fällt auf Ihren normalen Browser zurück, wenn nicht verfügbar).",
+  "cfg.gemini.openIn.external": "Ihr normaler Browser."
 }

@@ -93,6 +93,11 @@
         "category": "Levity"
       },
       {
+        "command": "levity.sendToGemini",
+        "title": "%cmd.sendToGemini%",
+        "category": "Levity"
+      },
+      {
         "command": "levity.login",
         "title": "%cmd.login%",
         "category": "Levity"
@@ -263,6 +268,11 @@
           "command": "levity.addSelectionToChat",
           "when": "editorHasSelection",
           "group": "levity@1"
+        },
+        {
+          "command": "levity.sendToGemini",
+          "when": "editorHasSelection",
+          "group": "levity@2"
         }
       ],
       "editor/title": [
@@ -445,6 +455,19 @@
           "type": "string",
           "default": "",
           "markdownDescription": "%cfg.fallbackModel%"
+        },
+        "levity.gemini.maxTokens": {
+          "type": "number",
+          "default": 15000,
+          "minimum": 1000,
+          "markdownDescription": "%cfg.gemini.maxTokens%"
+        },
+        "levity.gemini.openIn": {
+          "type": "string",
+          "enum": ["integrated", "external"],
+          "enumDescriptions": ["%cfg.gemini.openIn.integrated%", "%cfg.gemini.openIn.external%"],
+          "default": "integrated",
+          "markdownDescription": "%cfg.gemini.openIn%"
         },
         "levity.geminiReserve.monthlyTokenLimit": {
           "type": "number",

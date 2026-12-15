@@ -334,6 +334,60 @@ export interface ChangedFile {
 }
 export interface ChangeSet { id: string; files: ChangedFile[] }
 
+// ---------- Gemini-Übergabe (src/handoff) ----------
+
+export type HandoffLevel = "question" | "normal" | "large";
+export interface HandoffPartView {
+  key: string;
+  kind: string;
+  label: string;
+  tokens: number;
+  truncated: boolean;
+  excluded: boolean;
+  /** Folgepaket: dem Gemini-Chat schon bekannt und unverändert. */
+  known: boolean;
+  /** Wegen des Budgets ganz weggelassen. */
+  dropped: boolean;
+  removable: boolean;
+}
+export interface HandoffFindingView { id: string; part: string; line: number; kind: string; sample: string; unredacted: boolean }
+export interface HandoffPreview {
+  id: string;
+  level: HandoffLevel;
+  question: string;
+  parts: HandoffPartView[];
+  totalTokens: number;
+  budget: number;
+  overBudget: boolean;
+  findings: HandoffFindingView[];
+  skipped: { label: string; reason: string }[];
+  /** Es läuft schon ein Gemini-Chat aus diesem Levity-Chat. */
+  canFollowUp: boolean;
+  newChat: boolean;
+  needRound: number;
+}
+export type HandoffOpenResult = "integrated" | "external" | "focused" | "switch";
+export interface HandoffEditView {
+  path: string;
+  ok: boolean;
+  reason?: string;
+  isNew?: boolean;
+  added?: number;
+  removed?: number;
+  state?: "applied" | "rejected" | "failed";
+}
+export interface HandoffAnswerView {
+  answerId: string;
+  packageId?: string;
+  status: "ok" | "incomplete" | "plain" | "foreign";
+  markdown: string;
+  edits: HandoffEditView[];
+  needs: string[];
+  /** Zweite Nachforderung: lieber agy fragen. */
+  suggestAgy: boolean;
+  needRound: number;
+}
+
 // ---------- Chat-Webview ----------
 
 export interface ChatInit {
@@ -379,6 +433,14 @@ export type HostToChat =
   | { type: "supportBanner"; reason: "subagents" | "watchdog" | "replay"; count?: number }
   | { type: "sendPrompt"; text: string; mentions?: Mention[] } // wie vom Nutzer abgeschickt (z. B. „Mit agy beheben“)
   | { type: "sound"; kind: "done" | "approval" }
+  /** Gemini-Übergabe: Vorschau (neu oder ersetzt die mit derselben id). */
+  | { type: "handoffPreview"; preview: HandoffPreview }
+  | { type: "handoffSent"; id: string; how: HandoffOpenResult; mac: boolean; followUp: boolean }
+  | { type: "handoffAnswer"; answer: HandoffAnswerView }
+  | { type: "handoffNotice"; kind: "empty" | "package" | "foreign"; id?: string }
+  | { type: "handoffEditState"; answerId: string; path: string; state: "applied" | "rejected" | "failed"; reason?: string }
+  /** Befehl levity.sendToGemini: Text im Eingabefeld an die Übergabe geben. */
+  | { type: "handoffRequest" }
   | ThemeMessage;
 
 /** Gespeicherte Vorlage aus der Prompt-Bibliothek. */
@@ -438,7 +500,15 @@ export type ChatToHost =
   | { type: "dismissSupport" }
   | { type: "openSponsor" }
   | { type: "openStudio"; focus?: StudioFocus }
-  | { type: "runCommand"; command: LevityCommandId };
+  | { type: "runCommand"; command: LevityCommandId }
+  | { type: "handoffPrepare"; question: string; mentions?: Mention[]; extras?: PromptExtras }
+  | { type: "handoffUpdate"; id: string; level?: HandoffLevel; toggle?: string; unredact?: string; newChat?: boolean; addFiles?: boolean }
+  | { type: "handoffCopy"; id: string }
+  | { type: "handoffPaste"; force?: boolean }
+  | { type: "handoffNeed"; answerId: string }
+  | { type: "handoffApply"; answerId: string; path: string }
+  | { type: "handoffToAgy"; answerId: string }
+  | { type: "handoffOpenExternal" };
 
 /** Befehle, die das Slash-Menü im Host auslösen darf. */
 export type LevityCommandId = "levity.setupGeminiReserve" | "levity.newSession" | "levity.manageMcp" | "levity.openCatalog" | "levity.whatsNew" | "levity.login" | "levity.refresh" | "levity.openSettings" | "levity.showUsage" | "levity.switchAccount";

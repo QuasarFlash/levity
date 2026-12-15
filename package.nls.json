@@ -67,5 +67,10 @@
   "cmd.previewDemoReplay": "Preview Swarm Replay Demo",
   "wt.shape.title": "Shape your agents & inspect swarms",
   "wt.shape.desc": "Create custom subagents from 1-click starter templates, wire visual Team Presets, browse verified MCP servers & plugins, or scrub through an interactive Swarm Replay demo.\n[Open Agent Studio](command:levity.openStudio) · [Preview Swarm Replay Demo](command:levity.previewDemoReplay) · [Browse Catalog](command:levity.openCatalog) · [Open Project Page](command:levity.openProject)",
-  "cfg.notificationSound": "Play a gentle chime when agy finishes a long answer or waits for permission."
+  "cfg.notificationSound": "Play a gentle chime when agy finishes a long answer or waits for permission.",
+  "cmd.sendToGemini": "Ask Gemini (via clipboard)",
+  "cfg.gemini.maxTokens": "Size limit of a Gemini package at level Normal, in tokens (estimated as characters / 4). Levity shortens the project map, imports, diff, project knowledge and open file in that order; the question and the selection are never cut. Level Large only warns.",
+  "cfg.gemini.openIn": "Where \"Copy & open Gemini\" opens the Gemini web app.",
+  "cfg.gemini.openIn.integrated": "VS Code's built-in browser, beside the editor (falls back to your normal browser if unavailable).",
+  "cfg.gemini.openIn.external": "Your normal browser."
 }

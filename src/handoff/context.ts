@@ -1,0 +1,180 @@
+// Gemini-Übergabe: sammelt beim Klick frisch die Teile des Pakets – lokal, ohne agy oder eine andere KI.
+//  Schicht 1 Projektkarte (Baum, Sprachen, Manifeste, Symbole), Schicht 2 Projektwissen,
+//  Schicht 3 Aufgabe (Frage, Auswahl, offene Datei, @-Dateien, direkte Importe, Probleme, Git-Diff).
+// Editor, Diagnosen, Git und Symbole kommen über deps (der Host nutzt vscode, Tests nicht).
+import fs from "node:fs";
+import path from "node:path";
+import { isBinaryName, isExcludedPath, looksBinary, relInside, GitIgnore } from "./ignore";
+import { isSecretPath } from "./secrets";
+import { directImports, languageOf, projectKnowledge, renderProjectMap, scanProject, type ProjectScan } from "./project";
+import type { SourcePart } from "./pack";
+
+export interface Problem { line: number; severity: "error" | "warning"; message: string }
+
+export interface ContextDeps {
+  /** Aktueller Text (ungespeicherte Editor-Änderungen eingeschlossen); undefined = nicht lesbar. */
+  readText(abs: string): string | undefined;
+  problems(abs: string): Problem[];
+  /** `git diff` dieser Dateien (relativ zur Wurzel); undefined ohne Git. */
+  gitDiff(root: string, rels: string[]): Promise<string | undefined>;
+  /** Namen wichtiger Funktionen und Klassen (mit Zeitlimit, zwischengespeichert). */
+  symbols(abs: string): Promise<string[]>;
+}
+
+export interface CollectRequest {
+  root?: string;
+  question: string;
+  selection?: { abs?: string; startLine: number; endLine: number; text: string; lang?: string };
+  openFile?: string;
+  mentions?: string[];
+  /** Stufe "Groß": vom Nutzer gewählte ganze Dateien. */
+  largeFiles?: string[];
+  /** Nachforderung: nur diese Dateien (relativ) – sonst nichts außer der Frage. */
+  needFiles?: string[];
+}
+
+export interface Skipped { label: string; reason: string }
+
+/** Größere Dateien werden nicht mitgeschickt (auch nicht in "Groß"). */
+export const MAX_FILE_CHARS = 400_000;
+const MAX_IMPORTS = 8;
+const MAX_SYMBOL_FILES = 8;
+const MAX_PROBLEMS = 40;
+
+const LANG_ID: Record<string, string> = { ts: "ts", tsx: "tsx", js: "js", jsx: "jsx", mjs: "js", cjs: "js", py: "python", cs: "csharp", go: "go", rs: "rust", java: "java", kt: "kotlin", rb: "ruby", php: "php", json: "json", md: "markdown", yml: "yaml", yaml: "yaml", html: "html", css: "css", scss: "scss", sh: "bash", ps1: "powershell", sql: "sql", toml: "toml", xml: "xml", vue: "vue", svelte: "svelte", c: "c", cpp: "cpp", h: "c", hpp: "cpp", swift: "swift", dart: "dart" };
+export const fenceLang = (name: string) => LANG_ID[name.slice(name.lastIndexOf(".") + 1).toLowerCase()] ?? "";
+
+/** .gitignore-Regeln für einen Pfad: Wurzel, .git/info/exclude und alle Ordner auf dem Weg. */
+export function ignoreFor(root: string, rel: string): GitIgnore {
+  const ig = new GitIgnore();
+  const read = (f: string) => { try { return fs.readFileSync(f, "utf8"); } catch { return undefined; } };
+  const top = read(path.join(root, ".gitignore"));
+  if (top) ig.add(top);
+  const ex = read(path.join(root, ".git", "info", "exclude"));
+  if (ex) ig.add(ex);
+  const parts = rel.split("/").slice(0, -1);
+  for (let i = 1; i <= parts.length; i++) {
+    const dir = parts.slice(0, i).join("/");
+    const t = read(path.join(root, ...dir.split("/"), ".gitignore"));
+    if (t) ig.add(t, dir);
+  }
+  return ig;
+}
+
+interface Gate { ok: true; abs: string; rel?: string; label: string; text: string }
+type GateResult = Gate | { ok: false; label: string; reason: string };
+
+/** Darf diese Datei ins Paket? (im Projekt, kein Symlink nach außen, kein Geheimnis, nicht ausgeschlossen/ignoriert, Text) */
+export function gateFile(root: string | undefined, abs: string, readText: (abs: string) => string | undefined, ignore?: GitIgnore): GateResult {
+  let rel: string | undefined;
+  let label = path.basename(abs);
+  if (root) {
+    rel = relInside(root, abs);
+    if (!rel) return { ok: false, label, reason: "outside the project folder" };
+    label = rel;
+    try {
+      if (fs.lstatSync(abs).isSymbolicLink()) {
+        const real = fs.realpathSync.native(abs);
+        if (!relInside(fs.realpathSync.native(root), real)) return { ok: false, label, reason: "symbolic link out of the project folder" };
+      }
+    } catch { /* ungespeichert/neu: unten über readText */ }
+    if (isSecretPath(rel)) return { ok: false, label, reason: "may contain secrets – never shared" };
+    if (isExcludedPath(rel)) return { ok: false, label, reason: "excluded (dependencies, build output, lockfile or binary)" };
+    if ((ignore ?? ignoreFor(root, rel)).ignores(rel)) return { ok: false, label, reason: "ignored by .gitignore" };
+  } else {
+    if (isSecretPath(label)) return { ok: false, label, reason: "may contain secrets – never shared" };
+    if (isBinaryName(label)) return { ok: false, label, reason: "binary file" };
+  }
+  const text = readText(abs);
+  if (text === undefined) return { ok: false, label, reason: "could not be read" };
+  if (looksBinary(text)) return { ok: false, label, reason: "binary file" };
+  if (text.length > MAX_FILE_CHARS) return { ok: false, label, reason: "too large" };
+  return { ok: true, abs, rel, label, text };
+}
+
+/** Alle Teile für eine Frage (Reihenfolge = Reihenfolge im Paket). */
+export async function collectSources(req: CollectRequest, deps: ContextDeps): Promise<{ parts: SourcePart[]; skipped: Skipped[] }> {
+  const parts: SourcePart[] = [{ key: "question", kind: "question", label: "Question", text: req.question }];
+  const skipped: Skipped[] = [];
+  const root = req.root && fs.existsSync(req.root) ? req.root : undefined;
+  const seen = new Set<string>();
+  const fileKey = (g: Gate) => `file:${g.rel ?? g.abs}`;
+  const addFile = (g: GateResult, kind: SourcePart["kind"]) => {
+    if (!g.ok) { if (!skipped.some((s) => s.label === g.label)) skipped.push({ label: g.label, reason: g.reason }); return undefined; }
+    const key = fileKey(g);
+    if (seen.has(key)) return undefined;
+    seen.add(key);
+    parts.push({ key, kind, label: g.label, rel: g.rel ?? g.label, lang: fenceLang(g.label), text: g.text });
+    return g;
+  };
+
+  if (req.selection?.text.trim()) {
+    const lines = req.selection.startLine === req.selection.endLine ? `line ${req.selection.startLine}` : `lines ${req.selection.startLine}–${req.selection.endLine}`;
+    const where = req.selection.abs ? (root ? relInside(root, req.selection.abs) : undefined) ?? path.basename(req.selection.abs) : "";
+    // Auswahl aus einer Geheimnis-Datei nie mitnehmen
+    if (req.selection.abs && isSecretPath(where)) skipped.push({ label: where, reason: "may contain secrets – never shared" });
+    else parts.push({ key: "selection", kind: "selection", label: where ? `${where}, ${lines}` : lines, rel: where || undefined, lang: req.selection.lang ?? fenceLang(where), text: req.selection.text });
+  }
+
+  // Nachforderung: nur die verlangten Dateien
+  if (req.needFiles) {
+    if (!root) { for (const n of req.needFiles) skipped.push({ label: n, reason: "no project folder is open" }); return { parts, skipped }; }
+    for (const rel of req.needFiles) {
+      const abs = path.resolve(root, ...rel.split("/"));
+      if (!relInside(root, abs)) { skipped.push({ label: rel, reason: "outside the project folder" }); continue; }
+      if (!fs.existsSync(abs) && deps.readText(abs) === undefined) { skipped.push({ label: rel, reason: "does not exist" }); continue; }
+      addFile(gateFile(root, abs, deps.readText), "need");
+    }
+    return { parts, skipped };
+  }
+
+  const involved: Gate[] = [];
+  if (req.openFile) { const g = addFile(gateFile(root, req.openFile, deps.readText), "openFile"); if (g) involved.push(g); }
+  for (const m of req.mentions ?? []) { const g = addFile(gateFile(root, m, deps.readText), "mention"); if (g) involved.push(g); }
+  for (const f of req.largeFiles ?? []) addFile(gateFile(root, f, deps.readText), "large");
+
+  let scan: ProjectScan | undefined;
+  if (root) {
+    scan = scanProject(root);
+    const fileSet = new Set(scan.files.map((f) => f.rel));
+    // Direkte Importe (eine Ebene) der offenen und der @-Dateien
+    const imports: string[] = [];
+    for (const g of [...involved]) {
+      if (!g.rel) continue;
+      for (const r of directImports(g.rel, g.text, (c) => fileSet.has(c))) if (!imports.includes(r)) imports.push(r);
+    }
+    for (const rel of imports.slice(0, MAX_IMPORTS)) {
+      const g = addFile(gateFile(root, path.join(root, ...rel.split("/")), deps.readText, scan.ignore), "import");
+      if (g) involved.push(g);
+    }
+  }
+
+  // Fehlermeldungen der beteiligten Dateien
+  const probs: string[] = [];
+  for (const g of involved) {
+    for (const p of deps.problems(g.abs)) {
+      if (probs.length >= MAX_PROBLEMS) break;
+      probs.push(`${g.rel ?? g.label}:${p.line} ${p.severity}: ${p.message.split("\n")[0]}`);
+    }
+  }
+  if (probs.length) parts.push({ key: "problems", kind: "problems", label: "Problems", text: probs.join("\n") });
+
+  if (root && involved.length) {
+    const rels = involved.map((g) => g.rel).filter((r): r is string => !!r);
+    const diff = await deps.gitDiff(root, rels).catch(() => undefined);
+    if (diff?.trim()) parts.push({ key: "diff", kind: "diff", label: "git diff", text: diff.trimEnd() });
+  }
+
+  if (root) {
+    const k = projectKnowledge(root);
+    if (k) parts.push({ key: "knowledge", kind: "knowledge", label: k.file, rel: k.file, text: k.text, truncated: k.truncated });
+    const symbols = new Map<string, string[]>();
+    for (const g of involved.slice(0, MAX_SYMBOL_FILES)) {
+      if (!g.rel || !languageOf(g.rel)) continue;
+      const s = await deps.symbols(g.abs).catch(() => []);
+      if (s.length) symbols.set(g.rel, s);
+    }
+    parts.push({ key: "map", kind: "map", label: "Project map", text: renderProjectMap(root, scan!, symbols) });
+  }
+  return { parts, skipped };
+}

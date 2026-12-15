@@ -21,6 +21,7 @@ import { Markdown } from "./Markdown";
 import { PermissionCard, PlanBlock, ThoughtBlock, ToolBlock, Working, Bullet, type PermissionBadge } from "./Blocks";
 import { setWorkspaceRoot } from "../shared/paths";
 import { Composer } from "./Composer";
+import { HandoffAnswerCard, HandoffNotice, HandoffPreviewCard } from "./HandoffCards";
 import { AgentsIndicator, SubagentCard } from "./SubagentCard";
 import { subagentModelLabel, unavailableText } from "../shared/agentKit";
 import { parseRestartPrompt } from "../../src/shared/restart";
@@ -175,7 +176,7 @@ export function App() {
     send({
       type: "exportMarkdown",
       markdown: chatMarkdown(titleRef.current || "Levity", itemsRef.current, {
-        you: t("You"), agent: "agy", plan: t("Task plan"), changes: t("Changed files"), error: t("Error"), tokens: t("Tokens"), exportedAt: t("Exported"),
+        you: t("You"), agent: "agy", plan: t("Task plan"), changes: t("Changed files"), error: t("Error"), tokens: t("Tokens"), exportedAt: t("Exported"), gemini: t("Gemini (external)"),
       }),
     });
   }
@@ -521,6 +522,12 @@ export function App() {
                 return it.dismissed ? null : <WatchCard key={it.id} alert={it.alert} onDismiss={() => dispatch({ type: "dismissWatch", id: it.id })} />;
               case "budget":
                 return <BudgetCard key={it.id} used={it.used} budget={it.budget} busy={state.busy} />;
+              case "handoff":
+                return it.dismissed ? null : <HandoffPreviewCard key={it.id} preview={it.preview} sent={it.sent} onDismiss={() => dispatch({ type: "dismissHandoff", id: it.id })} />;
+              case "handoffAnswer":
+                return <HandoffAnswerCard key={it.id} answer={it.answer} edits={it.edits} onAskAgy={() => send({ type: "handoffToAgy", answerId: it.answer.answerId })} />;
+              case "handoffNotice":
+                return <HandoffNotice key={it.id} notice={it.notice} packageId={it.packageId} />;
               case "usage":
                 return (
                   <div key={it.id} className="usage-line" title={`${t("Input")}: ${(it.usage.inputTokens ?? 0).toLocaleString()} · ${t("Output")}: ${(it.usage.outputTokens ?? 0).toLocaleString()} · ${t("Cache")}: ${(it.usage.cachedReadTokens ?? 0).toLocaleString()}${it.usage.thoughtTokens ? ` · ${t("Thinking")}: ${it.usage.thoughtTokens.toLocaleString()}` : ""}`}>
@@ -661,6 +668,7 @@ export function App() {
           queued={state.queue.length}
           insert={insert}
           onSend={onSend}
+          onHandoff={(h) => send({ type: "handoffPrepare", question: h.text, mentions: h.mentions, extras: h.extras })}
           editorContext={state.editorContext}
           onFork={() => send({ type: "forkSession" })}
           onStop={() => send({ type: "cancel" })}

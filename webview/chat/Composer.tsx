@@ -17,6 +17,8 @@ interface Props {
   queued: number;
   insert: { text: string; mentions?: Mention[]; n: number; replace?: boolean } | null;
   onSend: (prompt: QueuedPrompt) => void;
+  /** Gemini-Übergabe: Text und Kontext an die Vorschau geben (nichts geht an agy). */
+  onHandoff: (prompt: { text: string; mentions: Mention[]; extras: PromptExtras }) => void;
   editorContext: EditorContext | null;
   onFork: () => void;
   onStop: () => void;
@@ -77,10 +79,12 @@ export function Composer(p: Props) {
   const lastReq = useRef(0);
 
   // Dateitreffer vom Host
+  const handoffRef = useRef<() => void>(() => {});
   useEffect(() => onHostMessage<HostToChat>((m) => {
     if (m.type === "files" && m.requestId === lastReq.current) {
       setFiles((cur) => ({ query: cur?.query ?? "", list: m.files }));
     }
+    if (m.type === "handoffRequest") handoffRef.current();
   }), []);
 
   // Text von außen einfügen (z. B. "Auswahl zum Chat hinzufügen")
@@ -256,6 +260,19 @@ export function Composer(p: Props) {
     setImages([]);
     setImageError(null);
   }
+
+  /** "An Gemini": Frage + Kontext-Auswahl an die Übergabe-Vorschau geben. */
+  function handoff() {
+    const v = text.trim();
+    const extras: PromptExtras = {};
+    if (ctx && ctxOn.file) extras.file = true;
+    if (ctx?.selection && ctxOn.selection) extras.selection = true;
+    if (ctx?.problems.length && ctxOn.problems) extras.problems = true;
+    p.onHandoff({ text: v, mentions: mentions.filter((m) => v.includes(`@${m.rel}`)), extras });
+    setText("");
+    setMentions([]);
+  }
+  handoffRef.current = handoff;
 
   function onKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
     if (e.key === "Escape") {
@@ -450,6 +467,10 @@ export function Composer(p: Props) {
             <span className="cb-ctx-ring" style={{ ["--p" as string]: `${Math.min(100, ctxPct)}` }} />{ctxPct}%
           </button>
         )}
+        <button type="button" className="lv-btn cb-gemini" title={t("Ask Gemini via the clipboard – saves agy quota. Nothing is sent to agy.")}
+          onClick={handoff} disabled={!text.trim() && !ctx?.selection}>
+          <Icon name="sparkles" size={12} /> {t("To Gemini")}
+        </button>
         {p.busy ? (
           <button className="send stop" title={`${t("Stop")} (Esc)`} onClick={p.onStop}><Icon name="stop" /></button>
         ) : (

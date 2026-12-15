@@ -4,7 +4,7 @@ import { toolSummary } from "./toolSummary";
 import { parseRestartPrompt } from "../../src/shared/restart";
 import { stripGoalMarkers } from "../../src/shared/goal";
 
-export interface ExportLabels { you: string; agent: string; plan: string; changes: string; error: string; tokens: string; exportedAt: string }
+export interface ExportLabels { you: string; agent: string; plan: string; changes: string; error: string; tokens: string; exportedAt: string; gemini?: string }
 
 export function formatTokens(n: number | undefined): string {
   if (!n) return "0";
@@ -54,6 +54,11 @@ export function chatMarkdown(title: string, items: Item[], L: ExportLabels, now 
         break;
       case "usage":
         out.push(`<sub>${L.tokens}: ↑${formatTokens(it.usage.inputTokens)} ↓${formatTokens(it.usage.outputTokens)}${it.usage.cachedReadTokens ? ` · cache ${formatTokens(it.usage.cachedReadTokens)}` : ""}</sub>`, "");
+        break;
+      case "handoffAnswer":
+        // Gemini-Antworten kamen über die Zwischenablage – im Export klar als extern markiert.
+        out.push(`### ${L.gemini ?? "Gemini (external)"}`, "", it.answer.markdown.trim(), "");
+        lastRole = null;
         break;
       case "thought":
       case "permission":

@@ -12,6 +12,7 @@ import type { DiffContentProvider } from "../editor/diff";
 import { ChangeTracker, canonicalPath, readSnapshot, restoreFile, type RecordedChange } from "../editor/changes";
 import { tr, uiLanguage } from "../l10n";
 import { TurnActivity } from "../shared/fallback";
+import { GeminiHandoff } from "./geminiHandoff";
 
 const FILE_EXCLUDES = "**/{node_modules,.git,dist,out,build,.next,.venv,__pycache__}/**";
 
@@ -109,6 +110,7 @@ export class ChatPanel {
   private undoneKeys = new Map<string, Set<string>>();
   private proposedFiles = new Set<string>(); // in dieser Antwort schon als Vorschlag im Editor gezeigt
   private readonly commands = new Map<string, CommandEntry>();
+  private geminiHandoff?: GeminiHandoff;
 
   constructor(
     private readonly extensionUri: vscode.Uri,
@@ -522,7 +524,29 @@ export class ChatPanel {
       case "restartSubagent":
         if (isSubagentModel(m.model)) await this.host.restartSubagent(this, m.agentId, m.model);
         break;
+      // Gemini-Übergabe: läuft ganz ohne agy (src/handoff, src/views/geminiHandoff.ts)
+      case "handoffPrepare": case "handoffUpdate": case "handoffCopy": case "handoffPaste": case "handoffNeed":
+      case "handoffApply": case "handoffToAgy": case "handoffOpenExternal":
+        await this.handoff().handle(m);
+        break;
     }
+  }
+
+  private handoff(): GeminiHandoff {
+    this.geminiHandoff ??= new GeminiHandoff({
+      post: (msg) => this.post(msg),
+      insertText: (text) => this.insertText(text),
+      editorContext: () => this.host.editorContext(),
+      viewColumn: () => this.panel.viewColumn,
+      uid: this.uid,
+    }, this.host.diff);
+    return this.geminiHandoff;
+  }
+
+  /** Befehl levity.sendToGemini: das Eingabefeld gibt seinen Text an die Übergabe. */
+  requestHandoff(): void {
+    this.reveal();
+    this.post({ type: "handoffRequest" });
   }
 
   openLinkPublic(href: string): Promise<void> { return this.openLink(href); }

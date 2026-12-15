@@ -124,6 +124,19 @@ export class DiffContentProvider implements vscode.TextDocumentContentProvider, 
   }
 
   /**
+   * Vorschlag mit fertigem Vorher/Nachher (z. B. Gemini-Übergabe): Vergleichsansicht mit
+   * „Übernehmen“/„Ablehnen“ in der Titelleiste. Ein älterer Vorschlag mit demselben key wird vorher geschlossen.
+   */
+  async proposeSides(key: string, file: string, before: string, after: string, title: string, viewColumn: vscode.ViewColumn | undefined, decide: (accept: boolean) => void): Promise<void> {
+    this.closeProposal(key);
+    const name = baseName(file);
+    const left = this.put(before, name);
+    const right = this.put(after, name, PROPOSED_SCHEME);
+    this.proposals.set(right.toString(), { key, leftKey: left.query, rightKey: right.query, decide });
+    await vscode.commands.executeCommand("vscode.diff", left, right, title, { preview: false, viewColumn });
+  }
+
+  /**
    * Nach einer Antwort: geschriebene Änderung als ganze Datei vorher/nachher zeigen,
    * mit „Rückgängig“ in der Titelleiste. `undo` liefert true, wenn die Datei zurückgesetzt wurde.
    */

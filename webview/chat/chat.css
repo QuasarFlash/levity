@@ -652,3 +652,49 @@ button.sub-head:focus-visible { outline: 2px solid var(--lv-accent); outline-off
   font-size: 11.5px; border: 1px solid color-mix(in srgb, var(--lv-brand) 35%, transparent);
   background: color-mix(in srgb, var(--lv-brand) 8%, transparent); }
 .reserve-bar > svg { color: var(--lv-brand); flex: none; }
+
+/* Gemini-Übergabe (Zwischenablage) */
+.cb-gemini { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; padding: 3px 7px; margin-right: 4px; }
+.cb-gemini:disabled { opacity: .45; cursor: default; }
+.handoff-card { margin: 0 0 10px; padding: 9px 11px; border: 1px solid var(--lv-border); border-radius: var(--lv-radius); display: flex; flex-direction: column; gap: 7px; font-size: 12.5px; background: var(--lv-subtle); }
+.handoff-card.answer { background: transparent; border-color: color-mix(in srgb, var(--lv-accent) 35%, var(--lv-border)); }
+.handoff-head { display: flex; align-items: center; gap: 6px; }
+.handoff-title { font-weight: 600; }
+.handoff-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
+.handoff-card .lv-spacer { flex: 1; }
+.handoff-levels { display: inline-flex; border: 1px solid var(--lv-border); border-radius: 6px; overflow: hidden; align-self: flex-start; }
+.handoff-level { border: 0; background: none; color: var(--lv-muted); font: inherit; font-size: 11.5px; padding: 3px 10px; cursor: pointer; }
+.handoff-level + .handoff-level { border-left: 1px solid var(--lv-border); }
+.handoff-level.on { background: var(--lv-subtle-2, var(--lv-subtle)); color: var(--lv-fg); font-weight: 600; }
+.handoff-parts { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 1px; }
+.handoff-part { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+.handoff-part label { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; cursor: pointer; }
+.handoff-part.off .handoff-part-name { text-decoration: line-through; color: var(--lv-muted); }
+.handoff-part-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.handoff-kind { font-size: 10.5px; color: var(--lv-muted); flex: none; }
+.handoff-part-meta { font-size: 11px; color: var(--lv-muted); font-variant-numeric: tabular-nums; flex: none; }
+.handoff-total { font-size: 11.5px; color: var(--lv-muted); }
+.handoff-total strong { color: var(--lv-fg); }
+.handoff-total.over { color: var(--lv-warn); }
+.handoff-warn { color: var(--lv-warn); }
+.handoff-ok { color: var(--lv-ok); display: inline-flex; align-items: center; gap: 3px; font-size: 11.5px; }
+.handoff-secrets { border-left: 2px solid var(--lv-warn); padding: 2px 0 2px 8px; display: flex; flex-direction: column; gap: 2px; font-size: 11.5px; }
+.handoff-secrets-head { display: flex; align-items: center; gap: 5px; font-weight: 600; }
+.handoff-secret { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.handoff-link { font-size: 11px; }
+.handoff-skipped { font-size: 11px; }
+.handoff-newchat { display: flex; align-items: center; gap: 6px; font-size: 12px; cursor: pointer; }
+.handoff-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.handoff-privacy { font-size: 10.5px; }
+.handoff-text { font-size: 12.5px; }
+.handoff-badge { font-size: 10.5px; padding: 0 6px; border-radius: 8px; border: 1px solid var(--lv-border); color: var(--lv-muted); }
+.handoff-badge.warn { color: var(--lv-warn); border-color: color-mix(in srgb, var(--lv-warn) 50%, transparent); }
+.handoff-sec-title { font-weight: 600; font-size: 12px; }
+.handoff-edits { display: flex; flex-direction: column; gap: 3px; }
+.handoff-edit { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12px; }
+.handoff-edit-path { font-family: var(--vscode-editor-font-family); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 60%; }
+.handoff-reason { font-size: 11px; }
+.handoff-need { display: flex; flex-direction: column; gap: 4px; padding-top: 2px; }
+.handoff-need-list { font-family: var(--vscode-editor-font-family); font-size: 11px; }
+.handoff-notice { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; padding: 6px 10px; border-radius: var(--lv-radius); border: 1px dashed var(--lv-border); font-size: 12px; color: var(--lv-muted); }
+.handoff-notice span { flex: 1; }

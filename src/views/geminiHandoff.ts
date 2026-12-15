@@ -1,0 +1,244 @@
+// Gemini-Übergabe im Chat-Tab: verbindet die vscode-freie Logik (src/handoff) mit Editor, Diagnosen,
+// Git, Symbol-Provider, Zwischenablage, eingebautem Browser und Diff-Ansicht.
+// Levity steuert, liest oder verändert die Gemini-Seite nie. Die Zwischenablage wird nur direkt nach
+// einem Klick gelesen. Es wird weder agy noch eine andere KI aufgerufen und nichts ins Projekt geschrieben,
+// außer Änderungen, die der Nutzer je Datei im Diff bestätigt (über WorkspaceEdit, rückgängig machbar).
+import * as vscode from "vscode";
+import fs from "node:fs";
+import { execFile } from "node:child_process";
+import type { ChatToHost, EditorContext, HandoffAnswerView, HandoffPreview, HostToChat } from "../shared/protocol";
+import type { DiffContentProvider } from "../editor/diff";
+import { HandoffSession, type HandoffDeps } from "../handoff/session";
+import { GEMINI_URL, openInSetting } from "../handoff/browser";
+import { SymbolCache, type SymbolLike } from "../handoff/symbols";
+import type { Problem } from "../handoff/context";
+import { pathKey } from "../util/paths";
+import { tr } from "../l10n";
+
+/** Höchstens so viel Git-Diff (Zeichen) – der Rest wird ohnehin vom Budget gekürzt. */
+const MAX_DIFF = 120_000;
+const MAX_READ = 2 * 1024 * 1024;
+
+const symbolCache = new SymbolCache(
+  (abs) => vscode.commands.executeCommand<SymbolLike[] | undefined>("vscode.executeDocumentSymbolProvider", vscode.Uri.file(abs)),
+  (abs) => { try { return fs.statSync(abs).mtimeMs; } catch { return undefined; } },
+);
+
+/** Gründe aus src/handoff (englisch) für die Anzeige übersetzen. */
+export function reasonText(r: string): string {
+  const times = /^SEARCH text found (\d+) times – it must be unique$/.exec(r);
+  if (times) return tr("SEARCH text found {0} times – it must be unique", times[1]);
+  switch (r) {
+    case "outside the project folder": return tr("outside the project folder");
+    case "symbolic link out of the project folder": return tr("symbolic link out of the project folder");
+    case "may contain secrets – never shared": return tr("may contain secrets – never shared");
+    case "excluded (dependencies, build output, lockfile or binary)": return tr("excluded (dependencies, build output, lockfile or binary)");
+    case "ignored by .gitignore": return tr("ignored by .gitignore");
+    case "binary file": return tr("binary file");
+    case "could not be read": return tr("could not be read");
+    case "too large": return tr("too large");
+    case "no project folder is open": return tr("no project folder is open");
+    case "does not exist": return tr("does not exist");
+    case "no file path": return tr("no file path");
+    case "invalid characters in path": return tr("invalid characters in path");
+    case "network (UNC) paths are not allowed": return tr("network (UNC) paths are not allowed");
+    case "absolute paths are not allowed": return tr("absolute paths are not allowed");
+    case "paths with ':' are not allowed": return tr("paths with ':' are not allowed");
+    case "'..' is not allowed in paths": return tr("'..' is not allowed in paths");
+    case "not a file path": return tr("not a file path");
+    case "files under .git are not allowed": return tr("files under .git are not allowed");
+    case "invalid file name": return tr("invalid file name");
+    case "files with secrets are never changed": return tr("files with secrets are never changed");
+    case "this file is excluded (dependencies, build output, lockfile or binary)": return tr("this file is excluded (dependencies, build output, lockfile or binary)");
+    case "this file is ignored by .gitignore": return tr("this file is ignored by .gitignore");
+    case "the project folder is not available": return tr("the project folder is not available");
+    case "symbolic link that points outside the project folder": return tr("symbolic link that points outside the project folder");
+    case "not a file": return tr("not a file");
+    case "outside the project folder (via a symbolic link)": return tr("outside the project folder (via a symbolic link)");
+    case "empty SEARCH only creates new files, but this file already exists": return tr("empty SEARCH only creates new files, but this file already exists");
+    case "the file does not exist": return tr("the file does not exist");
+    case "SEARCH text not found in the file": return tr("SEARCH text not found in the file");
+    case "missing @@SEARCH": return tr("missing @@SEARCH");
+    case "missing @@REPLACE": return tr("missing @@REPLACE");
+    case "missing file path": return tr("missing file path");
+    case "open a folder to apply changes": return tr("open a folder to apply changes");
+    case "this answer offers no changes": return tr("this answer offers no changes");
+    case "nothing to change": return tr("nothing to change");
+    default: return r;
+  }
+}
+
+/** Offener Text (auch ungespeichert) oder Datei auf der Platte. */
+function readText(abs: string): string | undefined {
+  const key = pathKey(abs);
+  const doc = vscode.workspace.textDocuments.find((d) => d.uri.scheme === "file" && pathKey(d.uri.fsPath) === key);
+  if (doc) return doc.getText();
+  try {
+    const st = fs.statSync(abs);
+    if (!st.isFile() || st.size > MAX_READ) return undefined;
+    return fs.readFileSync(abs, "utf8");
+  } catch { return undefined; }
+}
+
+function problems(abs: string): Problem[] {
+  return vscode.languages.getDiagnostics(vscode.Uri.file(abs))
+    .filter((d) => d.severity === vscode.DiagnosticSeverity.Error || d.severity === vscode.DiagnosticSeverity.Warning)
+    .sort((a, b) => a.severity - b.severity || a.range.start.line - b.range.start.line)
+    .slice(0, 20)
+    .map((d) => ({ line: d.range.start.line + 1, severity: d.severity === vscode.DiagnosticSeverity.Error ? "error" as const : "warning" as const, message: d.message }));
+}
+
+/** `git diff` (gegen HEAD, sonst gegen den Index) dieser Dateien; ohne Git oder Repo: undefined. Keine externen Diff-Programme. */
+function gitDiff(root: string, rels: string[]): Promise<string | undefined> {
+  if (!rels.length) return Promise.resolve(undefined);
+  const run = (args: string[]) => new Promise<string | undefined>((resolve) => {
+    execFile("git", ["-c", "core.quotepath=off", "diff", "--no-color", "--no-ext-diff", "--no-textconv", ...args, "--", ...rels],
+      { cwd: root, timeout: 4000, maxBuffer: 4 * 1024 * 1024, windowsHide: true },
+      (err, stdout) => resolve(err ? undefined : stdout.slice(0, MAX_DIFF)));
+  });
+  return run(["HEAD"]).then((d) => d ?? run([]));
+}
+
+/** Ist im eingebauten Browser ein Gemini-Tab offen? (Browser-Tabs haben keinen der bekannten Eingabetypen.) */
+function geminiTabOpen(): boolean {
+  return vscode.window.tabGroups.all.flatMap((g) => g.tabs).some((t) => {
+    const i = t.input;
+    const known = i instanceof vscode.TabInputText || i instanceof vscode.TabInputTextDiff || i instanceof vscode.TabInputWebview
+      || i instanceof vscode.TabInputNotebook || i instanceof vscode.TabInputCustom || i instanceof vscode.TabInputTerminal;
+    return !known && /gemini/i.test(t.label);
+  });
+}
+
+export interface HandoffPanel {
+  post(msg: HostToChat): void;
+  insertText(text: string): void;
+  editorContext(): EditorContext | null;
+  viewColumn(): vscode.ViewColumn | undefined;
+  uid: number;
+}
+
+export class GeminiHandoff {
+  private readonly session: HandoffSession;
+
+  constructor(private readonly panel: HandoffPanel, private readonly diff: DiffContentProvider) {
+    const cfg = () => vscode.workspace.getConfiguration("levity");
+    const deps: HandoffDeps = {
+      root: () => vscode.workspace.workspaceFolders?.find((f) => f.uri.scheme === "file")?.uri.fsPath,
+      readText,
+      problems,
+      gitDiff,
+      symbols: (abs) => symbolCache.get(abs),
+      maxTokens: () => Math.max(1000, Number(cfg().get<number>("gemini.maxTokens", 15000)) || 15000),
+      writeClipboard: (text) => Promise.resolve(vscode.env.clipboard.writeText(text)),
+      readClipboard: () => Promise.resolve(vscode.env.clipboard.readText()),
+      browser: {
+        commands: () => Promise.resolve(vscode.commands.getCommands(true)),
+        execute: (command, arg) => Promise.resolve(vscode.commands.executeCommand(command, arg)),
+        openExternal: (url) => Promise.resolve(vscode.env.openExternal(vscode.Uri.parse(url))),
+      },
+      openIn: () => openInSetting(cfg().get<string>("gemini.openIn", "integrated")),
+      geminiTabOpen,
+    };
+    this.session = new HandoffSession(deps);
+  }
+
+  private postPreview(p: HandoffPreview | undefined): void {
+    if (!p) return;
+    this.panel.post({ type: "handoffPreview", preview: { ...p, skipped: p.skipped.map((s) => ({ label: s.label, reason: reasonText(s.reason) })) } });
+  }
+
+  private postAnswer(a: HandoffAnswerView): void {
+    this.panel.post({ type: "handoffAnswer", answer: { ...a, edits: a.edits.map((e) => (e.reason ? { ...e, reason: reasonText(e.reason) } : e)) } });
+  }
+
+  async handle(m: ChatToHost): Promise<void> {
+    switch (m.type) {
+      case "handoffPrepare": return this.prepare(m);
+      case "handoffUpdate": {
+        if (m.addFiles) {
+          const root = vscode.workspace.workspaceFolders?.[0]?.uri;
+          const picked = await vscode.window.showOpenDialog({ canSelectMany: true, canSelectFolders: false, defaultUri: root, openLabel: tr("Add to the Gemini package") });
+          const files = (picked ?? []).filter((u) => u.scheme === "file").map((u) => u.fsPath);
+          if (files.length) this.postPreview(await this.session.update(m.id, { addLarge: files }));
+          return;
+        }
+        this.postPreview(await this.session.update(m.id, { level: m.level, toggle: m.toggle, unredact: m.unredact, newChat: m.newChat }));
+        return;
+      }
+      case "handoffCopy": {
+        const r = await this.session.copy(m.id);
+        if (r) this.panel.post({ type: "handoffSent", id: m.id, how: r.how, mac: process.platform === "darwin", followUp: r.followUp });
+        return;
+      }
+      case "handoffPaste": {
+        const r = await this.session.paste(!!m.force);
+        if (r.kind === "answer") this.postAnswer(r.answer);
+        else this.panel.post({ type: "handoffNotice", kind: r.kind, id: r.kind === "foreign" ? r.id : undefined });
+        return;
+      }
+      case "handoffNeed":
+        this.postPreview(await this.session.prepareNeed(m.answerId));
+        return;
+      case "handoffApply":
+        return this.apply(m.answerId, m.path);
+      case "handoffToAgy": {
+        const text = this.session.toAgyText(m.answerId);
+        if (text) this.panel.insertText(text);
+        return;
+      }
+      case "handoffOpenExternal":
+        await vscode.env.openExternal(vscode.Uri.parse(GEMINI_URL));
+        return;
+    }
+  }
+
+  private async prepare(m: Extract<ChatToHost, { type: "handoffPrepare" }>): Promise<void> {
+    const ctx = this.panel.editorContext();
+    const useSel = !!(m.extras?.selection && ctx?.selection);
+    let question = (m.question ?? "").trim();
+    if (!question && !useSel) {
+      question = (await vscode.window.showInputBox({ title: tr("Ask Gemini"), prompt: tr("What should Gemini answer? Levity adds the project context.") }))?.trim() ?? "";
+      if (!question) return;
+    }
+    const preview = await vscode.window.withProgress(
+      { location: vscode.ProgressLocation.Window, title: tr("Preparing the Gemini package…") },
+      () => this.session.prepare({
+        question,
+        selection: useSel ? { abs: ctx!.path, startLine: ctx!.selection!.startLine, endLine: ctx!.selection!.endLine, text: ctx!.selection!.text, lang: ctx!.languageId } : undefined,
+        openFile: m.extras?.file && ctx ? ctx.path : undefined,
+        mentions: (m.mentions ?? []).map((x) => x.path).filter((p) => typeof p === "string"),
+      }),
+    );
+    this.postPreview(preview);
+  }
+
+  /** Änderung zeigen (Diff mit Übernehmen/Ablehnen); erst nach Bestätigung über WorkspaceEdit anwenden. */
+  private async apply(answerId: string, rel: string): Promise<void> {
+    const fail = (reason: string) => this.panel.post({ type: "handoffEditState", answerId, path: rel, state: "failed", reason });
+    const first = this.session.planFile(answerId, rel);
+    if (!first.plan || !first.abs) { fail(reasonText(first.reason ?? "nothing to change")); return; }
+    const key = `handoff:${this.panel.uid}:${answerId}:${rel}`;
+    const shown = first.plan;
+    await this.diff.proposeSides(key, first.abs, shown.before ?? "", shown.after, tr("{0} – Gemini's suggested change", rel), this.panel.viewColumn(), (accept) => {
+      this.diff.closeProposal(key);
+      if (!accept) { this.panel.post({ type: "handoffEditState", answerId, path: rel, state: "rejected" }); return; }
+      void (async () => {
+        // Seit der Anzeige geändert? Dann nicht blind anwenden.
+        const now = this.session.planFile(answerId, rel);
+        if (!now.plan || now.plan.before !== shown.before || now.plan.after !== shown.after) { fail(tr("the file changed in the meantime – review the diff again")); return; }
+        const uri = vscode.Uri.file(now.abs!);
+        const edit = new vscode.WorkspaceEdit();
+        if (now.plan.isNew) {
+          edit.createFile(uri, { ignoreIfExists: false, contents: Buffer.from(now.plan.after, "utf8") });
+        } else {
+          const doc = await vscode.workspace.openTextDocument(uri);
+          edit.replace(uri, new vscode.Range(doc.positionAt(0), doc.positionAt(doc.getText().length)), now.plan.after);
+        }
+        const ok = await vscode.workspace.applyEdit(edit);
+        if (!ok) { fail(tr("the change could not be applied")); return; }
+        this.panel.post({ type: "handoffEditState", answerId, path: rel, state: "applied" });
+        await vscode.window.showTextDocument(uri, { preview: true, preserveFocus: true, viewColumn: vscode.ViewColumn.Beside });
+      })().catch((e) => fail(String((e as Error)?.message ?? e)));
+    });
+  }
+}

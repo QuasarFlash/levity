@@ -1,5 +1,5 @@
 // Übersetzt den Strom aus ACP-Updates in eine Zeitleiste für die Chat-Ansicht.
-import type { AgentNode, AgentSupport, AvailableCommand, ChangeSet, ConfigOption, EditorContext, HostToChat, Mention, PermissionOption, PromptExtras, PromptUsage, QuotaWait, SavedPrompt, SessionUpdate, SwarmState, ToolCall, TurnReceipt, UsageGroup, WatchAlert } from "../../src/shared/protocol";
+import type { AgentNode, AgentSupport, AvailableCommand, ChangeSet, ConfigOption, EditorContext, HandoffAnswerView, HandoffOpenResult, HandoffPreview, HostToChat, Mention, PermissionOption, PromptExtras, PromptUsage, QuotaWait, SavedPrompt, SessionUpdate, SwarmState, ToolCall, TurnReceipt, UsageGroup, WatchAlert } from "../../src/shared/protocol";
 import { unpackAgentPayload } from "../../src/shared/agentPayload";
 
 export type Item =
@@ -15,7 +15,11 @@ export type Item =
   | { kind: "quota"; id: string; groups?: UsageGroup[]; error?: string; loading?: boolean }
   | { kind: "receipt"; id: string; receipt: TurnReceipt }
   | { kind: "watch"; id: string; alert: WatchAlert; dismissed?: boolean }
-  | { kind: "budget"; id: string; used: number; budget: number };
+  | { kind: "budget"; id: string; used: number; budget: number }
+  // Gemini-Übergabe: Vorschau bzw. gesendetes Paket, übernommene Antwort, kurzer Hinweis
+  | { kind: "handoff"; id: string; preview: HandoffPreview; sent?: { how: HandoffOpenResult; mac: boolean; followUp: boolean }; dismissed?: boolean }
+  | { kind: "handoffAnswer"; id: string; answer: HandoffAnswerView; edits: Record<string, { state: "applied" | "rejected" | "failed"; reason?: string }> }
+  | { kind: "handoffNotice"; id: string; notice: "empty" | "package" | "foreign"; packageId?: string };
 
 export interface ChatState {
   sessionId: string | null;
@@ -72,6 +76,7 @@ export type Action =
   | { type: "quotaLoading" }
   | { type: "dismissWatch"; id: string }
   | { type: "dismissSupport" }
+  | { type: "dismissHandoff"; id: string }
   | { type: "permissionChoice"; requestId: number; optionId: string | null };
 
 function closeThought(items: Item[], now: number): Item[] {
@@ -114,6 +119,8 @@ export function reducer(state: ChatState, action: Action): ChatState {
       return { ...state, items: state.items.map((it) => it.kind === "watch" && it.id === action.id ? { ...it, dismissed: true } : it) };
     case "dismissSupport":
       return { ...state, supportBanner: null };
+    case "dismissHandoff":
+      return { ...state, items: state.items.map((it) => it.kind === "handoff" && it.id === action.id ? { ...it, dismissed: true } : it) };
     case "permissionChoice":
       return {
         ...state,
@@ -212,6 +219,24 @@ function hostReducer(state: ChatState, msg: HostToChat, now: number): ChatState 
       return { ...state, supportBanner: { reason: msg.reason, count: msg.count } };
     case "quotaWait":
       return { ...state, quotaWait: msg.wait };
+    case "handoffPreview": {
+      const idx = state.items.findIndex((it) => it.kind === "handoff" && it.preview.id === msg.preview.id);
+      if (idx >= 0) return { ...state, items: state.items.map((it, i) => i === idx && it.kind === "handoff" ? { ...it, preview: msg.preview } : it) };
+      return { ...state, items: [...closeThought(state.items, now), { kind: "handoff", id: nid(), preview: msg.preview }] };
+    }
+    case "handoffSent":
+      return { ...state, items: state.items.map((it) => it.kind === "handoff" && it.preview.id === msg.id ? { ...it, sent: { how: msg.how, mac: msg.mac, followUp: msg.followUp } } : it) };
+    case "handoffAnswer":
+      return { ...state, items: [...closeThought(state.items, now), { kind: "handoffAnswer", id: nid(), answer: msg.answer, edits: {} }] };
+    case "handoffNotice":
+      return { ...state, items: [...state.items, { kind: "handoffNotice", id: nid(), notice: msg.kind, packageId: msg.id }] };
+    case "handoffEditState":
+      return {
+        ...state,
+        items: state.items.map((it) => it.kind === "handoffAnswer" && it.answer.answerId === msg.answerId
+          ? { ...it, edits: { ...it.edits, [msg.path]: { state: msg.state, reason: msg.reason } } } : it),
+      };
+    case "handoffRequest": // Composer gibt seinen Text an die Übergabe
     case "sendPrompt": // wird in App wie eine Nutzereingabe abgeschickt
     case "insertText":
     case "files":
