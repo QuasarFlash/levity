@@ -49,6 +49,10 @@ Once you see how your agents work, take control: define your own agents and orch
 
 ## More highlights
 
+- **Keeps going when a quota runs out**: the chat continues on another model of your plan and switches back by itself –
+  and, if you set it up, on your own Gemini API key when the whole plan is used up (**Gemini reserve**).
+- **Ask Gemini via the clipboard** ("To Gemini"): simple questions go with project context to the Gemini web app you
+  use yourself – no agy quota used. Answers come back as a card; suggested changes are applied only after you accept the diff.
 - **Goal mode** (`/goal`): a goal bar with status, running time and pause / continue / end.
 - **Teamwork** (`/teamwork`) and **swarm** (`/swarm`) views: members, their status and model, and the swarm's message board.
   *Experimental – see below.*
@@ -135,6 +139,14 @@ Once you see how your agents work, take control: define your own agents and orch
 
 Levity starts `agy acp` and talks to it over the open [Agent Client Protocol](https://agentclientprotocol.com).
 Chat, tools, permissions, models and sessions all use this official interface.
+
+**Google's Antigravity terms:** Section 6 of the [Antigravity Additional Terms](https://antigravity.google/terms)
+allows wrapping the unmodified agy with a third-party user interface via the agent client protocol. Levity is built
+to stay within that: it runs Google's unmodified `agy`, lets agy do the sign-in, never reads or uses your sign-in
+tokens, is no model proxy and never shares a plan between people. Every prompt starts from something you do. Where
+Levity continues on its own (another model of your plan when a quota runs out, "Run when quota is back"), it stays on
+your own plan – turn it off with `levity.quotaFallback: off`. The Gemini reserve uses your own Gemini API key, the route
+Google names for other tools. Google decides how its terms apply; check them yourself.
 
 **The agent views use undocumented data.** Subagent cards, the agent map, teamwork and swarm views, the swarm replay,
 the watchdog, quota receipts and the full-text search read agy's internal
