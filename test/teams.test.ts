@@ -10,6 +10,7 @@ import {
   effectiveTeams,
   listStudioTeams,
   migrateOrSeedTeams,
+  resolveTeamSavePath,
   slugifyTeamId,
   teamDir,
   teamFileContent,
@@ -263,6 +264,10 @@ test("validateTeam rejects unsafe IDs, blank names, and empty members", () => {
     validateTeam({ ...valid, members: [{ id: "m1", agent: "  ", model: "inherit", brief: "" }] }),
     "Add at least one member to the team.",
   );
+  assert.equal(
+    validateTeam({ ...valid, members: [null as unknown as TeamPreset["members"][number]] }),
+    "Add at least one member to the team.",
+  );
 });
 
 test("migrateOrSeedTeams: migrates legacy without overwriting existing, respects empty legacy, seeds new users once, and no-ops when migrated", () => {
@@ -340,4 +345,107 @@ test("migrateOrSeedTeams: migrates legacy without overwriting existing, respects
   assert.deepEqual(res4, { migratedNow: false, written: 0 });
   assert.equal(defaultsCalled, false);
   assert.equal(fs.existsSync(dir4), false);
+});
+
+test("resolveTeamSavePath rejects invalid IDs, UNC paths, and outside-root previousPath", () => {
+  const root = mkTmp("levity-save-sec-");
+  const wsDir = teamDir("workspace", path.join(root, "ws"), path.join(root, "home"))!;
+  const globalDir = teamDir("global", path.join(root, "ws"), path.join(root, "home"))!;
+  const outsideDir = path.join(root, "outside");
+  const allowedRoots = [wsDir, globalDir];
+
+  assert.deepEqual(
+    resolveTeamSavePath({ id: "../evil", targetDir: wsDir, allowedRoots }),
+    { ok: false, error: "Invalid team ID." },
+  );
+  assert.deepEqual(
+    resolveTeamSavePath({ id: "review", targetDir: "\\\\server\\share\\teams", allowedRoots }),
+    { ok: false, error: "Invalid path." },
+  );
+  assert.deepEqual(
+    resolveTeamSavePath({ id: "review", targetDir: wsDir, previousPath: "\\\\server\\share\\a.yaml", allowedRoots }),
+    { ok: false, error: "Invalid path." },
+  );
+  assert.deepEqual(
+    resolveTeamSavePath({ id: "review", targetDir: wsDir, previousPath: path.join(outsideDir, "a.yaml"), allowedRoots }),
+    { ok: false, error: "Invalid path." },
+  );
+});
+
+test("resolveTeamSavePath keeps previousPath (including .yml) when editing in-place", () => {
+  const root = mkTmp("levity-save-inplace-");
+  const wsDir = teamDir("workspace", path.join(root, "ws"), path.join(root, "home"))!;
+  const globalDir = teamDir("global", path.join(root, "ws"), path.join(root, "home"))!;
+  const prevYml = path.join(wsDir, "Review.yml");
+  writeFile(prevYml, "id: review\nname: Review\nmembers:\n  - agent: self\n");
+
+  const res = resolveTeamSavePath({
+    id: "review",
+    targetDir: wsDir,
+    previousPath: prevYml,
+    allowedRoots: [wsDir, globalDir],
+  });
+  assert.equal(res.ok, true);
+  if (res.ok) {
+    assert.equal(res.target, prevYml);
+    assert.equal(res.removePrevious, undefined);
+  }
+});
+
+test("resolveTeamSavePath rejects Global -> Workspace move on collision without touching either file", () => {
+  const root = mkTmp("levity-save-collision-");
+  const wsDir = teamDir("workspace", path.join(root, "ws"), path.join(root, "home"))!;
+  const globalDir = teamDir("global", path.join(root, "ws"), path.join(root, "home"))!;
+  const globalFile = path.join(globalDir, "review.yaml");
+  const wsFile = path.join(wsDir, "review.yaml");
+  writeFile(globalFile, "id: review\nname: Global Review\nmembers:\n  - agent: self\n");
+  writeFile(wsFile, "id: review\nname: Existing WS Review\nmembers:\n  - agent: research\n");
+
+  const res = resolveTeamSavePath({
+    id: "review",
+    targetDir: wsDir,
+    previousPath: globalFile,
+    allowedRoots: [wsDir, globalDir],
+  });
+  assert.equal(res.ok, false);
+  assert.match(fs.readFileSync(globalFile, "utf8"), /Global Review/);
+  assert.match(fs.readFileSync(wsFile, "utf8"), /Existing WS Review/);
+
+  const rootYml = mkTmp("levity-save-collision-yml-");
+  const wsDirYml = teamDir("workspace", path.join(rootYml, "ws"), path.join(rootYml, "home"))!;
+  const globalDirYml = teamDir("global", path.join(rootYml, "ws"), path.join(rootYml, "home"))!;
+  const globalFile2 = path.join(globalDirYml, "review.yaml");
+  const wsFileYml = path.join(wsDirYml, "review.yml");
+  writeFile(globalFile2, "id: review\nname: Global 2\nmembers:\n  - agent: self\n");
+  writeFile(wsFileYml, "id: review\nname: Existing YML\nmembers:\n  - agent: research\n");
+
+  const resYml = resolveTeamSavePath({
+    id: "review",
+    targetDir: wsDirYml,
+    previousPath: globalFile2,
+    allowedRoots: [wsDirYml, globalDirYml],
+  });
+  assert.equal(resYml.ok, false);
+  assert.equal(fs.existsSync(globalFile2), true);
+  assert.match(fs.readFileSync(wsFileYml, "utf8"), /Existing YML/);
+});
+
+test("resolveTeamSavePath moves Global -> Workspace when target does not exist", () => {
+  const root = mkTmp("levity-save-move-");
+  const wsDir = teamDir("workspace", path.join(root, "ws"), path.join(root, "home"))!;
+  const globalDir = teamDir("global", path.join(root, "ws"), path.join(root, "home"))!;
+  const globalFile = path.join(globalDir, "review.yaml");
+  writeFile(globalFile, "id: review\nname: Global Review\nmembers:\n  - agent: self\n");
+
+  const res = resolveTeamSavePath({
+    id: "review",
+    targetDir: wsDir,
+    previousPath: globalFile,
+    allowedRoots: [wsDir, globalDir],
+  });
+  assert.deepEqual(res, {
+    ok: true,
+    target: path.join(wsDir, "review.yaml"),
+    removePrevious: globalFile,
+  });
 });

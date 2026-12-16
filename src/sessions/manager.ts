@@ -60,8 +60,9 @@ import { AgentMarks, fixPrompt } from "../editor/agentMarks";
 import type { RecordedChange } from "../editor/changes";
 import { buildReplay } from "../agents/replay";
 import { ReplayPanel } from "../views/replayPanel";
-import { defaultTeams, StudioPanel, TEAMS_KEY } from "../views/studioPanel";
+import { loadStudioTeams, StudioPanel } from "../views/studioPanel";
 import { listStudioAgents, teamPrompt } from "../agents/studio";
+import { effectiveTeams } from "../agents/teams";
 import { searchSessionsAsync, type SearchHit } from "./search";
 import { eligibilityIssue } from "../shared/eligibility";
 import type { RemoteControlInfo, StudioFocus, StudioSummary, TeamLiveInfo, TeamPreset, WatchAlert } from "../shared/protocol";
@@ -246,11 +247,13 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
       void this.checkSetup(true); // Terminal geschlossen → sofort prüfen, danach nicht weiter warten
     }));
     this.onDidChange(() => this.syncContext());
-    // Agenten-Dateien im Arbeitsbereich und global beobachten
+    // Agenten- und Team-Dateien im Arbeitsbereich und global beobachten
     const studioDirty = () => { this.studioCache = undefined; this.studioChanged.fire(); this.changed.fire(); };
     for (const w of [
       vscode.workspace.createFileSystemWatcher("**/{.agents,.agent,_agents,_agent}/agents/**/*.md"),
       vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(path.join(os.homedir(), ".gemini", "config", "agents")), "**/*.md")),
+      vscode.workspace.createFileSystemWatcher("**/{.agents,.agent,_agents,_agent}/teams/**/*.{yaml,yml}"),
+      vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(path.join(os.homedir(), ".gemini", "config", "teams")), "**/*.{yaml,yml}")),
     ]) {
       w.onDidCreate(studioDirty); w.onDidChange(studioDirty); w.onDidDelete(studioDirty);
       context.subscriptions.push(w);
@@ -1455,14 +1458,14 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
   private studioDirty: () => void = () => {};
 
   teams(): TeamPreset[] {
-    return this.context.globalState.get<TeamPreset[]>(TEAMS_KEY) ?? defaultTeams();
+    return loadStudioTeams(this.context, this.workspaceCwd);
   }
 
   studioSummary(): StudioSummary {
     if (!this.studioCache) {
       this.studioCache = {
         agents: listStudioAgents(this.workspaceCwd).map((a) => ({ name: a.name, scope: a.scope, model: a.model, description: a.description, path: a.path ?? "" })),
-        teams: this.teams().map((t) => ({ id: t.id, name: t.name, members: t.members.map((m) => m.agent), crew: t.members })),
+        teams: effectiveTeams(this.teams()).map((t) => ({ id: t.id, name: t.name, members: t.members.map((m) => m.agent), crew: t.members })),
       };
     }
     return this.studioCache;
@@ -1470,7 +1473,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
 
   /** Team aus der Seitenleiste oder Projektansicht starten: Auftrag abfragen, dann neuer Chat. */
   async runTeamById(teamId: string, given?: string): Promise<void> {
-    const team = this.teams().find((t) => t.id === teamId);
+    const team = effectiveTeams(this.teams()).find((t) => t.id === teamId);
     if (!team) return;
     if (given?.trim()) { await this.runTeam(team, given); return; }
     const task = await vscode.window.showInputBox({

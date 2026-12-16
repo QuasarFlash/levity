@@ -202,6 +202,7 @@ export type HostToStudio =
   | { type: "init"; locale: string; hasWorkspace: boolean }
   | { type: "state"; agents: StudioAgent[]; teams: TeamPreset[]; builtins: string[]; resources: AgentResources }
   | { type: "saved"; path: string }
+  | { type: "teamSaved"; id: string; path: string }
   | { type: "error"; message: string }
   | { type: "focus"; focus: StudioFocus }
   | { type: "teamLive"; lives: TeamLiveInfo[] }
@@ -212,8 +213,9 @@ export type StudioToHost =
   | { type: "deleteAgent"; path: string; name: string }
   | { type: "openFile"; path: string }
   | { type: "tryAgent"; name: string }
-  | { type: "saveTeams"; teams: TeamPreset[] }
-  | { type: "runTeam"; teamId: string; task: string }
+  | { type: "saveTeam"; team: TeamPreset; previousPath?: string }
+  | { type: "deleteTeam"; path: string; name: string }
+  | { type: "runTeam"; teamId: string; path?: string; task: string }
   | { type: "openChat"; sessionId: string; title: string }
   | { type: "openAgentMap"; sessionId: string }
   | { type: "dismissLive"; teamId: string };

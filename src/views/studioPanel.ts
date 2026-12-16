@@ -4,11 +4,13 @@ import fs from "node:fs";
 import path from "node:path";
 import type { HostToStudio, StudioAgent, StudioFocus, StudioToHost, TeamLiveInfo, TeamPreset, ThemeMessage } from "../shared/protocol";
 import { agentDir, agentFileContent, listAgentResources, listStudioAgents, mcpDefinitions, mcpRef, validateAgent } from "../agents/studio";
+import { listStudioTeams, migrateOrSeedTeams, resolveTeamSavePath, slugifyTeamId, teamDir, teamFileContent, validateTeam } from "../agents/teams";
 import { insideRoot, isUncPath } from "../util/security";
 import { webviewHtml } from "./webviewHtml";
 import { tr, uiLanguage } from "../l10n";
 
 export const TEAMS_KEY = "levity.teams";
+export const TEAMS_MIGRATED_KEY = "levity.teamsMigratedV1";
 const BUILTINS = ["self", "research", "browser"];
 
 export function defaultTeams(): TeamPreset[] {
@@ -44,6 +46,38 @@ export const DEFAULT_TEAMS: TeamPreset[] = [
     ],
   },
 ];
+
+/** Migrates legacy globalState teams or seeds default teams once, then loads YAML teams from disk. */
+export function loadStudioTeams(context: vscode.ExtensionContext, workspace: string | undefined): TeamPreset[] {
+  const migrated = context.globalState.get<boolean>(TEAMS_MIGRATED_KEY, false);
+  if (!migrated) {
+    const globalDir = teamDir("global", workspace);
+    if (globalDir) {
+      const { migratedNow } = migrateOrSeedTeams({
+        legacy: context.globalState.get<TeamPreset[]>(TEAMS_KEY),
+        migrated,
+        globalDir,
+        defaults: defaultTeams,
+      });
+      if (migratedNow) void context.globalState.update(TEAMS_MIGRATED_KEY, true);
+    }
+  }
+  return listStudioTeams(workspace);
+}
+
+function existingTeamIdsInScope(dir: string, teams: TeamPreset[], scope: "workspace" | "global"): string[] {
+  const ids = new Set<string>(teams.filter((t) => t.scope === scope).map((t) => t.id));
+  try {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (!entry.isDirectory() && /\.ya?ml$/i.test(entry.name)) {
+        ids.add(path.basename(entry.name, path.extname(entry.name)));
+      }
+    }
+  } catch {
+    /* directory does not exist yet */
+  }
+  return [...ids];
+}
 
 export interface StudioDeps {
   workspace: () => string | undefined;
@@ -114,7 +148,7 @@ export class StudioPanel {
   }
 
   private teams(): TeamPreset[] {
-    return this.deps.context.globalState.get<TeamPreset[]>(TEAMS_KEY) ?? defaultTeams();
+    return loadStudioTeams(this.deps.context, this.deps.workspace());
   }
 
   private pushState(): void {
@@ -136,6 +170,20 @@ export class StudioPanel {
     return this.allowedAgentRoots().some((root) => insideRoot(root, file));
   }
 
+  private allowedTeamRoots(): string[] {
+    const ws = this.deps.workspace();
+    const roots = [teamDir("global", ws), teamDir("workspace", ws)];
+    for (const f of vscode.workspace.workspaceFolders ?? []) {
+      roots.push(teamDir("workspace", f.uri.fsPath));
+    }
+    return [...new Set(roots.filter((r): r is string => !!r))];
+  }
+
+  private isAllowedTeamFile(file: string): boolean {
+    if (!file || isUncPath(file)) return false;
+    return this.allowedTeamRoots().some((root) => insideRoot(root, file));
+  }
+
   private async onMessage(m: StudioToHost): Promise<void> {
     if (!m || typeof m !== "object" || typeof m.type !== "string") return;
     try {
@@ -153,22 +201,33 @@ export class StudioPanel {
           if (typeof m.path === "string" && typeof m.name === "string") await this.deleteAgent(m.path, m.name);
           break;
         case "openFile":
-          if (typeof m.path === "string" && !isUncPath(m.path)) {
-            await vscode.window.showTextDocument(vscode.Uri.file(m.path), { preview: false, viewColumn: vscode.ViewColumn.Beside });
+          if (typeof m.path === "string") {
+            if (this.isAllowedAgentFile(m.path) || this.isAllowedTeamFile(m.path)) {
+              await vscode.window.showTextDocument(vscode.Uri.file(m.path), { preview: false, viewColumn: vscode.ViewColumn.Beside });
+            } else {
+              this.post({ type: "error", message: tr("Invalid path.") });
+            }
           }
           break;
         case "tryAgent":
           if (typeof m.name === "string") await this.deps.tryAgent(m.name);
           break;
-        case "saveTeams":
-          if (!Array.isArray(m.teams)) break;
-          await this.deps.context.globalState.update(TEAMS_KEY, m.teams);
-          this.deps.onChange();
-          this.pushState();
+        case "saveTeam":
+          if (m.team && typeof m.team === "object") {
+            if (m.previousPath !== undefined && typeof m.previousPath !== "string") {
+              this.post({ type: "error", message: tr("Invalid path.") });
+              break;
+            }
+            await this.saveTeam(m.team, m.previousPath);
+          }
+          break;
+        case "deleteTeam":
+          if (typeof m.path === "string" && typeof m.name === "string") await this.deleteTeam(m.path, m.name);
           break;
         case "runTeam": {
           if (typeof m.teamId !== "string" || typeof m.task !== "string") break;
-          const team = this.teams().find((t) => t.id === m.teamId);
+          const teamPath = typeof m.path === "string" && m.path ? m.path : undefined;
+          const team = this.teams().find((t) => (teamPath ? t.path === teamPath : t.id === m.teamId));
           if (team && m.task.trim()) await this.deps.runTeam(team, m.task);
           break;
         }
@@ -238,6 +297,56 @@ export class StudioPanel {
     fs.unlinkSync(file);
     const dir = path.dirname(file);
     if (path.basename(file) === "agent.md" && fs.readdirSync(dir).length === 0) fs.rmdirSync(dir);
+    this.deps.onChange();
+    this.pushState();
+  }
+
+  private async saveTeam(rawTeam: TeamPreset, previousPath?: string): Promise<void> {
+    const ws = this.deps.workspace();
+    const scope: "workspace" | "global" = rawTeam.scope === "workspace" ? "workspace" : "global";
+    const dir = teamDir(scope, ws);
+    if (!dir) {
+      this.post({ type: "error", message: tr("Open a folder to save teams in the workspace.") });
+      return;
+    }
+    const rawId = typeof rawTeam.id === "string" ? rawTeam.id.trim() : "";
+    const rawName = typeof rawTeam.name === "string" ? rawTeam.name.trim() : "";
+    const id = rawId || slugifyTeamId(rawName, existingTeamIdsInScope(dir, this.teams(), scope));
+    const team: TeamPreset = { ...rawTeam, id, name: rawName, scope };
+    const problem = validateTeam(team);
+    if (problem) {
+      this.post({ type: "error", message: tr(problem) });
+      return;
+    }
+    const res = resolveTeamSavePath({
+      id: team.id,
+      targetDir: dir,
+      previousPath,
+      allowedRoots: this.allowedTeamRoots(),
+    });
+    if (!res.ok) {
+      this.post({ type: "error", message: tr(res.error, team.id) });
+      return;
+    }
+    const prevForContent = previousPath && this.isAllowedTeamFile(previousPath) ? previousPath : undefined;
+    fs.mkdirSync(path.dirname(res.target), { recursive: true });
+    fs.writeFileSync(res.target, teamFileContent(team, prevForContent), "utf8");
+    if (res.removePrevious && fs.existsSync(res.removePrevious)) {
+      fs.unlinkSync(res.removePrevious);
+    }
+    this.post({ type: "teamSaved", id: team.id, path: res.target });
+    this.deps.onChange();
+    this.pushState();
+  }
+
+  private async deleteTeam(file: string, name: string): Promise<void> {
+    if (!this.isAllowedTeamFile(file)) {
+      this.post({ type: "error", message: tr("Invalid path.") });
+      return;
+    }
+    const ok = tr("Delete");
+    if (await vscode.window.showWarningMessage(tr("Delete the team \"{0}\"?", name), { modal: true, detail: file }, ok) !== ok) return;
+    if (fs.existsSync(file)) fs.unlinkSync(file);
     this.deps.onChange();
     this.pushState();
   }

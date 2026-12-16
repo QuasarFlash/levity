@@ -89,3 +89,10 @@ html, body, #root { height: 100%; margin: 0; }
 .st-starter-card strong { font-size: 12.5px; }
 .st-starter-card span { font-size: 11.5px; color: var(--lv-muted); line-height: 1.35; }
 .st-team-hint { display: flex; align-items: center; gap: 6px; font-size: 11.5px; padding: 4px 12px 6px; }
+.st-team-bar { flex-wrap: wrap; }
+.st-team-name { flex: 0 1 240px; min-width: 140px; }
+.st-team-scope {
+  font: inherit; font-size: 12px; color: var(--vscode-input-foreground, var(--lv-fg)); background: var(--vscode-input-background);
+  border: 1px solid var(--vscode-input-border, var(--lv-border)); border-radius: 5px; padding: 4px 8px; min-width: 0; max-width: 260px;
+}
+.st-team-scope:focus { outline: 1px solid var(--lv-accent); }

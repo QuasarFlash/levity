@@ -301,5 +301,12 @@
   "Ask Gemini via the clipboard": "通过剪贴板询问 Gemini",
   "Simple questions go with project context to the Gemini web app you use yourself – no agy quota used. Changes come back as diffs you accept.": "简单问题会连同项目上下文交给你自己使用的 Gemini 网页应用，不消耗 agy 配额。更改会以差异形式返回，由你确认。",
   "Try \"To Gemini\"": "试试“交给 Gemini”",
-  "Open Antigravity's black box. Keep your quota under control. Then shape it. 100% open source, MIT-licensed & zero telemetry.": "打开 Antigravity 的黑箱。掌控你的配额。然后塑造它。100% 开源，MIT 许可，零遥测。"
+  "Open Antigravity's black box. Keep your quota under control. Then shape it. 100% open source, MIT-licensed & zero telemetry.": "打开 Antigravity 的黑箱。掌控你的配额。然后塑造它。100% 开源，MIT 许可，零遥测。",
+  "Open a folder to save teams in the workspace.": "打开文件夹后才能在工作区中保存团队。",
+  "A team with ID \"{0}\" already exists there.": "该位置已存在 ID 为“{0}”的团队。",
+  "Delete the team \"{0}\"?": "删除团队“{0}”？",
+  "Invalid team ID.": "无效的团队 ID。",
+  "Use letters, digits, - and _ for the team ID (no spaces).": "团队 ID 请使用字母、数字、- 和 _（不能包含空格）。",
+  "Enter a name for the team.": "请输入团队名称。",
+  "Add at least one member to the team.": "请至少向团队中添加一名成员。"
 }

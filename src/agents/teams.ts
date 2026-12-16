@@ -7,6 +7,7 @@ import path from "node:path";
 import YAML from "yaml";
 import type { SubagentModel, TeamMember, TeamPreset } from "../shared/protocol";
 import { withIds } from "../shared/team";
+import { insideRoot, isUncPath } from "../util/security";
 
 export const TEAM_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
 
@@ -201,16 +202,81 @@ export function effectiveTeams(teams: TeamPreset[]): TeamPreset[] {
 
 /** Validates a TeamPreset and returns a user-facing error message if invalid. */
 export function validateTeam(team: TeamPreset): string | undefined {
+  if (!team || typeof team !== "object") {
+    return "Use letters, digits, - and _ for the team ID (no spaces).";
+  }
   if (typeof team.id !== "string" || !TEAM_ID_RE.test(team.id)) {
     return "Use letters, digits, - and _ for the team ID (no spaces).";
   }
   if (typeof team.name !== "string" || !team.name.trim()) {
     return "Enter a name for the team.";
   }
-  if (!Array.isArray(team.members) || team.members.length === 0 || !team.members.every((m) => typeof m.agent === "string" && m.agent.trim())) {
+  if (!Array.isArray(team.members) || team.members.length === 0 || !team.members.every((m) => m && typeof m.agent === "string" && m.agent.trim())) {
     return "Add at least one member to the team.";
   }
   return undefined;
+}
+
+export type TeamSavePathResult =
+  | { ok: true; target: string; removePrevious?: string }
+  | { ok: false; error: string };
+
+function sameFilePath(a: string, b: string): boolean {
+  const ra = path.resolve(a);
+  const rb = path.resolve(b);
+  return process.platform === "win32" ? ra.toLowerCase() === rb.toLowerCase() : ra === rb;
+}
+
+/** Resolves a safe target YAML file path for saving, renaming, or moving a team preset. */
+export function resolveTeamSavePath(opts: {
+  id: string;
+  targetDir: string;
+  previousPath?: string;
+  allowedRoots: string[];
+}): TeamSavePathResult {
+  if (typeof opts.id !== "string" || !TEAM_ID_RE.test(opts.id)) {
+    return { ok: false, error: "Invalid team ID." };
+  }
+  if (!opts.targetDir || isUncPath(opts.targetDir)) {
+    return { ok: false, error: "Invalid path." };
+  }
+
+  let validPrev: string | undefined;
+  if (opts.previousPath !== undefined) {
+    if (
+      !opts.previousPath ||
+      isUncPath(opts.previousPath) ||
+      !opts.allowedRoots.some((r) => insideRoot(r, opts.previousPath!))
+    ) {
+      return { ok: false, error: "Invalid path." };
+    }
+    validPrev = opts.previousPath;
+  }
+
+  if (validPrev && insideRoot(opts.targetDir, validPrev)) {
+    const stem = path.basename(validPrev, path.extname(validPrev));
+    if (stem.toLowerCase() === opts.id.toLowerCase() && YAML_EXT_RE.test(validPrev)) {
+      return { ok: true, target: validPrev };
+    }
+  }
+
+  const target = path.join(opts.targetDir, `${opts.id}.yaml`);
+  const targetInside = fs.existsSync(opts.targetDir)
+    ? insideRoot(opts.targetDir, target)
+    : path.relative(path.resolve(opts.targetDir), path.resolve(target)) === `${opts.id}.yaml`;
+  if (!targetInside) {
+    return { ok: false, error: "Invalid path." };
+  }
+
+  const alt = path.join(opts.targetDir, `${opts.id}.yml`);
+  const collides = (candidate: string) =>
+    fs.existsSync(candidate) && (!validPrev || !sameFilePath(candidate, validPrev));
+  if (collides(target) || collides(alt)) {
+    return { ok: false, error: 'A team with ID "{0}" already exists there.' };
+  }
+
+  const removePrevious = validPrev && !sameFilePath(validPrev, target) ? validPrev : undefined;
+  return removePrevious ? { ok: true, target, removePrevious } : { ok: true, target };
 }
 
 function existingTeamStems(dir: string): Set<string> {

@@ -118,6 +118,9 @@ export function App() {
   const [edit, setEdit] = useState<{ agent: StudioAgent; previousPath?: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  const [savedTeam, setSavedTeam] = useState<{ id: string; path: string; n: number } | null>(null);
+  const saveSeqRef = useRef(0);
+  const savedTeamTimerRef = useRef<number | undefined>(undefined);
   const [, setLang] = useState("en");
   // Aus der Seitenleiste: bestimmten Agenten/Team zeigen oder gleich einen neuen anlegen
   const [focus, setFocus] = useState<(StudioFocus & { n: number }) | null>(null);
@@ -133,7 +136,7 @@ export function App() {
         setResources(m.resources ?? NO_RESOURCES);
         setEdit((cur) => (cur?.previousPath && !m.agents.some((a) => a.path === cur.previousPath) ? null : cur));
       }
-      if (m.type === "error") { setError(m.message); setSaved(false); }
+      if (m.type === "error") { setError(m.message); setSaved(false); setSavedTeam(null); }
       if (m.type === "focus") { setTab(m.focus.tab); setFocus({ ...m.focus, n: Date.now() }); }
       if (m.type === "teamLive") setLives(m.lives);
       if (m.type === "saved") {
@@ -141,9 +144,18 @@ export function App() {
         setEdit((e) => (e ? { ...e, previousPath: m.path } : e));
         setTimeout(() => setSaved(false), 1800);
       }
+      if (m.type === "teamSaved") {
+        setError(null);
+        setSavedTeam({ id: m.id, path: m.path, n: ++saveSeqRef.current });
+        if (savedTeamTimerRef.current !== undefined) window.clearTimeout(savedTeamTimerRef.current);
+        savedTeamTimerRef.current = window.setTimeout(() => setSavedTeam(null), 1800);
+      }
     });
     send({ type: "ready" });
-    return off;
+    return () => {
+      off();
+      if (savedTeamTimerRef.current !== undefined) window.clearTimeout(savedTeamTimerRef.current);
+    };
   }, []);
 
   useEffect(() => {
@@ -171,7 +183,7 @@ export function App() {
       {error && <div className="st-error" role="alert"><Icon name="warn" size={13} /> {error}<button className="lv-btn" onClick={() => setError(null)}><Icon name="x" size={11} /></button></div>}
       {tab === "agents"
         ? <AgentsTab agents={agents} edit={edit} setEdit={(e) => { setError(null); setEdit(e); }} hasWs={hasWs} saved={saved} resources={resources} />
-        : <TeamsTab teams={teams} lives={lives}
+        : <TeamsTab teams={teams} lives={lives} hasWs={hasWs} savedTeam={savedTeam} onClearError={() => setError(null)}
             palette={[...builtins.map((name): PaletteItem => ({ name, builtin: true })), ...agents.filter((a) => a.subagent).map((a): PaletteItem => ({ name: a.name, builtin: false, description: a.description }))]}
             focus={focus?.tab === "teams" ? focus : null} onFocusDone={() => setFocus(null)} />}
     </div>
@@ -291,57 +303,105 @@ function AgentsTab({ agents, edit, setEdit, hasWs, saved, resources }: {
   );
 }
 
-function TeamsTab({ teams, lives, palette, focus, onFocusDone }: {
-  teams: TeamPreset[]; lives: TeamLiveInfo[]; palette: PaletteItem[]; focus: (StudioFocus & { n: number }) | null; onFocusDone: () => void;
+const teamKey = (team: TeamPreset): string => team.path ?? team.id;
+
+function TeamsTab({ teams, lives, hasWs, savedTeam, onClearError, palette, focus, onFocusDone }: {
+  teams: TeamPreset[]; lives: TeamLiveInfo[]; hasWs: boolean;
+  savedTeam: { id: string; path: string; n: number } | null;
+  onClearError: () => void;
+  palette: PaletteItem[]; focus: (StudioFocus & { n: number }) | null; onFocusDone: () => void;
 }) {
-  const [selId, setSelId] = useState<string | null>(teams[0]?.id ?? null);
+  const defaultScope = (): "workspace" | "global" => (hasWs ? "workspace" : "global");
+  const [selKey, setSelKey] = useState<string | null>(() => (teams[0] ? teamKey(teams[0]) : null));
   const [draft, setDraft] = useState<TeamPreset | null>(null);
   const [running, setRunning] = useState(false);
   // Formular und Leinwand gekoppelt: Hover hebt beide hervor, Klick auf eine Karte springt zur Zeile
   const [hover, setHover] = useState<string | null>(null);
   const [picked, setPicked] = useState<{ id: string; n: number } | null>(null);
-  const raw = teams.find((x) => x.id === selId) ?? null;
+  const raw = selKey ? (teams.find((x) => teamKey(x) === selKey) ?? null) : null;
   const sel = raw && { ...raw, members: withIds(raw.members) };
-  const lastSyncRef = useRef<{ id: string | null; json: string }>({ id: null, json: "" });
+  const lastSyncRef = useRef<{ key: string | null; json: string }>({ key: null, json: "" });
+  const pendingPathRef = useRef<string | null>(null);
+  const handledSaveRef = useRef<number>(0);
+
   useEffect(() => {
+    if (!savedTeam || savedTeam.n === handledSaveRef.current) return;
+    handledSaveRef.current = savedTeam.n;
+    pendingPathRef.current = savedTeam.path;
+    setSelKey(savedTeam.path);
+  }, [savedTeam]);
+
+  useEffect(() => {
+    if (!sel && pendingPathRef.current && selKey === pendingPathRef.current) return;
+    if (sel) pendingPathRef.current = null;
     const json = sel ? JSON.stringify(sel) : "";
-    if (lastSyncRef.current.id === selId && lastSyncRef.current.json === json) return;
-    lastSyncRef.current = { id: selId, json };
+    if (lastSyncRef.current.key === selKey && lastSyncRef.current.json === json) return;
+    lastSyncRef.current = { key: selKey, json };
     setDraft(sel ? structuredClone(sel) : null);
-  }, [selId, teams]);
-  const saveAll = (list: TeamPreset[]) => send({ type: "saveTeams", teams: list });
-  const dirty = !!draft && JSON.stringify(draft) !== JSON.stringify(sel);
-  const newTeam = () => {
-    const team: TeamPreset = { id: `t${Date.now().toString(36)}`, name: t("New team"), members: [{ id: "m1", agent: "self", model: "inherit", brief: "" }] };
-    saveAll([...teams, team]); setSelId(team.id);
+    if (!sel && selKey !== null) setSelKey(null);
+  }, [selKey, teams]);
+
+  const dirty = !!draft && (!sel || JSON.stringify(draft) !== JSON.stringify(sel));
+  const showSaved = !!savedTeam && savedTeam.path === selKey && !dirty;
+
+  const selectTeam = (key: string) => {
+    onClearError();
+    pendingPathRef.current = null;
+    setSelKey(key);
   };
+
+  const openUnsavedDraft = (name: string, members: TeamMember[]) => {
+    onClearError();
+    pendingPathRef.current = null;
+    lastSyncRef.current = { key: null, json: "" };
+    setSelKey(null);
+    setDraft({ id: "", name, scope: defaultScope(), members: withIds(members) });
+  };
+
+  const newTeam = () => openUnsavedDraft(t("New team"), [{ id: "m1", agent: "self", model: "inherit", brief: "" }]);
+
   useEffect(() => {
     if (!focus) return;
     if (focus.draftTeam) {
-      const team: TeamPreset = {
-        id: `t${Date.now().toString(36)}`,
-        name: focus.draftTeam.name || t("New team"),
-        members: withIds(focus.draftTeam.members.length ? focus.draftTeam.members : [{ id: "m1", agent: "self", model: "inherit", brief: "" }]),
-      };
-      saveAll([...teams, team]);
-      setSelId(team.id);
-    } else if (focus.create) newTeam();
-    else if (focus.teamId && teams.some((x) => x.id === focus.teamId)) setSelId(focus.teamId);
-    else return;
+      openUnsavedDraft(
+        focus.draftTeam.name || t("New team"),
+        focus.draftTeam.members.length ? focus.draftTeam.members : [{ id: "m1", agent: "self", model: "inherit", brief: "" }],
+      );
+    } else if (focus.create) {
+      newTeam();
+    } else if (focus.path || focus.teamId) {
+      const match = (focus.path ? teams.find((x) => x.path === focus.path) : undefined)
+        ?? (focus.teamId ? teams.find((x) => x.id === focus.teamId) : undefined);
+      if (match) selectTeam(teamKey(match));
+      else return;
+    }
     onFocusDone();
-  }, [focus, teams]);
-  const live = draft ? lives.find((l) => l.teamId === draft.id) : undefined;
+  }, [focus, teams, hasWs]);
+
+  const live = draft?.id ? lives.find((l) => l.teamId === draft.id) : undefined;
   const names = [...new Set([...palette.map((p) => p.name), ...(draft?.members.map((m) => m.agent) ?? [])])];
+
+  const saveDraft = () => {
+    if (!draft) return;
+    onClearError();
+    send({ type: "saveTeam", team: draft, previousPath: sel?.path });
+  };
 
   return (
     <div className="st-split">
       <aside className="st-list st-list-narrow">
         <button className="lv-btn primary st-new" onClick={newTeam}><Icon name="plus" size={12} /> {t("New team")}</button>
         {teams.map((x) => {
+          const key = teamKey(x);
           const l = lives.find((v) => v.teamId === x.id);
           return (
-            <button key={x.id} className={`st-item ${x.id === selId ? "on" : ""}`} onClick={() => setSelId(x.id)}>
+            <button key={key} className={`st-item ${key === selKey ? "on" : ""}`} onClick={() => selectTeam(key)}>
               <span className="st-item-name">{l && <span className={`lv-dot ${l.leadBusy ? "run" : "ok"}`} />}{x.name}</span>
+              {x.scope && (
+                <span className="st-item-meta">
+                  <span className="lv-pill">{x.scope === "global" ? t("Global") : t("Workspace")}</span>
+                </span>
+              )}
               <span className="st-item-desc">{x.members.length} {t(x.members.length === 1 ? "member" : "members")}</span>
             </button>
           );
@@ -351,13 +411,44 @@ function TeamsTab({ teams, lives, palette, focus, onFocusDone }: {
         <div className="st-team">
           <div className="st-team-bar">
             <input className="st-team-name" value={draft.name} aria-label={t("Team name")} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
+            <select
+              className="st-team-scope"
+              aria-label={t("Saved in")}
+              value={draft.scope ?? defaultScope()}
+              onChange={(e) => setDraft({ ...draft, scope: e.target.value as "workspace" | "global" })}
+            >
+              <option value="workspace" disabled={!hasWs}>{t("This workspace")} (.agents/teams)</option>
+              <option value="global">{t("All projects")} (~/.gemini/config/teams)</option>
+            </select>
             {dirty && <span className="st-unsaved">{t("Unsaved changes")}</span>}
             <span className="st-spacer" />
-            <button className="lv-btn primary" disabled={!dirty} onClick={() => saveAll(teams.map((x) => (x.id === draft.id ? draft : x)))}>{t("Save")}</button>
+            <button className="lv-btn primary" disabled={!dirty} onClick={saveDraft}>
+              {showSaved ? <><Icon name="check" size={12} /> {t("Saved")}</> : t("Save")}
+            </button>
             <button className="lv-btn secondary" disabled={dirty || !draft.members.length} title={dirty ? t("Save the team first") : undefined} onClick={() => setRunning(true)}>
               <Icon name="play" size={11} /> {t("Run team…")}
             </button>
-            <button className="lv-btn st-danger" title={t("Delete team")} aria-label={t("Delete team")} onClick={() => { saveAll(teams.filter((x) => x.id !== draft.id)); setSelId(null); }}><Icon name="trash" size={12} /></button>
+            {draft.path && (
+              <button className="lv-btn secondary" onClick={() => send({ type: "openFile", path: draft.path! })}>
+                <Icon name="file" size={12} /> {t("Open file")}
+              </button>
+            )}
+            <button
+              className="lv-btn st-danger"
+              title={t("Delete team")}
+              aria-label={t("Delete team")}
+              onClick={() => {
+                onClearError();
+                if (!sel?.path) {
+                  lastSyncRef.current = { key: null, json: "" };
+                  pendingPathRef.current = null;
+                  setSelKey(null);
+                  setDraft(null);
+                } else {
+                  send({ type: "deleteTeam", path: sel.path, name: sel.name });
+                }
+              }}
+            ><Icon name="trash" size={12} /></button>
           </div>
           <div className="st-team-hint lv-muted">
             <Icon name="info" size={12} /> {t("Studio teams run predictable parallel or staged workflows tracked live in the Agent Map (unlike experimental /teamwork & /swarm).")}
@@ -374,7 +465,7 @@ function TeamsTab({ teams, lives, palette, focus, onFocusDone }: {
         </div>
       )}
       {draft && running && <TeamRunDialog team={{ id: draft.id, name: draft.name, crew: draft.members }} onClose={() => setRunning(false)}
-        onRun={(task) => send({ type: "runTeam", teamId: draft.id, task })} />}
+        onRun={(task) => send({ type: "runTeam", teamId: draft.id, path: draft.path, task })} />}
     </div>
   );
 }

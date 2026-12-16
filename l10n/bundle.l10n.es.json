@@ -301,5 +301,12 @@
   "Ask Gemini via the clipboard": "Preguntar a Gemini por el portapapeles",
   "Simple questions go with project context to the Gemini web app you use yourself – no agy quota used. Changes come back as diffs you accept.": "Las preguntas sencillas van con el contexto del proyecto a la aplicación web de Gemini que usas tú mismo, sin gastar cuota de agy. Los cambios vuelven como diffs que tú aceptas.",
   "Try \"To Gemini\"": "Probar «A Gemini»",
-  "Open Antigravity's black box. Keep your quota under control. Then shape it. 100% open source, MIT-licensed & zero telemetry.": "Abre la caja negra de Antigravity. Mantén tu cuota bajo control. Después dale forma. 100 % código abierto, licencia MIT y cero telemetría."
+  "Open Antigravity's black box. Keep your quota under control. Then shape it. 100% open source, MIT-licensed & zero telemetry.": "Abre la caja negra de Antigravity. Mantén tu cuota bajo control. Después dale forma. 100 % código abierto, licencia MIT y cero telemetría.",
+  "Open a folder to save teams in the workspace.": "Abre una carpeta para guardar equipos en el espacio de trabajo.",
+  "A team with ID \"{0}\" already exists there.": "Ya existe ahí un equipo con el ID \"{0}\".",
+  "Delete the team \"{0}\"?": "¿Eliminar el equipo \"{0}\"?",
+  "Invalid team ID.": "ID de equipo no válido.",
+  "Use letters, digits, - and _ for the team ID (no spaces).": "Usa letras, dígitos, - y _ para el ID del equipo (sin espacios).",
+  "Enter a name for the team.": "Introduce un nombre para el equipo.",
+  "Add at least one member to the team.": "Añade al menos un miembro al equipo."
 }
