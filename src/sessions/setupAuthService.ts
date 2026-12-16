@@ -70,11 +70,13 @@ export class SetupAuthService implements vscode.Disposable {
   }
 
   async resolveAgy(force = false): Promise<AgyLocation | undefined> {
+    if (this.disposed) return undefined;
     if (this.agy && !force) return this.agy;
     if (this.resolveInFlight && !force) return this.resolveInFlight;
     const run = (async () => {
       const configured = vscode.workspace.getConfiguration("levity").get<string>("agyPath");
       const loc = await locateAgy(configured);
+      if (this.disposed) return undefined;
       this.outdatedAgy = undefined;
       if (!loc) {
         this.agy = undefined;
@@ -109,12 +111,13 @@ export class SetupAuthService implements vscode.Disposable {
   }
 
   private async runSetupJob(kind: SetupJobKind): Promise<void> {
-    if (this.setupJob) return;
+    if (this.disposed || this.setupJob) return;
     void vscode.commands.executeCommand("levity.sidebar.focus");
     const agyPath = (this.outdatedAgy ?? this.agy)?.path;
     // Unter Windows ist eine laufende agy.exe gesperrt – vor dem Aktualisieren beenden
     if (kind === "update") { this.deps.resetMainConn(); this.deps.stopReserve(); }
     const job = new SetupJob(kind, agyPath, (u) => {
+      if (this.disposed) return;
       this.jobState = { kind, ...u };
       this.deps.onChange();
     });
@@ -123,15 +126,18 @@ export class SetupAuthService implements vscode.Disposable {
     this.deps.onChange();
     try {
       await job.run();
+      if (this.disposed) return;
       this.deps.output.info(`agy ${kind} finished`);
       await this.resolveAgy(true);
+      if (this.disposed) return;
       if (!this.agy) throw new Error(tr("agy was installed, but Levity can't find it yet. Restart VS Code or set 'levity.agyPath'."));
       this.jobState = undefined;
       this.setupJob = undefined;
       await this.deps.refreshAll();
     } catch (e) {
+      if (this.disposed) return;
       const msg = errorText(e);
-      if (!this.disposed) this.deps.output.warn(`agy ${kind} failed: ${msg}`);
+      this.deps.output.warn(`agy ${kind} failed: ${msg}`);
       this.jobState = msg === "Cancelled" ? undefined : { ...(this.jobState ?? { kind, log: [] }), error: msg };
     } finally {
       this.setupJob = undefined;
@@ -166,10 +172,12 @@ export class SetupAuthService implements vscode.Disposable {
 
   /** Prüft regelmäßig, ob der Terminal-Schritt fertig ist, und schaltet den Assistenten weiter. */
   private waitForSetup(kind: "install" | "update" | "login"): void {
+    if (this.disposed) return;
     if (this.setupTimer) clearInterval(this.setupTimer);
     this.setupWaiting = kind;
     const started = Date.now();
     this.setupTimer = setInterval(() => {
+      if (this.disposed) return;
       if (Date.now() - started > SETUP_POLL_MAX_MS) { void this.checkSetup(true); return; }
       void this.checkSetup(false);
     }, SETUP_POLL_MS);
@@ -196,13 +204,18 @@ export class SetupAuthService implements vscode.Disposable {
 
   /** Anmeldung über ACP `authenticate`: agy öffnet selbst den Browser, Levity wartet auf das Ergebnis. */
   async login(methodId?: string): Promise<void> {
-    if (this.signingIn) return;
+    if (this.disposed || this.signingIn) return;
     const agy = await this.resolveAgy(true);
+    if (this.disposed) return;
     if (!agy) { void vscode.window.showErrorMessage(this.agyErrorMsg ?? "agy not found"); return; }
     void vscode.commands.executeCommand("levity.sidebar.focus");
     let conn: AcpConnection;
     try { conn = await this.deps.connection(); }
-    catch (e) { this.loginError = errorText(e); this.deps.onChange(); return; }
+    catch (e) {
+      if (!this.disposed) { this.loginError = errorText(e); this.deps.onChange(); }
+      return;
+    }
+    if (this.disposed) return;
     const methods = this.authMethods() ?? [];
     const id = methodId ?? methods.find((m) => m.id === "oauth-personal")?.id ?? methods[0]?.id ?? "oauth-personal";
     this.signingIn = id;
@@ -213,14 +226,17 @@ export class SetupAuthService implements vscode.Disposable {
     this.deps.onChange();
     // Kann agy den Browser nicht öffnen, steht der Link in seiner Ausgabe
     const onStderr = (d: string) => {
+      if (this.disposed) return;
       const m = /https:\/\/accounts\.google\.com\/[^\s"'<>]+/.exec(String(d));
       if (m) { this.authUrl = m[0]; this.deps.onChange(); }
     };
     conn.on("stderr", onStderr);
     try {
       const res = await conn.request<any>("authenticate", { methodId: id }, 10 * 60_000);
+      if (this.disposed) return;
       this.learnTier(res);
       await this.deps.context.globalState.update(AUTH_METHOD_KEY, id);
+      if (this.disposed) return;
       this.needsLogin = false;
       this.deps.output.info(`signed in (${id})`);
       conn.off("stderr", onStderr);
@@ -228,7 +244,7 @@ export class SetupAuthService implements vscode.Disposable {
       this.authUrl = undefined;
       await this.deps.refreshAll();
     } catch (e) {
-      if (!this.loginCancelled) {
+      if (!this.disposed && !this.loginCancelled) {
         this.loginError = errorText(e);
         this.deps.output.warn(`sign-in failed: ${this.loginError}`);
       }
@@ -260,19 +276,23 @@ export class SetupAuthService implements vscode.Disposable {
     ].filter(Boolean).join(" ");
     const title = switchAccount ? tr("Switch to another account?") : tr("Sign out of agy?");
     if (await vscode.window.showWarningMessage(title, { modal: true, detail }, ok) !== ok) return;
+    if (this.disposed) return;
     try {
       const conn = await this.deps.connection();
+      if (this.disposed) return;
       this.deps.cancelAllRunning();
       await conn.request("logout", {}, 30_000);
     } catch (e) {
-      void vscode.window.showErrorMessage(tr("Sign-out failed: {0}", errorText(e)));
+      if (!this.disposed) void vscode.window.showErrorMessage(tr("Sign-out failed: {0}", errorText(e)));
       return;
     }
+    if (this.disposed) return;
     this.deps.output.info("signed out");
     // Neuer agy-Prozess, damit keine Anmeldung im Speicher bleibt
     this.deps.resetMainConn();
     await this.deps.context.globalState.update(AUTH_METHOD_KEY, undefined);
     await this.deps.context.globalState.update(TIER_KEY, undefined);
+    if (this.disposed) return;
     this.deps.clearUsage();
     this.tier = undefined;
     this.needsLogin = true;
@@ -280,13 +300,15 @@ export class SetupAuthService implements vscode.Disposable {
     this.syncContext();
     this.deps.onChange();
     // Anmeldewege für die Seitenleiste wieder bereitstellen
-    void this.deps.connection().then(() => this.deps.onChange(), () => undefined);
+    void this.deps.connection().then(() => { if (!this.disposed) this.deps.onChange(); }, () => undefined);
     if (switchAccount) await this.login();
   }
 
   /** Ausweichweg: Anmeldung im Terminal (direkt per shellPath/shellArgs ohne Shell-Injection). */
   async loginInTerminal(): Promise<void> {
+    if (this.disposed) return;
     const agy = await this.resolveAgy(true);
+    if (this.disposed) return;
     if (!agy) { void vscode.window.showErrorMessage(this.agyErrorMsg ?? "agy not found"); return; }
     this.setupTerminal?.dispose();
     const term = vscode.window.createTerminal({
@@ -334,11 +356,12 @@ export class SetupAuthService implements vscode.Disposable {
    * ohne Browser. Ohne bekannten Anmeldeweg nicht – ein anderer Weg könnte eine neue Anmeldung starten.
    */
   fetchTierQuietly(): Promise<void> {
+    if (this.disposed) return Promise.resolve();
     const methodId = this.deps.context.globalState.get<string>(AUTH_METHOD_KEY);
     const conn = this.deps.currentConn();
     if (this.tier || !methodId || this.signingIn || !conn?.initialized) return Promise.resolve();
     this.tierProbe ??= conn.request<any>("authenticate", { methodId }, 15_000)
-      .then((res) => this.learnTier(res), () => undefined)
+      .then((res) => { if (!this.disposed) this.learnTier(res); }, () => undefined)
       .finally(() => { this.tierProbe = undefined; });
     return this.tierProbe;
   }

@@ -415,7 +415,6 @@
   "Plugin": "插件",
   "No MCP servers or plugins yet.": "还没有 MCP 服务器或插件。",
   "Discover": "发现",
-  "Open project": "打开项目",
   "Opens the folder in a new VS Code window": "在新的 VS Code 窗口中打开文件夹",
   "Open folder in VS Code": "在 VS Code 中打开文件夹",
   "global": "全局",

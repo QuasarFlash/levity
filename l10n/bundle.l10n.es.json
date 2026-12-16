@@ -203,7 +203,6 @@
   "Open Agent Studio": "Abrir Agent Studio",
   "Hardened Security, Faster Search & Multi-Root": "Seguridad reforzada, búsqueda rápida y Multi-Root",
   "Async non-blocking session search, strict path & replay CSP guards, smarter Watchdog loop/burn detection, and Multi-Root workspace support.": "Búsqueda asíncrona sin bloqueos, validación estricta de rutas y CSP en Replay, detección mejorada del Watchdog y soporte Multi-Root.",
-  "Open Project overview": "Abrir vista del proyecto",
   "Plugins, MCP & Skills Catalog": "Catálogo de complementos, MCP y habilidades",
   "Discover and manage MCP servers, plugins, skills, and schedules without leaving VS Code.": "Descubre y gestiona servidores MCP, complementos, habilidades y tareas programadas sin salir de VS Code.",
   "Open Catalog": "Abrir catálogo",

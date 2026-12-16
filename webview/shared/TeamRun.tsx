@@ -1,5 +1,5 @@
 // Startmaske für Team-Vorlagen: Mitglieder als kleine Agentenkarten, darunter der Auftrag.
-// Gemeinsam genutzt von Seitenleiste, Agent Studio und Projektseite. Die Stile (teamRun.css) bindet jede Seite per @import ein.
+// Gemeinsam genutzt von Seitenleiste und Agent Studio. Die Stile (teamRun.css) bindet jede Seite per @import ein.
 import { useEffect, useRef, useState } from "react";
 import type { TeamMember } from "../../src/shared/protocol";
 import { Icon } from "./Icon";

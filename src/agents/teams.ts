@@ -300,7 +300,10 @@ function writeTeamsIfAbsent(dir: string, teams: TeamPreset[]): number {
   let written = 0;
 
   for (const raw of teams) {
-    if (!isRecord(raw)) continue;
+    if (!isRecord(raw) || !Array.isArray(raw.members)) continue;
+    const members = raw.members.map(parseTeamMember).filter((m): m is TeamMember => m !== null);
+    if (members.length === 0) continue;
+
     const trimmedName = typeof raw.name === "string" && raw.name.trim() ? raw.name.trim() : "";
     const id = typeof raw.id === "string" && TEAM_ID_RE.test(raw.id) ? raw.id : slugifyTeamId(trimmedName || "team", seenBatchIds);
     seenBatchIds.add(id.toLowerCase());
@@ -312,7 +315,7 @@ function writeTeamsIfAbsent(dir: string, teams: TeamPreset[]): number {
     const normalized: TeamPreset = {
       id,
       name: trimmedName || id,
-      members: Array.isArray(raw.members) ? raw.members : [],
+      members,
     };
     fs.writeFileSync(target, teamFileContent(normalized), "utf8");
     existingOnDisk.add(id.toLowerCase());

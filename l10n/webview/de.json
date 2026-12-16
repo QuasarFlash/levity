@@ -415,7 +415,6 @@
   "Plugin": "Plugin",
   "No MCP servers or plugins yet.": "Noch keine MCP-Server oder Plugins.",
   "Discover": "Entdecken",
-  "Open project": "Projekt öffnen",
   "Opens the folder in a new VS Code window": "Öffnet den Ordner in einem neuen VS-Code-Fenster",
   "Open folder in VS Code": "Ordner in VS Code öffnen",
   "global": "global",

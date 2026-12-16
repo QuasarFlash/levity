@@ -86,7 +86,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
   readonly onDidChangeAgents = this.agentsChanged.event;
   private usageInFlight?: Promise<void>;
   private cancelTimers = new Map<ChatPanel, NodeJS.Timeout>();
-  /** Eigene Agenten und Team-Vorlagen (für Seitenleiste und Projektansicht); bei Dateiänderungen neu gelesen. */
+  /** Eigene Agenten und Team-Vorlagen (für die Seitenleiste); bei Dateiänderungen neu gelesen. */
   private studioCache?: StudioSummary;
   private readonly studioChanged = new vscode.EventEmitter<void>();
   readonly onDidChangeStudio = this.studioChanged.event;
@@ -217,7 +217,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
     context.subscriptions.push(vscode.window.onDidCloseTerminal((t) => this.setupAuth.onTerminalClosed(t)));
     this.onDidChange(() => this.syncContext());
     // Agenten- und Team-Dateien im Arbeitsbereich und global beobachten
-    const studioDirty = () => { this.studioCache = undefined; this.studioChanged.fire(); this.changed.fire(); };
+    const studioDirty = () => { this.studioCache = undefined; this.studioChanged.fire(); this.changed.fire(); StudioPanel.refresh(); };
     for (const w of [
       vscode.workspace.createFileSystemWatcher("**/{.agents,.agent,_agents,_agent}/agents/**/*.md"),
       vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(path.join(os.homedir(), ".gemini", "config", "agents")), "**/*.md")),
@@ -1148,7 +1148,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
     return this.studioCache;
   }
 
-  /** Team aus der Seitenleiste oder Projektansicht starten: Auftrag abfragen, dann neuer Chat. */
+  /** Team aus der Seitenleiste starten: Auftrag abfragen, dann neuer Chat. */
   async runTeamById(teamId: string, given?: string): Promise<void> {
     const team = effectiveTeams(this.teams()).find((t) => t.id === teamId);
     if (!team) return;

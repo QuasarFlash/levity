@@ -347,6 +347,29 @@ test("migrateOrSeedTeams: migrates legacy without overwriting existing, respects
   assert.equal(fs.existsSync(dir4), false);
 });
 
+test("migrateOrSeedTeams skips corrupt legacy teams with null or empty members while migrating valid siblings", () => {
+  const dir = path.join(mkTmp("levity-mig-corrupt-"), "teams");
+  const makeDefault = (): TeamPreset[] => [
+    { id: "review", name: "Review squad", members: [{ agent: "research", model: "flash_lite", brief: "Context" }] },
+  ];
+  const res = migrateOrSeedTeams({
+    legacy: [
+      { id: "corrupt-null", name: "Corrupt Null", members: [null as unknown as TeamPreset["members"][number]] },
+      { id: "corrupt-empty", name: "Corrupt Empty", members: [] },
+      { id: "corrupt-blank", name: "Corrupt Blank", members: [{ agent: "  ", model: "inherit", brief: "ignored" }] },
+      { id: "valid-sibling", name: "Valid Sibling", members: [{ agent: "self", model: "flash", brief: "Run checks" }] },
+    ],
+    migrated: false,
+    globalDir: dir,
+    defaults: makeDefault,
+  });
+  assert.deepEqual(res, { migratedNow: true, written: 1 });
+  assert.equal(fs.existsSync(path.join(dir, "corrupt-null.yaml")), false);
+  assert.equal(fs.existsSync(path.join(dir, "corrupt-empty.yaml")), false);
+  assert.equal(fs.existsSync(path.join(dir, "corrupt-blank.yaml")), false);
+  assert.equal(fs.existsSync(path.join(dir, "valid-sibling.yaml")), true);
+});
+
 test("resolveTeamSavePath rejects invalid IDs, UNC paths, and outside-root previousPath", () => {
   const root = mkTmp("levity-save-sec-");
   const wsDir = teamDir("workspace", path.join(root, "ws"), path.join(root, "home"))!;

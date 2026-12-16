@@ -92,7 +92,7 @@ export class ReserveCoordinator implements vscode.Disposable {
         this.reserveKeySet = !!k;
         this.deps.onChange();
         this.deps.pushFallbackAll();
-      });
+      }, () => undefined);
     });
   }
 

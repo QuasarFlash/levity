@@ -1,4 +1,4 @@
-/* Startmaske für Team-Vorlagen (Seitenleiste, Studio, Projektseite) */
+/* Startmaske für Team-Vorlagen (Seitenleiste und Studio) */
 .tr-backdrop {
   position: fixed; inset: 0; z-index: 100; display: flex; align-items: flex-start; justify-content: center;
   padding: 8vh 10px 10px; background: color-mix(in srgb, var(--vscode-editor-background, #000) 55%, transparent);

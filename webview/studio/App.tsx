@@ -327,7 +327,14 @@ function TeamsTab({ teams, lives, hasWs, savedTeam, onClearError, palette, focus
   useEffect(() => {
     if (!savedTeam || savedTeam.n === handledSaveRef.current) return;
     handledSaveRef.current = savedTeam.n;
+    if (savedTeam.path === selKey && sel) {
+      pendingPathRef.current = null;
+      lastSyncRef.current = { key: selKey, json: JSON.stringify(sel) };
+      setDraft(structuredClone(sel));
+      return;
+    }
     pendingPathRef.current = savedTeam.path;
+    lastSyncRef.current = { key: null, json: "" };
     setSelKey(savedTeam.path);
   }, [savedTeam]);
 

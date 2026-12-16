@@ -203,7 +203,6 @@
   "Open Agent Studio": "打开智能体工作室",
   "Hardened Security, Faster Search & Multi-Root": "安全加固、异步搜索与多根工作区",
   "Async non-blocking session search, strict path & replay CSP guards, smarter Watchdog loop/burn detection, and Multi-Root workspace support.": "非阻塞异步会话搜索、严格路径与回放 CSP 防护、更精准的看门狗检测以及多根工作区支持。",
-  "Open Project overview": "打开项目总览",
   "Plugins, MCP & Skills Catalog": "插件、MCP 与技能目录",
   "Discover and manage MCP servers, plugins, skills, and schedules without leaving VS Code.": "无需离开 VS Code 即可发现并管理 MCP 服务器、插件、技能与定时任务。",
   "Open Catalog": "打开目录",

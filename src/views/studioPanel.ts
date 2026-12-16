@@ -82,7 +82,7 @@ function existingTeamIdsInScope(dir: string, teams: TeamPreset[], scope: "worksp
 export interface StudioDeps {
   workspace: () => string | undefined;
   context: vscode.ExtensionContext;
-  /** Agenten oder Teams geändert (Seitenleiste und Projektansicht neu zeichnen). */
+  /** Agenten oder Teams geändert (Seitenleiste und offenes Studio aktualisieren). */
   onChange: () => void;
   theme: () => ThemeMessage;
   tryAgent: (name: string) => Promise<void>;
@@ -112,6 +112,12 @@ export class StudioPanel {
   static broadcastTheme(theme: ThemeMessage): void {
     const cur = StudioPanel.current;
     if (cur?.ready) cur.post(theme);
+  }
+
+  /** Offenes Studio nach externen Dateiänderungen live aktualisieren. */
+  static refresh(): void {
+    const cur = StudioPanel.current;
+    if (cur?.ready) cur.pushState();
   }
 
   static show(extensionUri: vscode.Uri, deps: StudioDeps, focus?: StudioFocus): void {
