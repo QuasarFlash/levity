@@ -150,45 +150,6 @@ export interface ReplayData {
 export type HostToReplay = { type: "replay"; data: ReplayData; canExport: boolean } | ThemeMessage;
 export type ReplayToHost = { type: "ready" } | { type: "export" } | { type: "openLink"; href: string } | { type: "copy"; text: string };
 
-// ---------- Projektseite (siehe src/views/projectPanel.ts) ----------
-
-export interface ProjectFileInfo { label: string; path: string; scope: "project" | "global"; detail?: string }
-export interface ProjectSessionInfo { sessionId: string; title: string; updatedAt?: string; busy: boolean; open: boolean }
-export interface ProjectData {
-  folder: string; name: string; isWorkspace: boolean;
-  rules: ProjectFileInfo[]; skills: ProjectFileInfo[]; workflows: ProjectFileInfo[]; config: ProjectFileInfo[];
-  agents: StudioSummary["agents"]; teams: StudioSummary["teams"];
-  tools?: ToolsState;
-  agyProject?: { name: string; file: string; grants: { key: string; value: string }[] };
-  sessions: ProjectSessionInfo[];
-  /** Sitzung, von der aus die Seite geöffnet wurde (aufgeklappt und sichtbar). */
-  focus?: string;
-}
-export interface BrainInfo {
-  dir: string; exists: boolean;
-  agents: { id: string; parentId: string | null; role: string; typeName: string; model?: string; steps: number; tokens: number }[];
-  messages: number; steps: ProjectFileInfo[]; scratch: ProjectFileInfo[]; uploads: ProjectFileInfo[];
-}
-export type HostToProject =
-  | { type: "init"; locale: string }
-  | { type: "project"; data: ProjectData }
-  | { type: "brain"; sessionId: string; brain: BrainInfo }
-  | ThemeMessage;
-export type ProjectToHost =
-  | { type: "ready" }
-  | { type: "refresh" }
-  | { type: "openFile"; path: string }
-  | { type: "openLog"; sessionId: string; agentId: string; title: string; name: string }
-  | { type: "loadBrain"; sessionId: string }
-  | { type: "openSession"; sessionId: string; title: string }
-  | { type: "replay"; sessionId: string; title: string }
-  | { type: "revealBrain"; sessionId: string }
-  | { type: "openStudio"; focus?: StudioFocus }
-  | { type: "runTeam"; teamId: string; task?: string }
-  | { type: "createRules" }
-  | { type: "openFolder" }
-  | { type: "openCatalog" };
-
 // ---------- Agent Studio (siehe src/agents/studio.ts) ----------
 
 export interface StudioAgent {
@@ -730,7 +691,6 @@ export type SidebarToHost =
   | { type: "remoteControl"; action: "start" | "stop" }
   | { type: "openStudio"; focus?: StudioFocus }
   | { type: "runTeam"; teamId: string; task?: string }
-  | { type: "openProject"; sessionId?: string; cwd?: string }
   | { type: "toolAdd" }
   | { type: "replaySession"; sessionId: string; title: string }
   | { type: "openSettings" }

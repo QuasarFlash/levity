@@ -3,7 +3,6 @@ import * as vscode from "vscode";
 import type { HostToSidebar, SidebarToHost } from "../shared/protocol";
 import type { SessionManager } from "../sessions/manager";
 import { webviewHtml } from "./webviewHtml";
-import { normalizeAgyPath } from "../util/paths";
 import { isSafeExternalUrl, isUncPath } from "../util/security";
 import { tr } from "../l10n";
 
@@ -115,12 +114,6 @@ export class SidebarProvider implements vscode.WebviewViewProvider, vscode.Dispo
       case "remoteControl": await this.manager.remoteControl(m.action); break;
       case "openStudio": this.manager.openStudio(m.focus); break;
       case "runTeam": await this.manager.runTeamById(m.teamId, m.task); break;
-      case "openProject": {
-        const folder = m.cwd ?? this.manager.workspaceFolder;
-        if (folder && !isUncPath(folder)) this.manager.openProjectPage(normalizeAgyPath(folder), m.sessionId);
-        else void vscode.window.showInformationMessage(tr("This session has no project folder."));
-        break;
-      }
       case "toolAdd": {
         const items = [
           { label: `$(add) ${tr("Add your own MCP server, plugin or skill")}`, run: async () => this.manager.openCatalog("custom") },

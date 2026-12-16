@@ -13,7 +13,6 @@ export interface WhatsNewDeps {
   accent: () => { brand: string; brand2: string };
   openStudio: () => void;
   openCatalog: () => void;
-  openProject: () => void;
   openDemoReplay: () => void;
   openChangelog: () => Promise<void>;
   openSponsor: () => Promise<void>;
@@ -46,7 +45,6 @@ export class WhatsNewPanel {
       const action = (m as { action?: unknown }).action;
       if (action === "studio") deps.openStudio();
       else if (action === "catalog") deps.openCatalog();
-      else if (action === "project") deps.openProject();
       else if (action === "demo") deps.openDemoReplay();
       else if (action === "changelog") void deps.openChangelog();
       else if (action === "sponsor") void deps.openSponsor();

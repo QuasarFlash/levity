@@ -826,7 +826,6 @@ function SessionRow({ s, snippet, query }: { s: SessionListItem; snippet?: strin
   const pin = () => { setMenuOpen(false); send({ type: "togglePin", sessionId: s.sessionId }); };
   const rename = () => { setMenuOpen(false); send({ type: "renameSession", sessionId: s.sessionId, title: s.title }); };
   const remove = () => { setMenuOpen(false); send({ type: "deleteSession", sessionId: s.sessionId, title: s.title }); };
-  const openProject = () => { setMenuOpen(false); send({ type: "openProject", sessionId: s.sessionId, cwd: s.cwd }); };
   const openReplay = () => { setMenuOpen(false); send({ type: "replaySession", sessionId: s.sessionId, title: s.title }); };
   const dotClass = s.waitingApproval ? "warn" : s.lastError ? "err" : s.busy ? "run" : s.open ? "ok" : "";
   return (
@@ -858,7 +857,6 @@ function SessionRow({ s, snippet, query }: { s: SessionListItem; snippet?: strin
       {menuOpen && (
         <div ref={menuRef} className="sb-row-menu" role="menu" style={{ left: menuAt.x, top: menuAt.y }}>
           <button type="button" role="menuitem" onClick={pin}><Icon name="pin" size={12} /> {s.pinned ? t("Unpin") : t("Pin")}</button>
-          <button type="button" role="menuitem" onClick={openProject}><Icon name="folder" size={12} /> {t("Open project")}</button>
           <button type="button" role="menuitem" onClick={openReplay}><Icon name="history" size={12} /> {t("Swarm replay")}</button>
           <button type="button" role="menuitem" onClick={rename}><Icon name="edit" size={12} /> {t("Rename")}</button>
           <button type="button" role="menuitem" className="danger" onClick={remove} disabled={s.busy}><Icon name="trash" size={12} /> {t("Delete")}</button>

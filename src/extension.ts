@@ -5,10 +5,7 @@ import { APPLIED_SCHEME, DIFF_SCHEME, PROPOSED_SCHEME } from "./editor/diff";
 import { FixWithAgyProvider } from "./editor/agentMarks";
 import { createStatusBar } from "./views/statusBar";
 import type { ChatPanel } from "./views/chatPanel";
-import { TranscriptDocs, TRANSCRIPT_SCHEME } from "./views/transcriptDocs";
-import { ProjectPanel } from "./views/projectPanel";
 import type { StudioFocus } from "./shared/protocol";
-import path from "node:path";
 import { initL10n, tr } from "./l10n";
 
 export function activate(context: vscode.ExtensionContext): void {
@@ -16,39 +13,11 @@ export function activate(context: vscode.ExtensionContext): void {
   const output = vscode.window.createOutputChannel("Levity", { log: true });
   const manager = new SessionManager(context, output);
   const sidebar = new SidebarProvider(context.extensionUri, manager);
-  const docs = new TranscriptDocs(() => manager.brainRoot);
-  const projectDeps = {
-    workspace: () => manager.workspaceFolder,
-    brainRoot: () => manager.brainRoot,
-    sessions: () => manager.sessionItems(),
-    teams: () => manager.studioSummary().teams,
-    tools: () => manager.toolsState,
-    theme: () => ({ type: "theme" as const, ...manager.accent() }),
-    docs,
-    openSession: (id: string, title: string) => manager.openSession(id, title),
-    replay: (id: string, title: string) => manager.replaySession(id, title),
-    openStudio: (focus?: StudioFocus) => manager.openStudio(focus),
-    runTeam: (teamId: string, task?: string) => manager.runTeamById(teamId, task),
-    openCatalog: () => manager.openCatalog(),
-  };
-  manager.openProjectPage = (folder, focus) => ProjectPanel.show(context.extensionUri, folder, projectDeps, focus);
-  manager.onDidChange(() => ProjectPanel.refreshAll());
-  manager.onDidChangeStudio(() => ProjectPanel.refreshAll(true));
-  // Regeln außerhalb von agents/ beobachten (agents/ überwacht SessionManager bereits via onDidChangeStudio)
-  const rulesWatcher = vscode.workspace.createFileSystemWatcher("**/{GEMINI.md,AGENTS.md}");
-  for (const ev of [rulesWatcher.onDidCreate, rulesWatcher.onDidDelete]) ev(() => ProjectPanel.refreshAll(true));
 
   context.subscriptions.push(
     output,
     manager,
     sidebar,
-    rulesWatcher,
-    vscode.workspace.registerTextDocumentContentProvider(TRANSCRIPT_SCHEME, docs),
-    vscode.commands.registerCommand("levity.openProject", () => {
-      const ws = manager.workspaceFolder;
-      if (ws) manager.openProjectPage(ws);
-      else void vscode.window.showInformationMessage(tr("Open a folder first."));
-    }),
     vscode.commands.registerCommand("levity.sponsor", () => vscode.env.openExternal(vscode.Uri.parse(SPONSOR_URL))),
     vscode.commands.registerCommand("levity.openSettings", () => vscode.commands.executeCommand("workbench.action.openSettings", "levity")),
     createStatusBar(manager),

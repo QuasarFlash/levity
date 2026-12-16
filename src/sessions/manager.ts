@@ -7,7 +7,7 @@ import { ChatPanel, type ChatPanelHost } from "../views/chatPanel";
 import { DiffContentProvider } from "../editor/diff";
 import type { CatalogTab, SkillInfo } from "../shared/protocol";
 import type { AccountInfo, AuthMethodInfo, SetupJobState } from "../shared/protocol";
-import type { AgentNode, AgyStatus, ConfigOption, EditorContext, Mention, PromptExtras, SavedPrompt, SessionListItem, SidebarState, SubagentModel, ToolsState, UsageGroup } from "../shared/protocol";
+import type { AgentNode, AgyStatus, ConfigOption, EditorContext, Mention, PromptExtras, SavedPrompt, SessionListItem, SidebarState, SubagentModel, UsageGroup } from "../shared/protocol";
 import { accentColors } from "../shared/theme";
 import { packAgentPayload } from "../shared/agentPayload";
 import { EditorContextTracker } from "../editor/context";
@@ -35,7 +35,6 @@ const SPLASH_SHOWN_KEY = "levity.splashShown";
 const PINNED_KEY = "levity.pinnedSessions";
 const NOTIFY_AFTER_MS = 15_000;
 import { pathKey } from "../util/paths";
-import { ProjectPanel } from "../views/projectPanel";
 import { checkModelQuota } from "../shared/quota";
 import { provisionalTitle } from "../shared/title";
 import { issueUrl } from "../util/issue";
@@ -271,7 +270,6 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
       for (const m of this.agentMaps.values()) m.post(theme);
       this.toolsService.broadcastTheme(theme);
       StudioPanel.broadcastTheme(theme);
-      ProjectPanel.broadcastTheme(theme);
       ReplayPanel.broadcastTheme(theme);
       this.themeListeners.forEach((fn) => fn());
     }));
@@ -391,11 +389,6 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
       accent: () => this.accent(),
       openStudio: () => this.openStudio(),
       openCatalog: () => this.openCatalog(),
-      openProject: () => {
-        const ws = this.workspaceFolder;
-        if (ws) this.openProjectPage(ws);
-        else void vscode.window.showInformationMessage(tr("Open a folder first."));
-      },
       openDemoReplay: () => this.previewDemoReplay(),
       openChangelog: async () => {
         const uri = vscode.Uri.joinPath(this.context.extensionUri, "CHANGELOG.md");
@@ -1783,15 +1776,6 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
       studio: this.studioSummary(),
     };
   }
-
-  /** Projektseite öffnen (von extension.ts gesetzt). */
-  openProjectPage: (folder: string, focusSession?: string) => void = () => {};
-
-  // Für die Projektseite
-  get brainRoot(): string { return this.brain.root; }
-  get toolsState(): ToolsState | undefined { return this.toolsService.tools; }
-  get workspaceFolder(): string | undefined { return this.workspaceCwd; }
-  sessionItems(): SessionListItem[] { return this.sidebarState().sessions; }
 
   /** Für die Statusleiste: aktuelle Kontingentdaten. */
   get usageGroups(): UsageGroup[] | undefined { return this.usage; }

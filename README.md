@@ -99,10 +99,6 @@ Once you see how your agents work, take control: define your own agents and orch
 - **Goal mode** (`/goal`): a goal bar with status, running time and pause / continue / end.
 - **Teamwork** (`/teamwork`) and **swarm** (`/swarm`) views: members, their status and model, and the swarm's message board.
   *Experimental – see below.*
-- **Project page**: every session has a button that opens its project in a tab – rules (`AGENTS.md`, `GEMINI.md`,
-  `.agents/rules`), agents and teams, skills and workflows, MCP servers, plugins and config files, the agy project with its
-  permissions, and every session with its brain folder: a readable log per agent and subagent, step outputs, scratch files
-  and uploads.
 
 **Fix with agy** – straight from the light bulb on a TypeScript error:
 

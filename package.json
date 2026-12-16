@@ -250,12 +250,6 @@
         "title": "%cmd.openSettings%",
         "category": "Levity",
         "icon": "$(gear)"
-      },
-      {
-        "command": "levity.openProject",
-        "title": "%cmd.openProject%",
-        "category": "Levity",
-        "icon": "$(folder-opened)"
       }
     ],
     "menus": {
@@ -318,11 +312,6 @@
           "command": "levity.forkSession",
           "when": "activeWebviewPanelId == 'levity.chat'",
           "group": "levity@1"
-        },
-        {
-          "command": "levity.openProject",
-          "when": "activeWebviewPanelId == 'levity.chat'",
-          "group": "levity@2"
         },
         {
           "command": "levity.openReplay",
