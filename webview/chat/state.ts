@@ -244,6 +244,8 @@ function hostReducer(state: ChatState, msg: HostToChat, now: number): ChatState 
     case "sound":
     case "theme":
       return state; // wird im Composer/App behandelt
+    case "dailyGuard":
+      return state; // placeholder until Task 4 wires dailyGuard state
     case "update":
       return applyUpdate({ ...state, lastActivityAt: state.busy ? now : state.lastActivityAt }, msg.update, now);
   }

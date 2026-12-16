@@ -1,4 +1,6 @@
 // Typisierte Nachrichten zwischen Extension-Host und den Webviews.
+import type { AnalyticsRange, AnalyticsSummary } from "./analytics";
+import type { BudgetAction, WatchdogAction, WatchdogSensitivity } from "./firewall";
 import type { MemberLive } from "./team";
 // Wird von beiden Seiten importiert – nur Typen, kein Laufzeitcode mit vscode-Abhängigkeit.
 
@@ -125,6 +127,7 @@ export interface WatchAlert {
   model?: string;
   kind: "loop" | "stalled" | "burn";
   detail: string; // Werkzeug (loop), letzter Schritt (stalled), Tokens (burn)
+  autoStopped?: boolean;
 }
 
 /** Nachricht wartet auf freies Kontingent; Levity schickt sie dann automatisch ab. */
@@ -392,7 +395,8 @@ export type HostToChat =
   | { type: "quotaWait"; wait: QuotaWait | null }
   /** Levity weicht bei leerem Kontingent selbst aus (dann keine Limit-Karte vor dem Senden). */
   | { type: "autoFallback"; available: boolean; reserve?: ReserveState; inReserve?: boolean }
-  | { type: "budgetHit"; used: number; budget: number }
+  | { type: "budgetHit"; used: number; budget: number; autoStopped?: boolean }
+  | { type: "dailyGuard"; usedPct: number; limitPct: number }
   | { type: "supportBanner"; reason: "subagents" | "watchdog" | "replay"; count?: number }
   | { type: "sendPrompt"; text: string; mentions?: Mention[] } // wie vom Nutzer abgeschickt (z. B. „Mit agy beheben“)
   | { type: "sound"; kind: "done" | "approval" }
@@ -715,4 +719,30 @@ export type SidebarToHost =
   | { type: "skillOpen"; path: string }
   | { type: "skillRemove"; path: string; name: string }
   | { type: "previewDemoReplay" }
-  | { type: "whatsNew" };
+  | { type: "whatsNew" }
+  | { type: "openAnalytics" };
+
+// ---------- Analytics & Active Quota Firewall ----------
+
+export interface FirewallStatus {
+  watchdogEnabled: boolean;
+  watchdogAction: WatchdogAction;
+  watchdogSensitivity: WatchdogSensitivity;
+  answerBudget: number;
+  answerBudgetAction: BudgetAction;
+  dailyQuotaLimit: number;
+  dailyQuotaUsedPct: number;
+}
+
+export type HostToAnalytics =
+  | { type: "init"; locale: string }
+  | { type: "data"; summary: AnalyticsSummary; firewall: FirewallStatus }
+  | ThemeMessage;
+
+export type AnalyticsToHost =
+  | { type: "ready" }
+  | { type: "setRange"; range: AnalyticsRange }
+  | { type: "export"; format: "csv" | "json" }
+  | { type: "clear" }
+  | { type: "openSettings"; query?: string }
+  | { type: "openStudio" };
