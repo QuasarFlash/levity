@@ -250,6 +250,12 @@
         "title": "%cmd.openSettings%",
         "category": "Levity",
         "icon": "$(gear)"
+      },
+      {
+        "command": "levity.openAnalytics",
+        "title": "%cmd.openAnalytics%",
+        "category": "Levity",
+        "icon": "$(graph)"
       }
     ],
     "menus": {
@@ -493,10 +499,60 @@
           "maximum": 100,
           "markdownDescription": "%cfg.answerBudget%"
         },
+        "levity.answerBudgetAction": {
+          "type": "string",
+          "default": "autoStop",
+          "enum": [
+            "autoStop",
+            "warn"
+          ],
+          "enumDescriptions": [
+            "%cfg.answerBudgetAction.autoStop%",
+            "%cfg.answerBudgetAction.warn%"
+          ],
+          "markdownDescription": "%cfg.answerBudgetAction%"
+        },
+        "levity.dailyQuotaLimit": {
+          "type": "number",
+          "default": 0,
+          "minimum": 0,
+          "maximum": 100,
+          "markdownDescription": "%cfg.dailyQuotaLimit%"
+        },
         "levity.watchdog": {
           "type": "boolean",
           "default": true,
           "markdownDescription": "%cfg.watchdog%"
+        },
+        "levity.watchdogAction": {
+          "type": "string",
+          "default": "autoStopLoops",
+          "enum": [
+            "autoStopLoops",
+            "autoStopAll",
+            "warn"
+          ],
+          "enumDescriptions": [
+            "%cfg.watchdogAction.autoStopLoops%",
+            "%cfg.watchdogAction.autoStopAll%",
+            "%cfg.watchdogAction.warn%"
+          ],
+          "markdownDescription": "%cfg.watchdogAction%"
+        },
+        "levity.watchdogSensitivity": {
+          "type": "string",
+          "default": "balanced",
+          "enum": [
+            "strict",
+            "balanced",
+            "relaxed"
+          ],
+          "enumDescriptions": [
+            "%cfg.watchdogSensitivity.strict%",
+            "%cfg.watchdogSensitivity.balanced%",
+            "%cfg.watchdogSensitivity.relaxed%"
+          ],
+          "markdownDescription": "%cfg.watchdogSensitivity%"
         },
         "levity.highlightAgentChanges": {
           "type": "boolean",

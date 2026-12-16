@@ -72,5 +72,18 @@
   "cfg.gemini.openIn": "Where \"Copy & open Gemini\" opens the Gemini web app.",
   "cfg.gemini.openIn.integrated": "VS Code's built-in browser, beside the editor (falls back to your normal browser if unavailable).",
   "cfg.gemini.openIn.external": "Your normal browser.",
-  "cfg.sidebar.hiddenQuotaGroups": "Quota groups to hide in the sidebar and the status bar, by part of their name (case doesn't matter), e.g. `[\"claude\", \"gpt\"]`. Empty = show all. Switching to another model when a quota runs out is not affected."
+  "cfg.sidebar.hiddenQuotaGroups": "Quota groups to hide in the sidebar and the status bar, by part of their name (case doesn't matter), e.g. `[\"claude\", \"gpt\"]`. Empty = show all. Switching to another model when a quota runs out is not affected.",
+  "cmd.openAnalytics": "Open Usage Analytics",
+  "cfg.watchdogAction": "What Levity's Watchdog (Active Quota Firewall) does when a subagent triggers an alert.",
+  "cfg.watchdogAction.autoStopLoops": "Automatically stop confirmed tool loops; warn only on stalled or high-burn subagents (default).",
+  "cfg.watchdogAction.autoStopAll": "Automatically stop the active turn on any Watchdog alert (loop, stalled, or high token burn).",
+  "cfg.watchdogAction.warn": "Warn only without stopping the turn automatically.",
+  "cfg.watchdogSensitivity": "How aggressively Levity's Watchdog detects loops, stalled subagents, and rapid token burn.",
+  "cfg.watchdogSensitivity.strict": "Strict: 3 identical tool calls, 5 minutes without progress, or 750k effective / 75k output tokens in 5 minutes.",
+  "cfg.watchdogSensitivity.balanced": "Balanced (default): 4 identical tool calls, 10 minutes without progress, or 1.5M effective / 150k output tokens in 5 minutes.",
+  "cfg.watchdogSensitivity.relaxed": "Relaxed: 6 identical tool calls, 20 minutes without progress, or 3M effective / 300k output tokens in 5 minutes.",
+  "cfg.answerBudgetAction": "What Levity does when a single answer reaches `levity.answerBudget` (> 0).",
+  "cfg.answerBudgetAction.autoStop": "Stop the active turn automatically when the per-answer budget is reached (default).",
+  "cfg.answerBudgetAction.warn": "Warn only without stopping the turn automatically.",
+  "cfg.dailyQuotaLimit": "Optional daily self-imposed limit in percent of a weekly quota (`0` = off). When reached, Levity pauses before sending new prompts so you can override or hand off to Gemini."
 }

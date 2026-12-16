@@ -72,5 +72,18 @@
   "cfg.gemini.openIn": "“复制并打开 Gemini”在何处打开 Gemini 网页应用。",
   "cfg.gemini.openIn.integrated": "VS Code 内置浏览器，在编辑器旁边打开（不可用时改用你的常规浏览器）。",
   "cfg.gemini.openIn.external": "你的常规浏览器。",
-  "cfg.sidebar.hiddenQuotaGroups": "在侧边栏和状态栏中隐藏的配额组，按名称的一部分匹配（不区分大小写），例如 `[\"claude\", \"gpt\"]`。留空 = 全部显示。不影响配额用完时切换到其他模型。"
+  "cfg.sidebar.hiddenQuotaGroups": "在侧边栏和状态栏中隐藏的配额组，按名称的一部分匹配（不区分大小写），例如 `[\"claude\", \"gpt\"]`。留空 = 全部显示。不影响配额用完时切换到其他模型。",
+  "cmd.openAnalytics": "打开用量分析",
+  "cfg.watchdogAction": "当子代理触发警报时，Levity 的看门狗（主动配额防火墙）执行的操作。",
+  "cfg.watchdogAction.autoStopLoops": "自动停止确认的工具循环；对停滞或消耗过快的子代理仅发出警告（默认）。",
+  "cfg.watchdogAction.autoStopAll": "在任何看门狗警报（循环、停滞或 Token 消耗过快）时自动停止当前轮次。",
+  "cfg.watchdogAction.warn": "仅发出警告，不自动停止当前轮次。",
+  "cfg.watchdogSensitivity": "Levity 看门狗检测循环、停滞子代理和快速 Token 消耗的灵敏度。",
+  "cfg.watchdogSensitivity.strict": "严格：3 次相同工具调用、5 分钟无进展，或 5 分钟内消耗 750k 有效 / 75k 输出 Token。",
+  "cfg.watchdogSensitivity.balanced": "均衡（默认）：4 次相同工具调用、10 分钟无进展，或 5 分钟内消耗 150 万有效 / 150k 输出 Token。",
+  "cfg.watchdogSensitivity.relaxed": "宽松：6 次相同工具调用、20 分钟无进展，或 5 分钟内消耗 300 万有效 / 300k 输出 Token。",
+  "cfg.answerBudgetAction": "当单个回答达到 `levity.answerBudget`（> 0）时 Levity 执行的操作。",
+  "cfg.answerBudgetAction.autoStop": "达到单次回答预算时自动停止当前轮次（默认）。",
+  "cfg.answerBudgetAction.warn": "仅发出警告，不自动停止当前轮次。",
+  "cfg.dailyQuotaLimit": "可选的每日自设上限，按每周配额百分比计（`0` = 关闭）。达到后，Levity 会在发送新提示词前暂停，以便你选择继续或转交给 Gemini。"
 }

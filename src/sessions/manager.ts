@@ -40,6 +40,9 @@ import * as path from "node:path";
 import { TurnMeter } from "../features/turnMeter";
 import { QuotaQueue } from "../features/quotaQueue";
 import { QuotaFallback, type FallbackHint } from "../features/quotaFallback";
+import { AnalyticsStore } from "../features/analyticsStore";
+import { estimateReserveUsd, localDateKey, type AnalyticsEvent } from "../shared/analytics";
+import { dailyWeeklyQuotaUsedPct, normalizeBudgetAction, normalizeWatchdogAction, normalizeWatchdogSensitivity, shouldAutoStopBudget, shouldAutoStopWatchdog, watchdogThresholds } from "../shared/firewall";
 import { CONTINUE_PROMPT, fallbackSetting } from "../shared/fallback";
 
 const modelOptOf = (opts: ConfigOption[]) => opts.find((o) => o.id === "model" || o.category === "model");
@@ -52,7 +55,7 @@ import { loadStudioTeams, StudioPanel } from "../views/studioPanel";
 import { listStudioAgents, teamPrompt } from "../agents/studio";
 import { effectiveTeams } from "../agents/teams";
 import { searchSessionsAsync, type SearchHit } from "./search";
-import type { StudioFocus, StudioSummary, TeamLiveInfo, TeamPreset, WatchAlert } from "../shared/protocol";
+import type { FirewallStatus, PromptUsage, StudioFocus, StudioSummary, TeamLiveInfo, TeamPreset, TurnReceipt, WatchAlert } from "../shared/protocol";
 import { matchTeamRun, withIds } from "../shared/team";
 import { tr, uiLanguage } from "../l10n";
 
@@ -102,6 +105,11 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
   private readonly toolsService: ToolsCatalogService;
   private readonly remoteService: RemoteControlService;
   private readonly setupAuth: SetupAuthService;
+  readonly analytics: AnalyticsStore;
+  private readonly analyticsChanged = new vscode.EventEmitter<void>();
+  readonly onDidChangeAnalytics = this.analyticsChanged.event;
+  openAnalyticsPage: () => void = () => {};
+  private dailyUsageCache?: { date: string; usedPct: number };
   private countedSubagentSessions = new Set<string>();
   private supportPromptShownThisRun = false;
 
@@ -109,6 +117,9 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
     private readonly context: vscode.ExtensionContext,
     private readonly output: vscode.LogOutputChannel,
   ) {
+    this.analytics = new AnalyticsStore(context.globalStorageUri.fsPath, {
+      onError: (e) => this.output.warn(`[analytics] ${errorText(e)}`),
+    });
     this.setupAuth = new SetupAuthService({
       context,
       output,
@@ -147,8 +158,26 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
       budget: () => vscode.workspace.getConfiguration("levity").get<number>("answerBudget", 0) ?? 0,
       onBudget: (key, used, budget) => {
         const panel = key as ChatPanel;
-        panel.post({ type: "budgetHit", used, budget });
-        this.notify(panel, tr("The answer in \"{0}\" has used {1} % of a weekly quota (budget {2} %).", panel.title, used.toFixed(1), budget));
+        const action = normalizeBudgetAction(vscode.workspace.getConfiguration("levity").get("answerBudgetAction"));
+        const autoStop = panel.busy && !panel.cancelRequested && shouldAutoStopBudget(action);
+        if (autoStop) {
+          this.cancel(panel);
+          this.recordAnalytics({
+            v: 1,
+            type: "saving",
+            at: new Date().toISOString(),
+            kind: "budget_stop",
+            workspace: this.workspaceBasename(),
+            detail: `${used.toFixed(1)}% / ${budget}%`,
+          });
+        }
+        panel.post({ type: "budgetHit", used, budget, autoStopped: autoStop });
+        this.notify(
+          panel,
+          autoStop
+            ? tr("Quota Firewall stopped \"{0}\" because the answer reached {1} % of a weekly quota (budget {2} %).", panel.title, used.toFixed(1), budget)
+            : tr("The answer in \"{0}\" has used {1} % of a weekly quota (budget {2} %).", panel.title, used.toFixed(1), budget),
+        );
       },
     });
     this.quotaQueue = new QuotaQueue(() => this.usage, () => this.freshUsage(), (target) => {
@@ -189,7 +218,19 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
         if (r?.configOptions) panel.onUpdate({ sessionUpdate: "config_option_update", configOptions: this.reserveCoord.forPanel(panel, r.configOptions) });
         return r?.configOptions;
       },
-      hint: (target, h) => (target as ChatPanel).post({ type: "hint", message: fallbackHintText(h) }),
+      hint: (target, h) => {
+        (target as ChatPanel).post({ type: "hint", message: fallbackHintText(h) });
+        if (h.kind === "switch" || h.kind === "reserve") {
+          this.recordAnalytics({
+            v: 1,
+            type: "saving",
+            at: new Date().toISOString(),
+            kind: "quota_fallback",
+            workspace: this.workspaceBasename(),
+            detail: h.to.slice(0, 80),
+          });
+        }
+      },
       log: (line) => this.output.info(line),
     });
     this.marks = new AgentMarks(context.extensionUri);
@@ -235,6 +276,17 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
       if (e.affectsConfiguration("levity.quotaFallback") || e.affectsConfiguration("levity.fallbackModel") || e.affectsConfiguration("levity.geminiReserve")) {
         this.pushFallbackAll();
         this.changed.fire();
+      }
+      if (
+        e.affectsConfiguration("levity.watchdog")
+        || e.affectsConfiguration("levity.watchdogAction")
+        || e.affectsConfiguration("levity.watchdogSensitivity")
+        || e.affectsConfiguration("levity.answerBudget")
+        || e.affectsConfiguration("levity.answerBudgetAction")
+        || e.affectsConfiguration("levity.dailyQuotaLimit")
+      ) {
+        this.analyticsChanged.fire();
+        this.pushDailyGuardAll();
       }
       if (!e.affectsConfiguration("levity.accent")) return;
       const theme = { type: "theme" as const, ...this.accent() };
@@ -432,6 +484,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
     this.changed.dispose();
     this.agentsChanged.dispose();
     this.studioChanged.dispose();
+    this.analyticsChanged.dispose();
   }
 
   /** Alle geöffneten Workspace-Ordner (Multi-Root-Unterstützung). */
@@ -544,14 +597,30 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
 
   /** Schwarm-Wächter: hängende, kreisende oder teure Unteragenten melden. */
   private watch(panel: ChatPanel, sessionId: string, nodes: AgentNode[]): void {
-    if (!vscode.workspace.getConfiguration("levity").get<boolean>("watchdog", true)) return;
+    const cfg = vscode.workspace.getConfiguration("levity");
+    if (!cfg.get<boolean>("watchdog", true)) return;
+    const sensitivity = normalizeWatchdogSensitivity(cfg.get("watchdogSensitivity"));
+    const action = normalizeWatchdogAction(cfg.get("watchdogAction"));
     let dog = this.watchdogs.get(sessionId);
     if (!dog) { dog = new Watchdog(); this.watchdogs.set(sessionId, dog); }
-    for (const alert of dog.check(nodes)) {
-      this.output.info(`[watchdog] ${alert.kind} ${alert.role} (${alert.agentId}): ${alert.detail}`);
+    for (const alert of dog.check(nodes, Date.now(), watchdogThresholds(sensitivity))) {
+      const autoStop = panel.busy && !panel.cancelRequested && shouldAutoStopWatchdog(alert.kind, action);
+      if (autoStop) {
+        alert.autoStopped = true;
+        this.cancel(panel);
+        this.recordAnalytics({
+          v: 1,
+          type: "saving",
+          at: new Date().toISOString(),
+          kind: "watchdog_stop",
+          workspace: this.workspaceBasename(),
+          detail: `${alert.kind}:${alert.detail}`.slice(0, 80),
+        });
+      }
+      this.output.info(`[watchdog] ${alert.kind} ${alert.role} (${alert.agentId})${autoStop ? " [auto-stopped]" : ""}: ${alert.detail}`);
       panel.post({ type: "watchAlert", alert });
       this.maybeOfferSupport(panel, "watchdog");
-      if (!vscode.window.state.focused || !panel.panel.visible) this.notify(panel, watchText(alert, panel.title));
+      if (autoStop || !vscode.window.state.focused || !panel.panel.visible) this.notify(panel, watchText(alert, panel.title));
     }
   }
 
@@ -637,6 +706,15 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
       this.timers.delete(timer);
       const pending = this.restarts.get(sessionId);
       if (pending) this.restarts.set(sessionId, pending.filter((p) => p.oldId !== fresh.id));
+    } else if (model === "flash_lite" || (model === "flash" && !/flash[-_ ]?lite/i.test(fresh.model ?? node.model ?? ""))) {
+      this.recordAnalytics({
+        v: 1,
+        type: "saving",
+        at: new Date().toISOString(),
+        kind: "model_downgrade",
+        workspace: this.workspaceBasename(),
+        detail: `${fresh.role} -> ${model}`.slice(0, 80),
+      });
     }
   }
 
@@ -918,6 +996,10 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
     this.changed.fire();
     let ok = false;
     let fromReserve = false; // Fehler der Reserve markieren nie den Google-Login als abgelaufen
+    let turnExecuted = false;
+    let turnUsage: PromptUsage | undefined;
+    let turnStopReason: string | undefined;
+    const turnWorkspace = this.workspaceBasename();
     // Die Änderungskarte muss VOR turnEnd ankommen: Mit turnEnd schickt der Chat sofort
     // die nächste Nachricht aus der Warteschlange ab, sonst landet die Karte darunter.
     let changesShown = false;
@@ -942,6 +1024,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
             this.reserveCoord.recordPrompt(panel, continuation ? "(continue after an interruption)" : text);
             this.reserveCoord.setBusy(panel, true);
           }
+          turnExecuted = true;
           const result = await c.request<any>("session/prompt", { sessionId, prompt });
           if (handover) { this.reserveCoord.consumeHandover(panel); void this.reserveCoord.forgetHandover(sessionId); }
           if (inReserve) this.reserveCoord.countTokens(result?.usage);
@@ -955,12 +1038,15 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
       if (panel.turnSeq !== turn) return false; // durch Cancel-Timeout bereits abgeschlossen & neuer Turn läuft
       fromReserve = !!attempt.reserve;
       if (attempt.skipped) {
+        turnStopReason = "cancelled";
         showChanges();
         panel.post({ type: "turnEnd", stopReason: "cancelled" });
         return false;
       }
       if (attempt.error !== undefined) throw attempt.error;
       const res = attempt.result;
+      turnUsage = res?.usage;
+      turnStopReason = res?.stopReason;
       ok = true;
       this.setupAuth.clearEligibilityError(true);
       showChanges();
@@ -975,6 +1061,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
     } catch (e) {
       if (panel.turnSeq !== turn) return false;
       if (!fromReserve) this.setupAuth.noteAuthError(e);
+      turnStopReason = "error";
       panel.lastError = true;
       panel.post({ type: "error", message: this.reserveCoord.redact(errorText(e)) });
       showChanges();
@@ -987,10 +1074,42 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
         panel.busy = false;
         this.pushFallback(panel); // Sperren nach Kontingentfehlern ändern, ob Levity ausweichen kann
         this.changed.fire();
+        const turnModel = modelOptOf(panel.configOptions)?.currentValue;
+        const durationMs = Math.max(0, Date.now() - started);
+        const recordTurn = (receipt: TurnReceipt | undefined) => {
+          if (!turnExecuted) return;
+          const input = turnUsage?.inputTokens ?? 0;
+          const output = turnUsage?.outputTokens ?? 0;
+          const cacheRead = turnUsage?.cachedReadTokens ?? 0;
+          const thought = turnUsage?.thoughtTokens ?? 0;
+          const total = turnUsage?.totalTokens ?? ((input + output) || receipt?.totalTokens || 0);
+          const quotaDeltas = (receipt?.buckets ?? []).map((b) => ({ group: b.group, window: b.window, used: b.used }));
+          const agents = (receipt?.agents ?? []).filter((a) => a.id !== "_others").map((a) => ({ role: a.role, main: a.main, model: a.model, tokens: a.tokens }));
+          const estimatedUsd = fromReserve ? estimateReserveUsd(turnModel, { input, output, cacheRead }) : undefined;
+          this.recordAnalytics({
+            v: 1,
+            type: "turn",
+            at: new Date().toISOString(),
+            sessionId,
+            workspace: turnWorkspace,
+            model: turnModel,
+            source: fromReserve ? "reserve" : "plan",
+            durationMs,
+            stopReason: turnStopReason,
+            tokens: { input, output, cacheRead, thought, total },
+            estimatedUsd,
+            quotaDeltas,
+            agents,
+          });
+        };
         // Beleg: Kontingent vorher/nachher (lädt dabei auch die Anzeige neu)
         void this.meter.finish(panel, sessionId).then((receipt) => {
           if (receipt && vscode.workspace.getConfiguration("levity").get<boolean>("quotaReceipts", true)) panel.post({ type: "receipt", receipt });
-        }, (e) => this.output.warn(`receipt: ${errorText(e)}`));
+          recordTurn(receipt);
+        }, (e) => {
+          this.output.warn(`receipt: ${errorText(e)}`);
+          recordTurn(undefined);
+        });
       }
     }
     return ok;
@@ -1107,6 +1226,98 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
 
   /** Nach einer Antwort: geänderte Zeilen im Editor markieren. */
   agentChanged(changes: RecordedChange[], title: string): void { this.marks.record(changes, title); }
+
+  // ---------------- Analytics & Active Quota Firewall ----------------
+
+  openAnalytics(): void { this.openAnalyticsPage(); }
+
+  private workspaceBasename(): string | undefined {
+    const cwd = this.workspaceCwd;
+    if (!cwd) return undefined;
+    const base = path.basename(cwd);
+    return base || undefined;
+  }
+
+  private dailyQuotaLimit(): number {
+    const raw = vscode.workspace.getConfiguration("levity").get<number>("dailyQuotaLimit", 0);
+    return typeof raw === "number" && Number.isFinite(raw) && raw > 0 ? Math.min(100, raw) : 0;
+  }
+
+  private todayWeeklyQuotaPct(): number {
+    const today = localDateKey();
+    if (!this.dailyUsageCache || this.dailyUsageCache.date !== today) {
+      this.dailyUsageCache = {
+        date: today,
+        usedPct: dailyWeeklyQuotaUsedPct(this.analytics.readAll()),
+      };
+    }
+    return this.dailyUsageCache.usedPct;
+  }
+
+  dailyGuardState(): { usedPct: number; limitPct: number } {
+    return { usedPct: this.todayWeeklyQuotaPct(), limitPct: this.dailyQuotaLimit() };
+  }
+
+  private pushDailyGuardAll(): void {
+    const guard = this.dailyGuardState();
+    for (const p of this.panels) {
+      if (!p.isClosed) p.post({ type: "dailyGuard", ...guard });
+    }
+  }
+
+  notifyAnalyticsCleared(): void {
+    this.dailyUsageCache = { date: localDateKey(), usedPct: 0 };
+    this.analyticsChanged.fire();
+    this.pushDailyGuardAll();
+  }
+
+  private recordAnalytics(event: AnalyticsEvent): void {
+    if (this.analytics.append(event) === false) return;
+    if (event.type === "turn") {
+      const today = localDateKey();
+      const eventTs = Date.parse(event.at);
+      if (this.dailyUsageCache && this.dailyUsageCache.date === today && Number.isFinite(eventTs) && localDateKey(eventTs) === today) {
+        let maxWeekly = 0;
+        for (const d of event.quotaDeltas) {
+          if (d.window === "weekly" && typeof d.used === "number" && Number.isFinite(d.used) && d.used > 0) {
+            maxWeekly = Math.max(maxWeekly, d.used * 100);
+          }
+        }
+        this.dailyUsageCache.usedPct = Math.round((this.dailyUsageCache.usedPct + maxWeekly) * 100) / 100;
+      } else {
+        this.dailyUsageCache = undefined;
+      }
+      this.pushDailyGuardAll();
+    }
+    this.analyticsChanged.fire();
+  }
+
+  recordHandoffCopied(tokens: number): void {
+    const safeTokens = typeof tokens === "number" && Number.isFinite(tokens) && tokens > 0 ? Math.round(tokens) : 0;
+    this.recordAnalytics({
+      v: 1,
+      type: "saving",
+      at: new Date().toISOString(),
+      kind: "gemini_handoff",
+      workspace: this.workspaceBasename(),
+      tokensEstimated: safeTokens,
+    });
+  }
+
+  firewallStatus(): FirewallStatus {
+    const cfg = vscode.workspace.getConfiguration("levity");
+    const rawBudget = cfg.get<number>("answerBudget", 0);
+    const answerBudget = typeof rawBudget === "number" && Number.isFinite(rawBudget) && rawBudget > 0 ? Math.min(100, rawBudget) : 0;
+    return {
+      watchdogEnabled: cfg.get<boolean>("watchdog", true) !== false,
+      watchdogAction: normalizeWatchdogAction(cfg.get("watchdogAction")),
+      watchdogSensitivity: normalizeWatchdogSensitivity(cfg.get("watchdogSensitivity")),
+      answerBudget,
+      answerBudgetAction: normalizeBudgetAction(cfg.get("answerBudgetAction")),
+      dailyQuotaLimit: this.dailyQuotaLimit(),
+      dailyQuotaUsedPct: this.todayWeeklyQuotaPct(),
+    };
+  }
 
   // ---------------- Replay, Agent Studio, „Mit agy beheben“ ----------------
 
@@ -1403,6 +1614,13 @@ function errorText(e: unknown): string {
 
 /** Kurztext einer Wächter-Warnung für Benachrichtigungen. */
 function watchText(a: WatchAlert, title: string): string {
+  if (a.autoStopped) {
+    switch (a.kind) {
+      case "loop": return tr("Quota Firewall stopped \"{0}\" because subagent \"{1}\" kept repeating {2}.", title, a.role, a.detail);
+      case "stalled": return tr("Quota Firewall stopped \"{0}\" because subagent \"{1}\" stalled.", title, a.role);
+      case "burn": return tr("Quota Firewall stopped \"{0}\" because subagent \"{1}\" was burning tokens too fast.", title, a.role);
+    }
+  }
   switch (a.kind) {
     case "loop": return tr("Subagent \"{0}\" in \"{1}\" keeps repeating the same step ({2}).", a.role, title, a.detail);
     case "stalled": return tr("Subagent \"{0}\" in \"{1}\" has made no progress for over 10 minutes.", a.role, title);

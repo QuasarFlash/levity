@@ -307,5 +307,9 @@
   "Invalid team ID.": "无效的团队 ID。",
   "Use letters, digits, - and _ for the team ID (no spaces).": "团队 ID 请使用字母、数字、- 和 _（不能包含空格）。",
   "Enter a name for the team.": "请输入团队名称。",
-  "Add at least one member to the team.": "请至少向团队中添加一名成员。"
+  "Add at least one member to the team.": "请至少向团队中添加一名成员。",
+  "Quota Firewall stopped \"{0}\" because subagent \"{1}\" kept repeating {2}.": "配额防火墙已停止“{0}”，因为子代理“{1}”一直在重复 {2}。",
+  "Quota Firewall stopped \"{0}\" because subagent \"{1}\" stalled.": "配额防火墙已停止“{0}”，因为子代理“{1}”已停滞。",
+  "Quota Firewall stopped \"{0}\" because subagent \"{1}\" was burning tokens too fast.": "配额防火墙已停止“{0}”，因为子代理“{1}”消耗 Token 过快。",
+  "Quota Firewall stopped \"{0}\" because the answer reached {1} % of a weekly quota (budget {2} %).": "配额防火墙已停止“{0}”，因为该回答已达到每周配额的 {1}%（预算 {2}%）。"
 }

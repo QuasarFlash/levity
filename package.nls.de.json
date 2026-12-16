@@ -72,5 +72,18 @@
   "cfg.gemini.openIn": "Wo „Kopieren & Gemini öffnen“ die Gemini-Web-App öffnet.",
   "cfg.gemini.openIn.integrated": "Eingebauter Browser von VS Code, neben dem Editor (fällt auf Ihren normalen Browser zurück, wenn nicht verfügbar).",
   "cfg.gemini.openIn.external": "Ihr normaler Browser.",
-  "cfg.sidebar.hiddenQuotaGroups": "Kontingent-Gruppen, die Seitenleiste und Statusleiste ausblenden, über einen Teil ihres Namens (Groß-/Kleinschreibung egal), z. B. `[\"claude\", \"gpt\"]`. Leer = alle anzeigen. Der Wechsel auf ein anderes Modell bei leerem Kontingent bleibt davon unberührt."
+  "cfg.sidebar.hiddenQuotaGroups": "Kontingent-Gruppen, die Seitenleiste und Statusleiste ausblenden, über einen Teil ihres Namens (Groß-/Kleinschreibung egal), z. B. `[\"claude\", \"gpt\"]`. Leer = alle anzeigen. Der Wechsel auf ein anderes Modell bei leerem Kontingent bleibt davon unberührt.",
+  "cmd.openAnalytics": "Nutzungsanalyse öffnen",
+  "cfg.watchdogAction": "Was Levitys Watchdog (Aktive Kontingent-Firewall) tut, wenn ein Unteragent eine Warnung auslöst.",
+  "cfg.watchdogAction.autoStopLoops": "Bestätigte Werkzeug-Schleifen automatisch stoppen; bei hängenden oder schnell verbrauchenden Unteragenten nur warnen (Standard).",
+  "cfg.watchdogAction.autoStopAll": "Den laufenden Zug bei jeder Watchdog-Warnung automatisch stoppen (Schleife, Hänger oder hoher Token-Verbrauch).",
+  "cfg.watchdogAction.warn": "Nur warnen, ohne den Zug automatisch zu stoppen.",
+  "cfg.watchdogSensitivity": "Wie empfindlich Levitys Watchdog Schleifen, hängende Unteragenten und schnellen Token-Verbrauch erkennt.",
+  "cfg.watchdogSensitivity.strict": "Streng: 3 gleiche Werkzeugaufrufe, 5 Minuten ohne Fortschritt oder 750.000 effektive / 75.000 Ausgabe-Tokens in 5 Minuten.",
+  "cfg.watchdogSensitivity.balanced": "Ausgewogen (Standard): 4 gleiche Werkzeugaufrufe, 10 Minuten ohne Fortschritt oder 1,5 Mio. effektive / 150.000 Ausgabe-Tokens in 5 Minuten.",
+  "cfg.watchdogSensitivity.relaxed": "Locker: 6 gleiche Werkzeugaufrufe, 20 Minuten ohne Fortschritt oder 3 Mio. effektive / 300.000 Ausgabe-Tokens in 5 Minuten.",
+  "cfg.answerBudgetAction": "Was Levity tut, wenn eine einzelne Antwort `levity.answerBudget` (> 0) erreicht.",
+  "cfg.answerBudgetAction.autoStop": "Den laufenden Zug automatisch stoppen, sobald das Antwort-Budget erreicht ist (Standard).",
+  "cfg.answerBudgetAction.warn": "Nur warnen, ohne den Zug automatisch zu stoppen.",
+  "cfg.dailyQuotaLimit": "Optionales tägliches Selbstlimit in Prozent eines Wochenkontingents (`0` = aus). Ist es erreicht, hält Levity vor dem Senden neuer Eingaben kurz an, damit Sie bewusst fortfahren oder an Gemini übergeben können."
 }

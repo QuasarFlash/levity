@@ -307,5 +307,9 @@
   "Invalid team ID.": "ID de equipo no válido.",
   "Use letters, digits, - and _ for the team ID (no spaces).": "Usa letras, dígitos, - y _ para el ID del equipo (sin espacios).",
   "Enter a name for the team.": "Introduce un nombre para el equipo.",
-  "Add at least one member to the team.": "Añade al menos un miembro al equipo."
+  "Add at least one member to the team.": "Añade al menos un miembro al equipo.",
+  "Quota Firewall stopped \"{0}\" because subagent \"{1}\" kept repeating {2}.": "El cortafuegos de cuota detuvo \"{0}\" porque el subagente \"{1}\" repetía sin parar {2}.",
+  "Quota Firewall stopped \"{0}\" because subagent \"{1}\" stalled.": "El cortafuegos de cuota detuvo \"{0}\" porque el subagente \"{1}\" se quedó bloqueado.",
+  "Quota Firewall stopped \"{0}\" because subagent \"{1}\" was burning tokens too fast.": "El cortafuegos de cuota detuvo \"{0}\" porque el subagente \"{1}\" consumía tokens demasiado rápido.",
+  "Quota Firewall stopped \"{0}\" because the answer reached {1} % of a weekly quota (budget {2} %).": "El cortafuegos de cuota detuvo \"{0}\" porque la respuesta alcanzó el {1} % de una cuota semanal (presupuesto {2} %)."
 }

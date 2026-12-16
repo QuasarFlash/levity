@@ -72,5 +72,18 @@
   "cfg.gemini.openIn": "Dónde abre «Copiar y abrir Gemini» la aplicación web de Gemini.",
   "cfg.gemini.openIn.integrated": "Navegador integrado de VS Code, junto al editor (si no está disponible, se usa tu navegador habitual).",
   "cfg.gemini.openIn.external": "Tu navegador habitual.",
-  "cfg.sidebar.hiddenQuotaGroups": "Grupos de cuota que se ocultan en la barra lateral y en la barra de estado, por parte de su nombre (sin distinguir mayúsculas), p. ej. `[\"claude\", \"gpt\"]`. Vacío = mostrar todos. No afecta al cambio a otro modelo cuando se agota una cuota."
+  "cfg.sidebar.hiddenQuotaGroups": "Grupos de cuota que se ocultan en la barra lateral y en la barra de estado, por parte de su nombre (sin distinguir mayúsculas), p. ej. `[\"claude\", \"gpt\"]`. Vacío = mostrar todos. No afecta al cambio a otro modelo cuando se agota una cuota.",
+  "cmd.openAnalytics": "Abrir análisis de uso",
+  "cfg.watchdogAction": "Qué hace el Watchdog de Levity (cortafuegos de cuota activo) cuando un subagente activa una alerta.",
+  "cfg.watchdogAction.autoStopLoops": "Detener automáticamente los bucles de herramientas confirmados; solo avisar si un subagente está bloqueado o consume muy rápido (predeterminado).",
+  "cfg.watchdogAction.autoStopAll": "Detener automáticamente el turno activo ante cualquier alerta del Watchdog (bucle, bloqueo o consumo rápido).",
+  "cfg.watchdogAction.warn": "Solo avisar sin detener el turno automáticamente.",
+  "cfg.watchdogSensitivity": "Con qué sensibilidad detecta el Watchdog de Levity bucles, subagentes bloqueados y consumo rápido de tokens.",
+  "cfg.watchdogSensitivity.strict": "Estricto: 3 llamadas idénticas, 5 minutos sin progreso o 750 000 tokens efectivos / 75 000 de salida en 5 minutos.",
+  "cfg.watchdogSensitivity.balanced": "Equilibrado (predeterminado): 4 llamadas idénticas, 10 minutos sin progreso o 1,5 M de tokens efectivos / 150 000 de salida en 5 minutos.",
+  "cfg.watchdogSensitivity.relaxed": "Relajado: 6 llamadas idénticas, 20 minutos sin progreso o 3 M de tokens efectivos / 300 000 de salida en 5 minutos.",
+  "cfg.answerBudgetAction": "Qué hace Levity cuando una sola respuesta alcanza `levity.answerBudget` (> 0).",
+  "cfg.answerBudgetAction.autoStop": "Detener automáticamente el turno activo cuando se alcanza el presupuesto por respuesta (predeterminado).",
+  "cfg.answerBudgetAction.warn": "Solo avisar sin detener el turno automáticamente.",
+  "cfg.dailyQuotaLimit": "Límite diario opcional en porcentaje de una cuota semanal (`0` = desactivado). Al alcanzarlo, Levity hace una pausa antes de enviar nuevos prompts para que puedas continuar o pasar a Gemini."
 }

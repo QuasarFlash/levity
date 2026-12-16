@@ -77,6 +77,8 @@ export interface ChatPanelHost {
   reconnect(panel: ChatPanel): Promise<void>;
   dismissSupportBanner(): void;
   openStudio(focus?: StudioFocus): void;
+  recordHandoffCopied(tokens: number): void;
+  dailyGuardState(): { usedPct: number; limitPct: number };
 }
 
 type PermissionResult = { outcome: { outcome: "selected"; optionId: string } | { outcome: "cancelled" } };
@@ -426,6 +428,7 @@ export class ChatPanel {
         { const groups = this.host.quotaGroups(); if (groups) this.post({ type: "quota", groups }); }
         this.post({ type: "prompts", list: this.host.savedPrompts() });
         this.post({ type: "theme", ...this.host.accent() });
+        this.post({ type: "dailyGuard", ...this.host.dailyGuardState() });
         break;
       case "exportMarkdown":
         await this.saveMarkdown(m.markdown);
@@ -539,6 +542,7 @@ export class ChatPanel {
       editorContext: () => this.host.editorContext(),
       viewColumn: () => this.panel.viewColumn,
       uid: this.uid,
+      onCopied: (tokens) => this.host.recordHandoffCopied(tokens),
     }, this.host.diff);
     return this.geminiHandoff;
   }

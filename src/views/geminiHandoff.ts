@@ -115,12 +115,18 @@ export interface HandoffPanel {
   editorContext(): EditorContext | null;
   viewColumn(): vscode.ViewColumn | undefined;
   uid: number;
+  onCopied?: (tokens: number) => void;
 }
 
 export class GeminiHandoff {
   private readonly session: HandoffSession;
+  private readonly previewTokens = new Map<string, number>();
 
-  constructor(private readonly panel: HandoffPanel, private readonly diff: DiffContentProvider) {
+  constructor(
+    private readonly panel: HandoffPanel,
+    private readonly diff: DiffContentProvider,
+    private readonly onCopied?: (tokens: number) => void,
+  ) {
     const cfg = () => vscode.workspace.getConfiguration("levity");
     const deps: HandoffDeps = {
       root: () => vscode.workspace.workspaceFolders?.find((f) => f.uri.scheme === "file")?.uri.fsPath,
@@ -144,6 +150,12 @@ export class GeminiHandoff {
 
   private postPreview(p: HandoffPreview | undefined): void {
     if (!p) return;
+    while (this.previewTokens.size > 50) {
+      const oldest = this.previewTokens.keys().next().value;
+      if (oldest === undefined) break;
+      this.previewTokens.delete(oldest);
+    }
+    this.previewTokens.set(p.id, p.totalTokens);
     this.panel.post({ type: "handoffPreview", preview: { ...p, skipped: p.skipped.map((s) => ({ label: s.label, reason: reasonText(s.reason) })) } });
   }
 
@@ -167,7 +179,14 @@ export class GeminiHandoff {
       }
       case "handoffCopy": {
         const r = await this.session.copy(m.id);
-        if (r) this.panel.post({ type: "handoffSent", id: m.id, how: r.how, mac: process.platform === "darwin", followUp: r.followUp });
+        if (r) {
+          this.panel.post({ type: "handoffSent", id: m.id, how: r.how, mac: process.platform === "darwin", followUp: r.followUp });
+          const tokens = this.previewTokens.get(m.id) ?? 0;
+          this.previewTokens.delete(m.id);
+          try {
+            (this.onCopied ?? this.panel.onCopied)?.(tokens);
+          } catch { /* best-effort */ }
+        }
         return;
       }
       case "handoffPaste": {

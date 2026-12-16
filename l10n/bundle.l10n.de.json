@@ -307,5 +307,9 @@
   "Invalid team ID.": "Ungültige Team-ID.",
   "Use letters, digits, - and _ for the team ID (no spaces).": "Verwenden Sie für die Team-ID Buchstaben, Ziffern, - und _ (keine Leerzeichen).",
   "Enter a name for the team.": "Geben Sie einen Namen für das Team ein.",
-  "Add at least one member to the team.": "Fügen Sie mindestens ein Mitglied zum Team hinzu."
+  "Add at least one member to the team.": "Fügen Sie mindestens ein Mitglied zum Team hinzu.",
+  "Quota Firewall stopped \"{0}\" because subagent \"{1}\" kept repeating {2}.": "Die Kontingent-Firewall hat „{0}“ gestoppt, weil Unteragent „{1}“ ständig {2} wiederholt hat.",
+  "Quota Firewall stopped \"{0}\" because subagent \"{1}\" stalled.": "Die Kontingent-Firewall hat „{0}“ gestoppt, weil Unteragent „{1}“ nicht mehr vorankam.",
+  "Quota Firewall stopped \"{0}\" because subagent \"{1}\" was burning tokens too fast.": "Die Kontingent-Firewall hat „{0}“ gestoppt, weil Unteragent „{1}“ zu schnell Tokens verbraucht hat.",
+  "Quota Firewall stopped \"{0}\" because the answer reached {1} % of a weekly quota (budget {2} %).": "Die Kontingent-Firewall hat „{0}“ gestoppt, weil die Antwort {1} % eines Wochenkontingents erreicht hat (Budget {2} %)."
 }
