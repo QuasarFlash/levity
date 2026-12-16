@@ -788,14 +788,41 @@ function Snippet({ text, query }: { text: string; query: string }) {
 }
 
 function SessionRow({ s, snippet, query }: { s: SessionListItem; snippet?: string; query: string }) {
-  const [menuOpen, setMenuOpen] = useState(false);
+  // Menü per "⋯", Rechtsklick oder Menütaste. Es schließt nur bei Klick daneben, Escape oder nach der Auswahl –
+  // nicht beim Verlassen der Zeile (sonst geht es auf dem Weg von "⋯" ins Menü zu).
+  const [menuAt, setMenuAt] = useState<{ x: number; y: number; keyboard?: boolean } | null>(null);
+  const menuOpen = menuAt !== null;
+  const setMenuOpen = (open: boolean) => { if (!open) setMenuAt(null); };
   const rowRef = useRef<HTMLLIElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!menuOpen) return;
-    const onDown = (e: MouseEvent) => { if (!rowRef.current?.contains(e.target as Node)) setMenuOpen(false); };
-    window.addEventListener("mousedown", onDown);
-    return () => window.removeEventListener("mousedown", onDown);
+    const onDown = (e: MouseEvent) => {
+      const t = e.target as Node;
+      // Klick auf "⋯" schaltet selbst um (openFromButton), Klick ins Menü wählt aus
+      if (menuRef.current?.contains(t) || rowRef.current?.querySelector(".sb-row-more")?.contains(t)) return;
+      setMenuAt(null);
+    };
+    const onBlur = () => setMenuAt(null);
+    window.addEventListener("mousedown", onDown, true);
+    window.addEventListener("blur", onBlur);
+    return () => { window.removeEventListener("mousedown", onDown, true); window.removeEventListener("blur", onBlur); };
   }, [menuOpen]);
+  useEffect(() => { if (menuAt?.keyboard) menuRef.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus(); }, [menuAt]);
+  /** Öffnet das Menü an einer Bildschirmstelle; am rechten/unteren Rand klappt es nach links/oben. */
+  const openMenuAt = (clientX: number, clientY: number, keyboard?: boolean) => {
+    const row = rowRef.current?.getBoundingClientRect();
+    if (!row) return;
+    const W = 176, H = 170;
+    const x = Math.max(4, Math.min(clientX, window.innerWidth - W - 4));
+    const y = clientY + H > window.innerHeight - 4 ? Math.max(4, clientY - H) : clientY;
+    setMenuAt({ x: x - row.left, y: y - row.top, keyboard });
+  };
+  const openFromButton = (el: HTMLElement, keyboard?: boolean) => {
+    if (menuOpen) { setMenuAt(null); return; }
+    const b = el.getBoundingClientRect();
+    openMenuAt(b.right - 176, b.bottom + 2, keyboard);
+  };
   const pin = () => { setMenuOpen(false); send({ type: "togglePin", sessionId: s.sessionId }); };
   const rename = () => { setMenuOpen(false); send({ type: "renameSession", sessionId: s.sessionId, title: s.title }); };
   const remove = () => { setMenuOpen(false); send({ type: "deleteSession", sessionId: s.sessionId, title: s.title }); };
@@ -804,12 +831,13 @@ function SessionRow({ s, snippet, query }: { s: SessionListItem; snippet?: strin
   const dotClass = s.waitingApproval ? "warn" : s.lastError ? "err" : s.busy ? "run" : s.open ? "ok" : "";
   return (
     <li ref={rowRef} className={`sb-row ${s.open ? "open" : ""} ${s.pinned ? "pinned" : ""} ${s.waitingApproval ? "approval" : ""} ${menuOpen ? "menu-open" : ""}`} data-session={s.sessionId}
-      onMouseLeave={() => setMenuOpen(false)}
-      onKeyDown={(e) => { if (e.key === "Escape" && menuOpen) { e.preventDefault(); setMenuOpen(false); } }}>
+      onContextMenu={(e) => { e.preventDefault(); openMenuAt(e.clientX, e.clientY); }}
+      onKeyDown={(e) => { if (e.key === "Escape" && menuOpen) { e.preventDefault(); setMenuOpen(false); rowRef.current?.querySelector<HTMLButtonElement>(".sb-item")?.focus(); } }}>
       <button type="button" className="sb-item" onClick={() => send({ type: "openSession", sessionId: s.sessionId, title: s.title })} title={s.cwd}
         onKeyDown={(e) => {
           if (e.key === "F2") { e.preventDefault(); rename(); }
           if (e.key === "Delete" && !s.busy) { e.preventDefault(); remove(); }
+          if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) { e.preventDefault(); openFromButton(e.currentTarget, true); }
         }}>
         <span className={`lv-dot ${dotClass}`} />
         <span className="sb-item-title">{s.title}</span>
@@ -825,10 +853,10 @@ function SessionRow({ s, snippet, query }: { s: SessionListItem; snippet?: strin
       </button>
       <span className="sb-row-actions">
         <button type="button" className={`lv-btn sb-icon ${s.pinned ? "pin-on" : ""}`} title={s.pinned ? t("Unpin") : t("Pin")} aria-label={`${s.pinned ? t("Unpin") : t("Pin")}: ${s.title}`} onClick={pin}><Icon name="pin" size={12} /></button>
-        <button type="button" className="lv-btn sb-icon sb-row-more" title={t("More actions")} aria-label={`${t("More actions")}: ${s.title}`} aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>⋯</button>
+        <button type="button" className="lv-btn sb-icon sb-row-more" title={t("More actions")} aria-label={`${t("More actions")}: ${s.title}`} aria-haspopup="menu" aria-expanded={menuOpen} onClick={(e) => openFromButton(e.currentTarget, e.detail === 0)}>⋯</button>
       </span>
       {menuOpen && (
-        <div className="sb-row-menu" role="menu">
+        <div ref={menuRef} className="sb-row-menu" role="menu" style={{ left: menuAt.x, top: menuAt.y }}>
           <button type="button" role="menuitem" onClick={pin}><Icon name="pin" size={12} /> {s.pinned ? t("Unpin") : t("Pin")}</button>
           <button type="button" role="menuitem" onClick={openProject}><Icon name="folder" size={12} /> {t("Open project")}</button>
           <button type="button" role="menuitem" onClick={openReplay}><Icon name="history" size={12} /> {t("Swarm replay")}</button>

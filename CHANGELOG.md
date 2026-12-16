@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **Long prompts stay readable**: the current prompt no longer collapses as soon as you scroll. It stays in the chat as it is; only once it has scrolled out of view completely does a slim bar at the top show its first two lines (click to jump back). Nothing jumps anymore while scrolling.
+- **Session menu is easier to use**: right-click a session (or press Shift+F10 / the menu key) to open its menu right where you are. The menu no longer closes on the way from "⋯" to an entry, the buttons and entries are larger, and near the bottom or right edge the menu opens upwards or to the left.
+
 ## 0.8.1 – 2026-12-15
 
 - **New README and Marketplace listing**: Levity still opens Antigravity's black box – and now shows clearly how it keeps your quota under control (see it coming, spend less, keep working). New GIFs for the agent views, the quota display, "Ask Gemini via the clipboard" and the quota settings; a quick start and an FAQ (quota limits, Google's terms, Gemini reserve costs, supported editors, privacy).

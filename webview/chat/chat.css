@@ -35,17 +35,20 @@ body { background: var(--lv-bg); overflow: hidden; }
 .msg-user .md p { margin: 2px 0; }
 .msg-agent { padding: 0 2px 0 20px; animation: lv-fade-in .15s ease-out; }
 
-/* Aktueller Prompt: beim Scrollen oben angeheftet, dann auf zwei Zeilen gekürzt */
-.pin-mark { height: 0; margin: 0 0 -6px; }
-.msg-user.pinned { position: sticky; top: 0; z-index: 6; background: var(--vscode-input-background, var(--lv-bg)); }
-.msg-user.pinned.stuck {
-  margin-top: 0; cursor: pointer; border-top-left-radius: 0; border-top-right-radius: 0;
-  border-color: color-mix(in srgb, var(--lv-brand) 45%, var(--lv-border));
-  box-shadow: 0 6px 14px -6px rgba(0, 0, 0, .45); animation: none;
+/* Aktueller Prompt: ist er ganz aus dem Bild gescrollt, schwebt oben eine Leiste mit seinen ersten zwei Zeilen.
+   Sie liegt über dem Verlauf (nicht darin) – nichts springt, und lange Prompts bleiben vollständig lesbar. */
+.pin-bar-wrap { position: absolute; top: 0; left: 0; z-index: 6; padding: 0 20px; pointer-events: none; }
+.pin-bar {
+  position: relative; display: block; width: 100%; max-width: 1320px; margin: 0 auto; pointer-events: auto;
+  text-align: left; font: inherit; color: inherit; cursor: pointer;
+  padding: 4px 12px 4px 14px; border: 1px solid color-mix(in srgb, var(--lv-brand) 45%, var(--lv-border)); border-top: none;
+  border-radius: 0 0 var(--lv-radius) var(--lv-radius);
+  background: var(--vscode-input-background, var(--lv-bg)); box-shadow: 0 6px 14px -6px rgba(0, 0, 0, .45);
+  animation: lv-fade-in .12s ease-out;
 }
-.msg-user.pinned.stuck .md { max-height: 2.9em; overflow: hidden; -webkit-mask-image: linear-gradient(#000 55%, transparent); mask-image: linear-gradient(#000 55%, transparent); }
-.msg-user.pinned.stuck .msg-attach, .msg-user.pinned.stuck .goal-tag { display: none; }
-.msg-user.pinned.stuck::before { content: ""; position: absolute; left: -1px; top: 0; bottom: 0; width: 3px; background: var(--lv-logo-gradient); }
+.pin-bar::before { content: ""; position: absolute; left: -1px; top: 0; bottom: 0; width: 3px; background: var(--lv-logo-gradient); }
+.pin-bar .md { max-height: 2.9em; overflow: hidden; -webkit-mask-image: linear-gradient(#000 55%, transparent); mask-image: linear-gradient(#000 55%, transparent); }
+.pin-bar .md p { margin: 2px 0; }
 
 /* ---------- Zeitleiste ---------- */
 .tl-row { display: flex; gap: 12px; align-items: flex-start; padding-left: 8px; animation: lv-fade-in .15s ease-out; }
@@ -265,6 +268,7 @@ body { background: var(--lv-bg); overflow: hidden; }
 
 @media (max-width: 520px) {
   .chat-inner { padding: 10px 10px 8px; }
+  .pin-bar-wrap { padding: 0 10px; }
   .chat-bottom { padding: 6px 10px 10px; }
   .msg-agent { padding-left: 4px; }
 }

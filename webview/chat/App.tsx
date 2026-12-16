@@ -41,7 +41,7 @@ export function App() {
   const titleRef = useRef(state.title);
   titleRef.current = state.title;
   const scroller = useRef<HTMLDivElement>(null);
-  const pinMark = useRef<HTMLDivElement>(null);
+  const pinMsg = useRef<HTMLDivElement>(null);
   const [pinStuck, setPinStuck] = useState(false);
   const [scrolledUp, setScrolledUp] = useState(false);
   const [unread, setUnread] = useState(false);
@@ -110,9 +110,10 @@ export function App() {
     stick.current = atBottom;
     if (atBottom !== !scrolledUp) setScrolledUp(!atBottom);
     if (atBottom && unread) setUnread(false);
-    // Aktueller Prompt: oben angeheftet, sobald er aus dem Bild scrollt (dann auf zwei Zeilen gekürzt)
-    const mark = pinMark.current;
-    const now = !!mark && mark.getBoundingClientRect().top < el.getBoundingClientRect().top - 4;
+    // Aktueller Prompt: erst wenn er ganz aus dem Bild gescrollt ist, zeigt eine schwebende Leiste oben
+    // seine ersten zwei Zeilen. Die Nachricht selbst bleibt im Verlauf – kein Sprung, lange Prompts bleiben lesbar.
+    const msg = pinMsg.current;
+    const now = !!msg && msg.getBoundingClientRect().bottom < el.getBoundingClientRect().top + 2;
     if (now !== pinStuck) setPinStuck(now);
   }
 
@@ -313,7 +314,9 @@ export function App() {
   const userPrompts = state.items.filter((i): i is Extract<typeof i, { kind: "user" }> => i.kind === "user" && !parseRestartPrompt(i.text));
 
   const empty = state.items.every((i) => i.kind === "notice" && i.hint);
-  const pinnedId = state.items.findLast((i) => i.kind === "user" && !parseRestartPrompt(i.text))?.id;
+  const pinnedItem = state.items.findLast((i): i is Extract<typeof i, { kind: "user" }> => i.kind === "user" && !parseRestartPrompt(i.text));
+  const pinnedId = pinnedItem?.id;
+  const pinSb = scroller.current ? scroller.current.offsetWidth - scroller.current.clientWidth : 0;
   const starting = !state.sessionId && !state.items.some((i) => i.kind === "notice");
 
   return (
@@ -356,6 +359,14 @@ export function App() {
         </div>
       )}
       <div className="chat-stage">
+      {pinStuck && pinnedItem && (
+        <div className="pin-bar-wrap" style={{ right: pinSb }}>
+          <button type="button" className="pin-bar" title={t("Click to jump to the full prompt")}
+            onClick={() => pinMsg.current?.scrollIntoView({ block: "start", behavior: "smooth" })}>
+            <Markdown text={goalText(pinnedItem.text) ?? pinnedItem.text} />
+          </button>
+        </div>
+      )}
       <div className="chat-scroll" ref={scroller} onScroll={onScroll}>
         <div className="chat-inner">
           {empty && !state.replaying && (
@@ -408,10 +419,7 @@ export function App() {
                 const cpSets = checkpointSetIdsAfter(itemIdx);
                 return (
                   <Fragment key={it.id}>
-                  {pinned && <div ref={pinMark} className="pin-mark" aria-hidden="true" />}
-                  <div data-msg-id={it.id} className={`msg-user ${goalBody !== undefined ? "goal" : ""} ${pinned ? "pinned" : ""} ${pinned && pinStuck ? "stuck" : ""}`}
-                    title={pinned && pinStuck ? t("Click to jump to the full prompt") : undefined}
-                    onClick={pinned && pinStuck ? () => pinMark.current?.scrollIntoView({ block: "start", behavior: "smooth" }) : undefined}>
+                  <div data-msg-id={it.id} ref={pinned ? pinMsg : undefined} className={`msg-user ${goalBody !== undefined ? "goal" : ""}`}>
                     {goalBody !== undefined && <div className="goal-tag"><Icon name="target" size={12} /> {t("Goal")}</div>}
                     <Markdown text={goalBody !== undefined ? goalBody : it.text} />
                     {(it.attachments?.length || it.images?.length) ? (
@@ -420,26 +428,24 @@ export function App() {
                         {it.attachments?.map((a) => <span key={a} className="mention-chip">{a}</span>)}
                       </div>
                     ) : null}
-                    {!(pinned && pinStuck) && (
-                      <div className="msg-actions" onClick={(e) => e.stopPropagation()}>
-                        <button type="button" className="lv-btn cb-icon" title={t("Edit and resend")} onClick={() => setInsertText(it.text)}>
-                          <Icon name="edit" size={11} />
+                    <div className="msg-actions" onClick={(e) => e.stopPropagation()}>
+                      <button type="button" className="lv-btn cb-icon" title={t("Edit and resend")} onClick={() => setInsertText(it.text)}>
+                        <Icon name="edit" size={11} />
+                      </button>
+                      <button type="button" className="lv-btn cb-icon" title={t("Save as prompt")} onClick={() => send({ type: "savePrompt", text: it.text })}>
+                        <Icon name="book" size={11} />
+                      </button>
+                      <button type="button" className="lv-btn cb-icon" title={t("Branch session from here")} disabled={state.busy}
+                        onClick={() => send({ type: "forkSession", promptText: it.text })}>
+                        <Icon name="branch" size={11} />
+                      </button>
+                      {cpSets.length > 0 && (
+                        <button type="button" className="lv-btn cb-icon" title={t("Restore code to before this prompt")} disabled={state.busy}
+                          onClick={() => send({ type: "restoreCheckpoint", setIds: cpSets, promptPreview: it.text })}>
+                          <Icon name="history" size={11} />
                         </button>
-                        <button type="button" className="lv-btn cb-icon" title={t("Save as prompt")} onClick={() => send({ type: "savePrompt", text: it.text })}>
-                          <Icon name="book" size={11} />
-                        </button>
-                        <button type="button" className="lv-btn cb-icon" title={t("Branch session from here")} disabled={state.busy}
-                          onClick={() => send({ type: "forkSession", promptText: it.text })}>
-                          <Icon name="branch" size={11} />
-                        </button>
-                        {cpSets.length > 0 && (
-                          <button type="button" className="lv-btn cb-icon" title={t("Restore code to before this prompt")} disabled={state.busy}
-                            onClick={() => send({ type: "restoreCheckpoint", setIds: cpSets, promptPreview: it.text })}>
-                            <Icon name="history" size={11} />
-                          </button>
-                        )}
-                      </div>
-                    )}
+                      )}
+                    </div>
                   </div>
                   </Fragment>
                 );
