@@ -177,7 +177,7 @@ export interface AgentResource { path: string; name: string; origin: "workspace"
 export interface AgentResources { mcp: AgentMcpRef[]; plugins: AgentResource[]; skills: AgentResource[] }
 /** Mitglied einer Team-Vorlage. `after`: IDs der Mitglieder, auf deren Ergebnis es aufbaut (startet danach). */
 export interface TeamMember { id?: string; agent: string; model: SubagentModel; brief: string; after?: string[] }
-export interface TeamPreset { id: string; name: string; members: TeamMember[] }
+export interface TeamPreset { id: string; name: string; members: TeamMember[]; scope?: "workspace" | "global"; path?: string }
 /** Was das Studio beim Öffnen zeigen soll (aus der Seitenleiste, der Projektansicht oder „Als Agent/Team speichern“). */
 export interface StudioFocus {
   tab: "agents" | "teams";
