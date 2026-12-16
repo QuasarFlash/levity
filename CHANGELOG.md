@@ -4,6 +4,9 @@
 
 - **Long prompts stay readable**: the current prompt no longer collapses as soon as you scroll. It stays in the chat as it is; only once it has scrolled out of view completely does a slim bar at the top show its first two lines (click to jump back). Nothing jumps anymore while scrolling.
 - **Session menu is easier to use**: right-click a session (or press Shift+F10 / the menu key) to open its menu right where you are. The menu no longer closes on the way from "⋯" to an entry, the buttons and entries are larger, and near the bottom or right edge the menu opens upwards or to the left.
+- **Git-native YAML teams**: team presets are now stored as YAML files (`.agents/teams/*.yaml` in your workspace and `~/.gemini/config/teams/*.yaml` globally), with automatic migration from previous settings and a Workspace/Global scope switcher plus *Open file* button in Agent Studio.
+- **Calmer sidebar & focused UI**: collapsed the **MCP, plugins & skills** section by default and removed the redundant Project Page (`Levity: Open Project Page`).
+- **Fix**: removed the duplicate `"Levity: "` prefix from the `Remove Gemini reserve` command title.
 
 ## 0.8.1 – 2026-12-15
 
