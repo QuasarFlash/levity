@@ -508,22 +508,40 @@ test("AnalyticsStore: constants, append & readAll round-trip, defensive parsing,
   const files = fs.readdirSync(path.dirname(cStore.filePath));
   assert.deepEqual(files, ["events.jsonl"]);
 
-  // Compaction triggered by maxBytes keeps newest trimEvents
+  // Compaction triggered by maxBytes drops oldest events beyond trimEvents to fit <= maxBytes
   const bytesDir = mkTmp("lv-analytics-bytes-");
+  const sampleByteLine = Buffer.byteLength(`${JSON.stringify(makeTurn({ sessionId: "b-1" }))}\n`, "utf8");
+  const maxBytesForTwo = sampleByteLine * 2 + 5;
   const bStore = new AnalyticsStore(bytesDir, {
     maxEvents: 10_000,
-    trimEvents: 2,
-    maxBytes: 400,
+    trimEvents: 100,
+    maxBytes: maxBytesForTwo,
     compactEvery: 1,
   });
-  for (let i = 1; i <= 5; i++) {
+  for (let i = 1; i <= 4; i++) {
     assert.equal(bStore.append(makeTurn({ sessionId: `b-${i}` })), true);
   }
   const keptBytes = bStore.readAll();
   assert.equal(keptBytes.length, 2);
   assert.deepEqual(
     keptBytes.map((e) => (e.type === "turn" ? e.sessionId : "")),
-    ["b-4", "b-5"],
+    ["b-3", "b-4"],
+  );
+  assert.ok(fs.statSync(bStore.filePath).size <= maxBytesForTwo);
+
+  // Even when a single event exceeds maxBytes, compaction keeps the newest single event
+  const tinyDir = mkTmp("lv-analytics-tiny-bytes-");
+  const tinyStore = new AnalyticsStore(tinyDir, {
+    maxEvents: 10_000,
+    trimEvents: 100,
+    maxBytes: 10,
+    compactEvery: 1,
+  });
+  assert.equal(tinyStore.append(makeTurn({ sessionId: "t-1" })), true);
+  assert.equal(tinyStore.append(makeTurn({ sessionId: "t-2" })), true);
+  assert.deepEqual(
+    tinyStore.readAll().map((e) => (e.type === "turn" ? e.sessionId : "")),
+    ["t-2"],
   );
 
   // Unwritable path (file blocking parent directory) returns false, calls onError, never throws
@@ -536,6 +554,31 @@ test("AnalyticsStore: constants, append & readAll round-trip, defensive parsing,
   });
   assert.equal(badStore.append(t1), false);
   assert.equal(errors.length, 1);
+});
+
+test("AnalyticsStore.compact: preserves existing file and invokes onError on transient read error", (t) => {
+  const dir = mkTmp("lv-analytics-read-err-");
+  const errors: unknown[] = [];
+  const store = new AnalyticsStore(dir, { onError: (err) => errors.push(err) });
+  const e1 = makeTurn({ sessionId: "keep-1" });
+  const e2 = makeTurn({ sessionId: "keep-2" });
+  assert.equal(store.append(e1), true);
+  assert.equal(store.append(e2), true);
+
+  const origReadFileSync = fs.readFileSync;
+  const mocked = t.mock.method(fs, "readFileSync", ((filePath: fs.PathOrFileDescriptor, options?: unknown) => {
+    if (filePath === store.filePath) {
+      throw Object.assign(new Error("EIO: transient read error"), { code: "EIO" });
+    }
+    return (origReadFileSync as (...args: unknown[]) => unknown)(filePath, options);
+  }) as typeof fs.readFileSync);
+
+  store.compact();
+  mocked.mock.restore();
+
+  assert.equal(errors.length, 1);
+  assert.deepEqual(store.readAll(), [e1, e2]);
+  assert.deepEqual(fs.readdirSync(path.dirname(store.filePath)), ["events.jsonl"]);
 });
 
 test("architecture: zero vscode imports in both modules and zero node imports in src/shared/analytics.ts", () => {

@@ -109,29 +109,31 @@ export class AnalyticsStore {
   /** Reads all valid v1 analytics events, defensively skipping blank or malformed lines. */
   readAll(): AnalyticsEvent[] {
     try {
-      if (!fs.existsSync(this.filePath)) return [];
-      const content = fs.readFileSync(this.filePath, "utf8");
-      const out: AnalyticsEvent[] = [];
-      for (const line of content.split(/\r?\n/)) {
-        const event = parseAnalyticsLine(line);
-        if (event) out.push(event);
-      }
-      return out;
+      return this.readEventsOrThrow();
     } catch (err) {
       this.onError?.(err);
       return [];
     }
   }
 
-  /** Atomically rewrites the store keeping only the newest `trimEvents` valid entries. */
+  /** Atomically rewrites the store keeping newest valid entries within `trimEvents` and `maxBytes`. */
   compact(): void {
     const dir = path.dirname(this.filePath);
     const tmpPath = path.join(dir, `events.jsonl.tmp.${process.pid}.${Math.random().toString(36).slice(2, 10)}`);
     try {
       if (!fs.existsSync(this.filePath)) return;
-      const events = this.readAll();
-      const kept = this.trimEvents <= 0 ? [] : events.slice(-this.trimEvents);
-      const payload = kept.length ? `${kept.map((e) => JSON.stringify(e)).join("\n")}\n` : "";
+      const events = this.readEventsOrThrow();
+      const trimmed = this.trimEvents <= 0 ? [] : events.slice(-this.trimEvents);
+      const lines = trimmed.map((e) => JSON.stringify(e));
+      const lineBytes = lines.map((l) => Buffer.byteLength(l, "utf8") + 1);
+      let totalBytes = lineBytes.reduce((sum, n) => sum + n, 0);
+      let start = 0;
+      while (totalBytes > this.maxBytes && lines.length - start > 1) {
+        totalBytes -= lineBytes[start];
+        start += 1;
+      }
+      const keptLines = start > 0 ? lines.slice(start) : lines;
+      const payload = keptLines.length ? `${keptLines.join("\n")}\n` : "";
       fs.writeFileSync(tmpPath, payload, "utf8");
       fs.renameSync(tmpPath, this.filePath);
     } catch (err) {
@@ -142,6 +144,22 @@ export class AnalyticsStore {
       }
       this.onError?.(err);
     }
+  }
+
+  private readEventsOrThrow(): AnalyticsEvent[] {
+    let content: string;
+    try {
+      content = fs.readFileSync(this.filePath, "utf8");
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") return [];
+      throw err;
+    }
+    const out: AnalyticsEvent[] = [];
+    for (const line of content.split(/\r?\n/)) {
+      const event = parseAnalyticsLine(line);
+      if (event) out.push(event);
+    }
+    return out;
   }
 
   /** Deletes the stored events file and resets the compaction counter. */
