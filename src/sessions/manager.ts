@@ -1,20 +1,17 @@
 // Verwaltet die agy-Verbindung, die offenen Chat-Tabs und die Sitzungsliste.
 import * as vscode from "vscode";
 import { AcpConnection, AcpError } from "../agy/acpConnection";
-import { locateAgy, versionAtLeast, type AgyLocation } from "../agy/locator";
+import type { AgyLocation } from "../agy/locator";
 import { fetchUsage } from "../agy/usage";
 import { ChatPanel, type ChatPanelHost } from "../views/chatPanel";
 import { DiffContentProvider } from "../editor/diff";
-import type { CatalogTab, SkillInfo } from "../shared/protocol";
-import type { AccountInfo, AuthMethodInfo, SetupJobState } from "../shared/protocol";
-import type { AgentNode, AgyStatus, ConfigOption, EditorContext, Mention, PromptExtras, SavedPrompt, SessionListItem, SidebarState, SubagentModel, UsageGroup } from "../shared/protocol";
+import type { CatalogTab } from "../shared/protocol";
+import type { AgentNode, ConfigOption, EditorContext, Mention, PromptExtras, SavedPrompt, SessionListItem, SidebarState, SubagentModel, UsageGroup } from "../shared/protocol";
 import { accentColors } from "../shared/theme";
 import { packAgentPayload } from "../shared/agentPayload";
 import { EditorContextTracker } from "../editor/context";
 import { contextTextBlocks } from "../shared/contextText";
 import { buildRestartPrompt, canRestart, findReplacement, type PendingRestart } from "../shared/restart";
-import { installCommand, isAuthError, setupStep } from "../agy/setup";
-import { SetupJob, type SetupJobKind } from "../agy/installer";
 import { execFile } from "node:child_process";
 import { BrainReader } from "../agents/brain";
 import { AgentDefinitions } from "../agents/definitions";
@@ -23,12 +20,11 @@ import { AgentMapPanel } from "../views/agentMapPanel";
 import { ToolsCatalogService } from "./toolsService";
 import { RemoteControlService } from "./remoteService";
 import { PromptLibraryService } from "./promptsService";
+import { SetupAuthService } from "./setupAuthService";
 import { demoReplayData } from "../agents/demoReplay";
 import { WhatsNewPanel } from "../views/whatsNewPanel";
 
 const TITLES_KEY = "levity.customTitles";
-const AUTH_METHOD_KEY = "levity.authMethod";
-const TIER_KEY = "levity.tier";
 const SUPPORT_DISMISSED_KEY = "levity.supportDismissed";
 const SUBAGENT_RUNS_KEY = "levity.subagentRunsCount";
 const SPLASH_SHOWN_KEY = "levity.splashShown";
@@ -64,34 +60,16 @@ import { loadStudioTeams, StudioPanel } from "../views/studioPanel";
 import { listStudioAgents, teamPrompt } from "../agents/studio";
 import { effectiveTeams } from "../agents/teams";
 import { searchSessionsAsync, type SearchHit } from "./search";
-import { eligibilityIssue } from "../shared/eligibility";
-import type { RemoteControlInfo, StudioFocus, StudioSummary, TeamLiveInfo, TeamPreset, WatchAlert } from "../shared/protocol";
+import type { StudioFocus, StudioSummary, TeamLiveInfo, TeamPreset, WatchAlert } from "../shared/protocol";
 import { matchTeamRun, withIds } from "../shared/team";
 import { tr, uiLanguage } from "../l10n";
 
-const MIN_AGY = "1.5.0";
 const USAGE_INTERVAL_MS = 5 * 60 * 1000;
-const SETUP_POLL_MS = 5000;
-const SETUP_POLL_MAX_MS = 10 * 60 * 1000;
 
 interface RemoteSession { sessionId: string; title?: string; cwd?: string; updatedAt?: string }
 
 export class SessionManager implements ChatPanelHost, vscode.Disposable {
   readonly diff = new DiffContentProvider();
-  private agy?: AgyLocation;
-  private agyError?: string;
-  private outdatedAgy?: AgyLocation; // gefunden, aber zu alt
-  private needsLogin = false;
-  private loginError?: string;
-  private eligibilityError?: string; // „Eligibility check failed“ von agy
-  private setupWaiting?: "install" | "update" | "login";
-  private setupTimer?: NodeJS.Timeout;
-  private setupTerminal?: vscode.Terminal;
-  private setupJob?: SetupJob;
-  private jobState?: SetupJobState;
-  private signingIn?: string;
-  private loginCancelled = false;
-  private authUrl?: string;
   private conn?: AcpConnection;
   private panels = new Set<ChatPanel>();
   private bySession = new Map<string, ChatPanel>();
@@ -99,10 +77,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
   private sessionsError?: string;
   private usage?: UsageGroup[];
   private usageError?: string;
-  private tier?: string;
   private loading = false;
-  /** Wurde schon einmal nach agy gesucht? Vorher zeigt die Seitenleiste „Lädt…“ statt der Installation. */
-  private agyChecked = false;
   private usageTimer?: NodeJS.Timeout;
   private readonly brain = new BrainReader();
   private readonly agentDefs = new AgentDefinitions(() => this.workspaceFolders);
@@ -117,7 +92,6 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
   private lastLive = "";
   readonly onDidChange = this.changed.event;
   readonly onDidChangeAgents = this.agentsChanged.event;
-  private resolveInFlight?: Promise<AgyLocation | undefined>;
   private usageInFlight?: Promise<void>;
   private cancelTimers = new Map<ChatPanel, NodeJS.Timeout>();
   /** Eigene Agenten und Team-Vorlagen (für Seitenleiste und Projektansicht); bei Dateiänderungen neu gelesen. */
@@ -145,6 +119,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
   private readonly promptsService: PromptLibraryService;
   private readonly toolsService: ToolsCatalogService;
   private readonly remoteService: RemoteControlService;
+  private readonly setupAuth: SetupAuthService;
   private countedSubagentSessions = new Set<string>();
   private supportPromptShownThisRun = false;
 
@@ -152,8 +127,33 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
     private readonly context: vscode.ExtensionContext,
     private readonly output: vscode.LogOutputChannel,
   ) {
+    this.setupAuth = new SetupAuthService({
+      context,
+      output,
+      connection: () => this.connection(),
+      currentConn: () => this.conn,
+      resetMainConn: () => { this.conn?.dispose(); this.conn = undefined; },
+      stopReserve: () => this.reserve.stop(),
+      cancelAllRunning: () => {
+        for (const p of this.panels) {
+          if (p.busy && p.sessionId) (this.reservePanels.has(p) ? this.reserve.current : this.conn)?.notify("session/cancel", { sessionId: p.sessionId });
+        }
+      },
+      hasBusyPanels: () => [...this.panels].some((p) => p.busy),
+      clearUsage: () => {
+        this.usage = undefined;
+        this.usageError = undefined;
+        for (const p of this.panels) p.post({ type: "quota", groups: [] });
+      },
+      hasUsage: () => !!this.usage,
+      hasUsageError: () => !!this.usageError,
+      refreshUsage: () => this.refreshUsage(),
+      refreshSessions: () => this.refreshSessions(),
+      refreshAll: () => this.refreshAll(),
+      onChange: () => this.changed.fire(),
+    });
     this.usageTimer = setInterval(() => {
-      if (this.agy && !this.needsLogin) void this.refreshUsage();
+      if (this.setupAuth.currentAgy && !this.setupAuth.isNeedsLogin) void this.refreshUsage();
     }, USAGE_INTERVAL_MS);
     this.changed.event(() => this.pushTeamLive());
     this.agentsChanged.event(() => this.pushTeamLive());
@@ -198,7 +198,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
       log: (line) => this.output.info(line),
     });
     this.reserve = new GeminiReserve({
-      agy: () => (this.agy ? { path: this.agy.path } : undefined),
+      agy: () => (this.setupAuth.currentAgy ? { path: this.setupAuth.currentAgy.path } : undefined),
       realHome: os.homedir(),
       reserveHome: path.join(context.globalStorageUri.fsPath, "gemini-reserve-home"),
       cwd: () => this.workspaceCwd,
@@ -234,18 +234,13 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
     });
     this.remoteService = new RemoteControlService({
       resolveAgy: (force) => this.resolveAgy(force),
-      currentAgy: () => this.agy,
-      needsLogin: () => this.needsLogin,
+      currentAgy: () => this.setupAuth.currentAgy,
+      needsLogin: () => this.setupAuth.isNeedsLogin,
       brainRoot: () => this.brain.root,
       output,
       onChange: () => this.changed.fire(),
     });
-    this.tier = context.globalState.get<string>(TIER_KEY);
-    context.subscriptions.push(vscode.window.onDidCloseTerminal((t) => {
-      if (t !== this.setupTerminal) return;
-      this.setupTerminal = undefined;
-      void this.checkSetup(true); // Terminal geschlossen → sofort prüfen, danach nicht weiter warten
-    }));
+    context.subscriptions.push(vscode.window.onDidCloseTerminal((t) => this.setupAuth.onTerminalClosed(t)));
     this.onDidChange(() => this.syncContext());
     // Agenten- und Team-Dateien im Arbeitsbereich und global beobachten
     const studioDirty = () => { this.studioCache = undefined; this.studioChanged.fire(); this.changed.fire(); };
@@ -287,7 +282,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
   /** Für /usage: Kontingent frisch abfragen. */
   async loadUsage(): Promise<{ groups?: UsageGroup[]; error?: string }> {
     await this.refreshUsage();
-    if (!this.agy) return { error: tr("agy was not found.") };
+    if (!this.setupAuth.currentAgy) return { error: tr("agy was not found.") };
     return { groups: this.usage, error: this.usageError };
   }
 
@@ -378,7 +373,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
   async reportIssue(): Promise<void> {
     const url = issueUrl({
       levity: String(this.context.extension.packageJSON.version ?? "?"),
-      agy: this.agy?.version,
+      agy: this.setupAuth.currentAgy?.version,
       vscode: vscode.version,
       os: `${process.platform} ${os.release()}`,
     });
@@ -450,7 +445,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
     this.diff.dispose();
     this.editorCtx.dispose();
     if (this.usageTimer) clearInterval(this.usageTimer);
-    if (this.setupTimer) clearInterval(this.setupTimer);
+    this.setupAuth.dispose();
     for (const t of this.timers) clearTimeout(t);
     this.timers.clear();
     for (const t of this.cancelTimers.values()) clearTimeout(t);
@@ -488,39 +483,11 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
 
   // ---------------- agy finden & verbinden ----------------
 
-  async resolveAgy(force = false): Promise<AgyLocation | undefined> {
-    if (this.agy && !force) return this.agy;
-    if (this.resolveInFlight && !force) return this.resolveInFlight;
-    const run = (async () => {
-      const configured = vscode.workspace.getConfiguration("levity").get<string>("agyPath");
-      const loc = await locateAgy(configured);
-      this.outdatedAgy = undefined;
-      if (!loc) {
-        this.agy = undefined;
-        this.agyError = tr("agy was not found. Install the Antigravity CLI or set 'levity.agyPath'.");
-      } else if (!versionAtLeast(loc.version, MIN_AGY)) {
-        this.agy = undefined;
-        this.outdatedAgy = loc;
-        this.agyError = tr("agy {0} is too old – Levity needs {1} or newer.", loc.version ?? "?", MIN_AGY);
-      } else {
-        this.agy = loc;
-        this.agyError = undefined;
-        this.output.info(`agy ${loc.version} at ${loc.path}`);
-      }
-      if (!this.agyChecked) { this.agyChecked = true; this.changed.fire(); }
-      return this.agy;
-    })();
-    this.resolveInFlight = run;
-    try {
-      return await run;
-    } finally {
-      if (this.resolveInFlight === run) this.resolveInFlight = undefined;
-    }
-  }
+  resolveAgy(force = false): Promise<AgyLocation | undefined> { return this.setupAuth.resolveAgy(force); }
 
   private async connection(): Promise<AcpConnection> {
     const agy = await this.resolveAgy();
-    if (!agy) throw new Error(this.agyError);
+    if (!agy) throw new Error(this.setupAuth.agyError);
     if (!this.conn) {
       const conn = new AcpConnection(
         agy.path, this.workspaceCwd,
@@ -600,7 +567,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
       (s) => this.output.debug(s),
       (nodes) => this.decorateRestarts(id, nodes),
       (swarm) => panel.post({ type: "swarm", swarm }),
-      () => this.agy?.version,
+      () => this.setupAuth.currentAgy?.version,
       (support) => {
         panel.post({ type: "agentSupport", support });
         this.agentMaps.get(id)?.post({ type: "agentSupport", support });
@@ -821,7 +788,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
     try {
       const conn = await this.connection();
       const res = await conn.request<any>("session/new", { cwd: this.workspaceCwd ?? process.cwd(), mcpServers: [] }, 60_000);
-      this.learnTier(res);
+      this.setupAuth.learnTier(res);
       let configOptions: ConfigOption[] = res?.configOptions ?? [];
       configOptions = await this.applyDefaults(res.sessionId, configOptions);
       const wished = configOptions;
@@ -838,7 +805,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
       this.startWatcher(panel);
       this.changed.fire();
     } catch (e) {
-      this.noteAuthError(e);
+      this.setupAuth.noteAuthError(e);
       if (!panel.isClosed) panel.post({ type: "error", message: errorText(e) });
     }
     return panel;
@@ -911,7 +878,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
       this.changed.fire();
     } catch (e) {
       if (this.bySession.get(sessionId) === panel) this.bySession.delete(sessionId);
-      this.noteAuthError(e);
+      this.setupAuth.noteAuthError(e);
       if (!panel.isClosed) panel.post({ type: "error", message: errorText(e) });
     }
   }
@@ -1032,7 +999,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
       if (attempt.error !== undefined) throw attempt.error;
       const res = attempt.result;
       ok = true;
-      if (this.eligibilityError) { this.eligibilityError = undefined; this.changed.fire(); }
+      this.setupAuth.clearEligibilityError(true);
       showChanges();
       panel.post({ type: "turnEnd", stopReason: res?.stopReason ?? "end_turn", usage: res?.usage });
       if (Date.now() - started >= NOTIFY_AFTER_MS && res?.stopReason !== "cancelled") {
@@ -1044,7 +1011,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
       }
     } catch (e) {
       if (panel.turnSeq !== turn) return false;
-      if (!fromReserve) this.noteAuthError(e);
+      if (!fromReserve) this.setupAuth.noteAuthError(e);
       panel.lastError = true;
       panel.post({ type: "error", message: this.reserve.redact(errorText(e)) });
       showChanges();
@@ -1190,7 +1157,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
 
   /** Reserve gerade nutzbar? (eingerichtet, agy da, keine Pause, Monatsgrenze nicht erreicht) */
   private reserveReady(): boolean {
-    if (!this.reserveKeySet || !this.agy || this.reserve.paused()) return false;
+    if (!this.reserveKeySet || !this.setupAuth.currentAgy || this.reserve.paused()) return false;
     const limit = this.reserveLimit();
     return !limit || this.reserveTokens() < limit;
   }
@@ -1553,7 +1520,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
   // ---------------- Sidebar-Daten ----------------
 
   async refreshAll(): Promise<void> {
-    this.eligibilityError = undefined; // „Erneut prüfen“: die nächste Anfrage zeigt es sonst wieder
+    this.setupAuth.clearEligibilityError(); // „Erneut prüfen“: die nächste Anfrage zeigt es sonst wieder
     this.loading = true;
     this.changed.fire();
     await this.resolveAgy(true);
@@ -1585,17 +1552,16 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
       try {
         this.usage = await fetchUsage(agy.path);
         this.usageError = undefined;
-        this.needsLogin = false;
-        this.loginError = undefined;
+        this.setupAuth.clearAuthErrors();
       } catch (e) {
         this.usageError = errorText(e);
-        this.noteAuthError(e);
+        this.setupAuth.noteAuthError(e);
       }
       // außerhalb von try: ein Fehler beim Senden ist kein Verbrauchs- oder Anmeldefehler
       if (!this.usageError) {
         for (const p of this.panels) p.post({ type: "quota", groups: this.usage! });
         this.pushFallbackAll();
-        void this.fetchTierQuietly();
+        void this.setupAuth.fetchTierQuietly();
       }
       this.changed.fire();
     })();
@@ -1607,117 +1573,20 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
     }
   }
 
-  // ---------------- Einstiegs-Assistent ----------------
+  // ---------------- Einstiegs-Assistent (delegiert an SetupAuthService) ----------------
 
-  private noteAuthError(e: unknown): void {
-    const msg = errorText(e);
-    if (eligibilityIssue(msg)) { this.eligibilityError = msg; this.changed.fire(); return; }
-    if (!isAuthError(msg)) return;
-    this.needsLogin = true;
-    this.loginError = msg;
-    this.changed.fire();
-  }
-
-  syncContext(): void {
-    void vscode.commands.executeCommand("setContext", "levity.agyFound", !!this.agy);
-    void vscode.commands.executeCommand("setContext", "levity.signedIn", !!this.agy && !this.needsLogin && !!this.usage);
-  }
-
-  /** Installiert agy im Hintergrund mit dem offiziellen Skript; die Seitenleiste zeigt den Fortschritt. */
-  async runInstall(): Promise<void> { await this.runSetupJob("install"); }
-
-  /** Aktualisiert agy im Hintergrund (`agy update`). */
-  async runUpdate(): Promise<void> {
-    const loc = this.outdatedAgy ?? this.agy;
-    await this.runSetupJob(loc ? "update" : "install");
-  }
-
-  private async runSetupJob(kind: SetupJobKind): Promise<void> {
-    if (this.setupJob) return;
-    void vscode.commands.executeCommand("levity.sidebar.focus");
-    const agyPath = (this.outdatedAgy ?? this.agy)?.path;
-    // Unter Windows ist eine laufende agy.exe gesperrt – vor dem Aktualisieren beenden
-    if (kind === "update") { this.conn?.dispose(); this.conn = undefined; this.reserve.stop(); }
-    const job = new SetupJob(kind, agyPath, (u) => {
-      this.jobState = { kind, ...u };
-      this.changed.fire();
-    });
-    this.setupJob = job;
-    this.jobState = { kind, log: [] };
-    this.changed.fire();
-    try {
-      await job.run();
-      this.output.info(`agy ${kind} finished`);
-      await this.resolveAgy(true);
-      if (!this.agy) throw new Error(tr("agy was installed, but Levity can't find it yet. Restart VS Code or set 'levity.agyPath'."));
-      this.jobState = undefined;
-      this.setupJob = undefined;
-      await this.refreshAll();
-    } catch (e) {
-      const msg = errorText(e);
-      this.output.warn(`agy ${kind} failed: ${msg}`);
-      this.jobState = msg === "Cancelled" ? undefined : { ...(this.jobState ?? { kind, log: [] }), error: msg };
-    } finally {
-      this.setupJob = undefined;
-      this.syncContext();
-      this.changed.fire();
-    }
-  }
-
-  cancelSetupJob(): void {
-    if (this.setupJob) this.setupJob.cancel();
-    else { this.jobState = undefined; this.changed.fire(); }
-  }
-
-  /** Ausweichweg: das offizielle Skript sichtbar im Terminal ausführen. */
-  async installInTerminal(): Promise<void> {
-    this.jobState = undefined;
-    const term = this.openSetupTerminal(tr("Levity – install agy"));
-    term.sendText(installCommand());
-    this.waitForSetup("install");
-  }
-
-  private openSetupTerminal(name: string): vscode.Terminal {
-    this.setupTerminal?.dispose();
-    // Unter Windows ausdrücklich PowerShell: der Installationsbefehl ist PowerShell-Syntax
-    const term = vscode.window.createTerminal(process.platform === "win32" ? { name, shellPath: "powershell.exe" } : { name });
-    term.show();
-    this.setupTerminal = term;
-    return term;
-  }
-
-  /** Prüft regelmäßig, ob der Terminal-Schritt fertig ist, und schaltet den Assistenten weiter. */
-  private waitForSetup(kind: "install" | "update" | "login"): void {
-    if (this.setupTimer) clearInterval(this.setupTimer);
-    this.setupWaiting = kind;
-    const started = Date.now();
-    this.setupTimer = setInterval(() => {
-      if (Date.now() - started > SETUP_POLL_MAX_MS) { void this.checkSetup(true); return; }
-      void this.checkSetup(false);
-    }, SETUP_POLL_MS);
-    this.changed.fire();
-  }
-
-  /** Einmal prüfen; bei Erfolg oder `stop` das Warten beenden. */
-  async checkSetup(stop: boolean): Promise<void> {
-    const kind = this.setupWaiting;
-    if (kind === "login") await this.refreshUsage();
-    else await this.resolveAgy(true);
-    const done = kind === "login" ? !this.needsLogin && !this.usageError : !!this.agy;
-    if (done || stop || !kind) {
-      if (this.setupTimer) clearInterval(this.setupTimer);
-      this.setupTimer = undefined;
-      this.setupWaiting = undefined;
-      if (done && kind !== "login") { await this.refreshAll(); return; }
-      if (done) void this.refreshSessions();
-    }
-    this.changed.fire();
-  }
+  syncContext(): void { this.setupAuth.syncContext(); }
+  runInstall(): Promise<void> { return this.setupAuth.runInstall(); }
+  runUpdate(): Promise<void> { return this.setupAuth.runUpdate(); }
+  cancelSetupJob(): void { this.setupAuth.cancelSetupJob(); }
+  installInTerminal(): Promise<void> { return this.setupAuth.installInTerminal(); }
+  checkSetup(stop: boolean): Promise<void> { return this.setupAuth.checkSetup(stop); }
+  login(methodId?: string): Promise<void> { return this.setupAuth.login(methodId); }
+  cancelLogin(): void { this.setupAuth.cancelLogin(); }
+  logout(switchAccount = false): Promise<void> { return this.setupAuth.logout(switchAccount); }
+  loginInTerminal(): Promise<void> { return this.setupAuth.loginInTerminal(); }
 
   sidebarState(): SidebarState {
-    const agy: AgyStatus = this.agy
-      ? { found: true, path: this.agy.path, version: this.agy.version }
-      : { found: false, error: this.agyError, checking: !this.agyChecked };
     const openIds = new Set([...this.bySession.keys()]);
     const pinned = this.pinnedSet();
     const items = new Map<string, SessionListItem>();
@@ -1755,23 +1624,12 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
     }
     const sessions = [...items.values()].sort((a, b) => String(b.updatedAt ?? "").localeCompare(String(a.updatedAt ?? "")));
     return {
-      agy,
-      setup: {
-        step: setupStep({ found: !!this.agy, outdated: !!this.outdatedAgy, needsLogin: this.needsLogin }),
-        installCommand: installCommand(),
-        minVersion: MIN_AGY,
-        outdatedVersion: this.outdatedAgy?.version,
-        loginError: this.loginError,
-        waiting: this.setupWaiting,
-        job: this.jobState,
-        authMethods: this.authMethods(),
-        signingIn: this.signingIn,
-        authUrl: this.authUrl,
-      },
-      account: this.accountInfo(),
+      agy: this.setupAuth.agyStatus(),
+      setup: this.setupAuth.setupInfo(),
+      account: this.setupAuth.accountInfo(this.reserveInfo()),
       remote: this.remoteService.info,
-      eligibility: this.eligibilityError ? { ...eligibilityIssue(this.eligibilityError)!, message: this.eligibilityError } : undefined,
-      tier: this.tier, usage: this.usage, hiddenQuotaGroups: this.hiddenQuotaGroups(), usageError: this.usageError,
+      eligibility: this.setupAuth.eligibility,
+      tier: this.setupAuth.currentTier, usage: this.usage, hiddenQuotaGroups: this.hiddenQuotaGroups(), usageError: this.usageError,
       sessions, sessionsError: this.sessionsError,
       workspaceCwd: this.workspaceCwd ? pathKey(this.workspaceCwd) : undefined,
       loading: this.loading, locale: uiLanguage(),
@@ -1787,154 +1645,6 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
   hiddenQuotaGroups(): string[] {
     const v = vscode.workspace.getConfiguration("levity").get<unknown>("sidebar.hiddenQuotaGroups");
     return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
-  }
-
-  /** Anmeldewege, die agy anbietet – ohne API-Schlüssel (dafür bräuchte es eine Eingabe, die ACP nicht vorsieht). */
-  private authMethods(): AuthMethodInfo[] | undefined {
-    const list = this.conn?.initialized?.authMethods as AuthMethodInfo[] | undefined;
-    return list?.filter((m) => m && m.id && !/api[-_]?key/i.test(m.id)).map((m) => ({ id: m.id, name: m.name, description: m.description }));
-  }
-
-  /** Tarif aus einer ACP-Antwort merken (auch über Neustarts, bis zur Abmeldung). */
-  private learnTier(res: any): void {
-    const tier = res?._meta?.antigravity?.tier?.name;
-    if (!tier || tier === this.tier) return;
-    this.tier = tier;
-    void this.context.globalState.update(TIER_KEY, tier);
-    this.changed.fire();
-  }
-
-  /**
-   * Angemeldet, aber Tarif unbekannt: `authenticate` mit dem bekannten Anmeldeweg liefert ihn sofort,
-   * ohne Browser. Ohne bekannten Anmeldeweg nicht – ein anderer Weg könnte eine neue Anmeldung starten.
-   */
-  private tierProbe?: Promise<void>;
-  private fetchTierQuietly(): Promise<void> {
-    const methodId = this.context.globalState.get<string>(AUTH_METHOD_KEY);
-    if (this.tier || !methodId || this.signingIn || !this.conn?.initialized) return Promise.resolve();
-    this.tierProbe ??= this.conn.request<any>("authenticate", { methodId }, 15_000)
-      .then((res) => this.learnTier(res), () => undefined)
-      .finally(() => { this.tierProbe = undefined; });
-    return this.tierProbe;
-  }
-
-  private accountInfo(): AccountInfo {
-    const methodId = this.context.globalState.get<string>(AUTH_METHOD_KEY);
-    const signedIn = !!this.agy && !this.needsLogin && !!(this.usage || this.tier);
-    const method = methodId ? (this.authMethods()?.find((m) => m.id === methodId)?.name ?? methodId) : undefined;
-    const canLogout = !this.conn?.initialized || !!this.conn.initialized.agentCapabilities?.auth?.logout;
-    return { signedIn, method, canLogout, reserve: this.reserveInfo() };
-  }
-
-  /** Anmeldung über ACP `authenticate`: agy öffnet selbst den Browser, Levity wartet auf das Ergebnis. */
-  async login(methodId?: string): Promise<void> {
-    if (this.signingIn) return;
-    const agy = await this.resolveAgy(true);
-    if (!agy) { void vscode.window.showErrorMessage(this.agyError ?? "agy not found"); return; }
-    void vscode.commands.executeCommand("levity.sidebar.focus");
-    let conn: AcpConnection;
-    try { conn = await this.connection(); }
-    catch (e) { this.loginError = errorText(e); this.changed.fire(); return; }
-    const methods = this.authMethods() ?? [];
-    const id = methodId ?? methods.find((m) => m.id === "oauth-personal")?.id ?? methods[0]?.id ?? "oauth-personal";
-    this.signingIn = id;
-    this.eligibilityError = undefined;
-    this.loginCancelled = false;
-    this.authUrl = undefined;
-    this.loginError = undefined;
-    this.changed.fire();
-    // Kann agy den Browser nicht öffnen, steht der Link in seiner Ausgabe
-    const onStderr = (d: string) => {
-      const m = /https:\/\/accounts\.google\.com\/[^\s"'<>]+/.exec(String(d));
-      if (m) { this.authUrl = m[0]; this.changed.fire(); }
-    };
-    conn.on("stderr", onStderr);
-    try {
-      const res = await conn.request<any>("authenticate", { methodId: id }, 10 * 60_000);
-      this.learnTier(res);
-      await this.context.globalState.update(AUTH_METHOD_KEY, id);
-      this.needsLogin = false;
-      this.output.info(`signed in (${id})`);
-      conn.off("stderr", onStderr);
-      this.signingIn = undefined;
-      this.authUrl = undefined;
-      await this.refreshAll();
-    } catch (e) {
-      if (!this.loginCancelled) {
-        this.loginError = errorText(e);
-        this.output.warn(`sign-in failed: ${this.loginError}`);
-      }
-    } finally {
-      conn.off("stderr", onStderr);
-      this.signingIn = undefined;
-      this.authUrl = undefined;
-      this.syncContext();
-      this.changed.fire();
-    }
-  }
-
-  /** Bricht eine laufende Anmeldung ab: ACP kennt dafür keinen Befehl, also agy neu starten. */
-  cancelLogin(): void {
-    if (!this.signingIn) return;
-    this.loginCancelled = true;
-    this.conn?.dispose();
-    this.conn = undefined;
-  }
-
-  /** Abmelden (ACP `logout`); mit `switchAccount` danach gleich neu anmelden. */
-  async logout(switchAccount = false): Promise<void> {
-    const busy = [...this.panels].some((p) => p.busy);
-    const ok = switchAccount ? tr("Switch account") : tr("Sign out");
-    const detail = [
-      tr("agy forgets your sign-in on this computer – also for agy in the terminal."),
-      busy ? tr("Running chats are stopped.") : "",
-    ].filter(Boolean).join(" ");
-    const title = switchAccount ? tr("Switch to another account?") : tr("Sign out of agy?");
-    if (await vscode.window.showWarningMessage(title, { modal: true, detail }, ok) !== ok) return;
-    try {
-      const conn = await this.connection();
-      for (const p of this.panels) {
-        if (p.busy && p.sessionId) (this.reservePanels.has(p) ? this.reserve.current : conn)?.notify("session/cancel", { sessionId: p.sessionId });
-      }
-      await conn.request("logout", {}, 30_000);
-    } catch (e) {
-      void vscode.window.showErrorMessage(tr("Sign-out failed: {0}", errorText(e)));
-      return;
-    }
-    this.output.info("signed out");
-    // Neuer agy-Prozess, damit keine Anmeldung im Speicher bleibt
-    this.conn?.dispose();
-    this.conn = undefined;
-    await this.context.globalState.update(AUTH_METHOD_KEY, undefined);
-    await this.context.globalState.update(TIER_KEY, undefined);
-    this.usage = undefined;
-    this.usageError = undefined;
-    this.tier = undefined;
-    this.needsLogin = true;
-    this.loginError = undefined;
-    for (const p of this.panels) p.post({ type: "quota", groups: [] });
-    this.syncContext();
-    this.changed.fire();
-    // Anmeldewege für die Seitenleiste wieder bereitstellen
-    void this.connection().then(() => this.changed.fire(), () => undefined);
-    if (switchAccount) await this.login();
-  }
-
-  /** Ausweichweg: Anmeldung im Terminal (direkt per shellPath/shellArgs ohne Shell-Injection). */
-  async loginInTerminal(): Promise<void> {
-    const agy = await this.resolveAgy(true);
-    if (!agy) { void vscode.window.showErrorMessage(this.agyError ?? "agy not found"); return; }
-    this.setupTerminal?.dispose();
-    const term = vscode.window.createTerminal({
-      name: "Levity – agy login",
-      shellPath: agy.path,
-      shellArgs: ["acp", "--login"],
-    });
-    term.show();
-    this.setupTerminal = term;
-    this.conn?.dispose();
-    this.conn = undefined;
-    this.waitForSetup("login");
   }
 }
 
