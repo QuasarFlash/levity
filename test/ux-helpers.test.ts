@@ -4,6 +4,7 @@ import { buildPrSummaryFromChat, buildPrSummaryFromReplay, extractChatWorkflowDr
 import { slashAt } from "../webview/chat/slash";
 import { initialState, reducer } from "../webview/chat/state";
 import type { AgentNode, ReplayData } from "../src/shared/protocol";
+import { initialSidebarUi, SIDEBAR_UI_VERSION } from "../src/shared/sidebarUi";
 
 test("buildPrSummaryFromChat: builds deduplicated PR markdown with changes, verification and agents", () => {
   const agents: AgentNode[] = [
@@ -126,4 +127,32 @@ test("slashAt: triggers at start and inline after whitespace, ignores URLs and f
   assert.equal(slashAt("https://example.com/foo", 23), null);
   assert.equal(slashAt("src/views/chat.ts", 17), null);
   assert.equal(slashAt("/home/user/file", 15), null);
+});
+
+test("initialSidebarUi: defaults toolsOpen to false and migrates v4/v3 state cleanly", () => {
+  assert.equal(SIDEBAR_UI_VERSION, 5);
+  assert.deepEqual(initialSidebarUi(undefined), {
+    accountOpen: false,
+    quotasExpanded: false,
+    studioOpen: true,
+    sessionsOpen: true,
+    toolsOpen: false,
+    showAll: false,
+    scope: "workspace",
+    query: "",
+  });
+
+  const migratedV4 = initialSidebarUi({ v: 4, toolsOpen: true, scope: "all", query: "foo" });
+  assert.equal(migratedV4.toolsOpen, false);
+  assert.equal(migratedV4.scope, "all");
+  assert.equal(migratedV4.query, "foo");
+
+  const preservedV5 = initialSidebarUi({ v: 5, toolsOpen: true, sessionsOpen: false, studioOpen: false });
+  assert.equal(preservedV5.toolsOpen, true);
+  assert.equal(preservedV5.sessionsOpen, false);
+  assert.equal(preservedV5.studioOpen, false);
+
+  const resetV3 = initialSidebarUi({ v: 3, query: "stale", toolsOpen: true });
+  assert.equal(resetV3.query, "");
+  assert.equal(resetV3.toolsOpen, false);
 });

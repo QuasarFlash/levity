@@ -10,39 +10,17 @@ import { Splash } from "./Splash";
 import { COMPACT_BUCKET_LIMIT, prepareQuotaGroups, selectCompactBuckets, visibleQuotaGroups, type QuotaBucketView } from "../../src/shared/sidebarQuota";
 import { AGE_HELP_URL } from "../../src/shared/eligibility";
 import { REMOTE_CONTROL_URL } from "../../src/shared/links";
+import { initialSidebarUi, SIDEBAR_UI_VERSION, type SidebarUiState } from "../../src/shared/sidebarUi";
 
 /** Treffer der Volltextsuche (in Nachrichten), nach Sitzung. */
 interface Hits { query: string; map: Map<string, string> }
 
 const send = (m: SidebarToHost) => post(m);
 
-interface UiState {
-  accountOpen?: boolean;
-  quotasExpanded?: boolean;
-  studioOpen?: boolean;
-  sessionsOpen: boolean;
-  toolsOpen?: boolean;
-  showAll?: boolean;
-  scope: "workspace" | "all";
-  query: string;
-}
-
 export function App() {
   const [state, setStateS] = useState<SidebarState | null>(null);
   const [splash, setSplash] = useState<"show" | "leave" | "done" | null>(null);
-  const [ui, setUi] = useState<UiState>(() => {
-    const saved = getState<Partial<UiState> & { v?: number }>();
-    return {
-      accountOpen: saved?.accountOpen ?? false,
-      quotasExpanded: saved?.quotasExpanded ?? false,
-      studioOpen: saved?.studioOpen ?? true,
-      sessionsOpen: saved?.sessionsOpen ?? true,
-      toolsOpen: saved?.toolsOpen ?? true,
-      showAll: saved?.showAll ?? false,
-      scope: saved?.scope === "all" ? "all" : "workspace",
-      query: saved?.v === 4 ? (saved.query ?? "") : "",
-    };
-  });
+  const [ui, setUi] = useState<SidebarUiState>(() => initialSidebarUi(getState<Partial<SidebarUiState> & { v?: number }>()));
   const [hits, setHits] = useState<Hits | null>(null);
   const [runTeam, setRunTeam] = useState<RunnableTeam | null>(null);
 
@@ -56,7 +34,7 @@ export function App() {
     return off;
   }, []);
 
-  useEffect(() => { setState({ ...ui, v: 4 }); }, [ui]);
+  useEffect(() => { setState({ ...ui, v: SIDEBAR_UI_VERSION }); }, [ui]);
 
   // Volltextsuche in den Gesprächen (ab 3 Zeichen, entprellt)
   useEffect(() => {
@@ -122,7 +100,7 @@ export function App() {
 
       {state.agy.found && (
         <Section title={t("MCP, plugins & skills")} count={toolCount || undefined} subtle
-          open={ui.toolsOpen !== false} onToggle={() => setUi({ ...ui, toolsOpen: ui.toolsOpen === false })}
+          open={ui.toolsOpen === true} onToggle={() => setUi({ ...ui, toolsOpen: !ui.toolsOpen })}
           action={<>
             <button type="button" className="lv-btn sb-icon" title={t("Discover plugins & MCP servers")} aria-label={t("Discover plugins & MCP servers")} onClick={() => send({ type: "openCatalog" })}><Icon name="star" size={13} /></button>
             <button type="button" className="lv-btn sb-icon" title={t("Add MCP server, plugin, skill or schedule")} aria-label={t("Add MCP server, plugin, skill or schedule")} onClick={() => send({ type: "toolAdd" })}><Icon name="plus" size={13} /></button>
@@ -674,7 +652,7 @@ function Setup({ state }: { state: SidebarState }) {
 }
 
 /** Die Sitzungen, die die Liste gerade zeigt (Bereich + Suche) – auch für die Zahl im Abschnittskopf. */
-function visibleSessions(state: SidebarState, ui: UiState, hits?: Map<string, string>): SessionListItem[] {
+function visibleSessions(state: SidebarState, ui: SidebarUiState, hits?: Map<string, string>): SessionListItem[] {
   let list = state.sessions;
   if (ui.scope === "workspace" && state.workspaceCwd) list = list.filter((s) => s.open || pathKey(s.cwd) === pathKey(state.workspaceCwd));
   if (ui.query) list = list.filter((s) => s.title.toLowerCase().includes(ui.query.toLowerCase()) || hits?.has(s.sessionId));
@@ -697,7 +675,7 @@ function dayGroup(s: SessionListItem, now = new Date()): DayGroup {
 }
 const GROUP_LABEL: Record<DayGroup, string> = { pinned: "Pinned", open: "Open now", today: "Today", yesterday: "Yesterday", week: "This week", earlier: "Earlier" };
 
-function SessionList({ state, ui, setUi, hits, ready }: { state: SidebarState; ui: UiState; setUi: (u: UiState) => void; hits?: Map<string, string>; ready: boolean }) {
+function SessionList({ state, ui, setUi, hits, ready }: { state: SidebarState; ui: SidebarUiState; setUi: (u: SidebarUiState) => void; hits?: Map<string, string>; ready: boolean }) {
   const sessions = useMemo(() => visibleSessions(state, ui, hits), [state, ui, hits]);
   const searching = !!ui.query.trim();
   const pinnedList = sessions.filter((s) => s.pinned);
