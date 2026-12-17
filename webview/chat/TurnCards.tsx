@@ -65,16 +65,23 @@ export function WatchCard({ alert, onDismiss }: { alert: WatchAlert; onDismiss: 
   const alreadyLite = /flash[-_]?lite/i.test(alert.model ?? "");
   const targetModel = alreadyLite ? "flash" : "flash_lite";
   const restartLabel = alreadyLite ? t("Restart on Flash") : t("Restart on Flash Lite");
-  const text = alert.kind === "loop"
-    ? t("\"{0}\" seems stuck in a loop – it keeps calling {1} with the same input.", alert.role, alert.detail)
-    : alert.kind === "stalled"
-      ? t("\"{0}\" has shown no activity for over 10 minutes.", alert.role)
-      : t("\"{0}\" is burning tokens fast ({1} in 5 minutes).", alert.role, alert.detail);
+  const stopped = !!alert.autoStopped;
+  const text = stopped
+    ? alert.kind === "loop"
+      ? t("Levity stopped this turn because \"{0}\" kept repeating {1} with the same input.", alert.role, alert.detail)
+      : alert.kind === "stalled"
+        ? t("Levity stopped this turn because \"{0}\" stopped making progress.", alert.role)
+        : t("Levity stopped this turn because \"{0}\" was burning tokens too fast ({1} in 5 minutes).", alert.role, alert.detail)
+    : alert.kind === "loop"
+      ? t("\"{0}\" seems stuck in a loop – it keeps calling {1} with the same input.", alert.role, alert.detail)
+      : alert.kind === "stalled"
+        ? t("\"{0}\" has shown no activity for over 10 minutes.", alert.role)
+        : t("\"{0}\" is burning tokens fast ({1} in 5 minutes).", alert.role, alert.detail);
   return (
-    <div className="watch-card" role="alert">
+    <div className={`watch-card${stopped ? " firewall" : ""}`} role="alert">
       <div className="watch-head">
-        <Icon name="warn" size={13} />
-        <strong>{t("Swarm watchdog")}</strong>
+        <Icon name={stopped ? "shield" : "warn"} size={13} />
+        <strong>{stopped ? t("Quota Firewall · Turn stopped") : t("Swarm watchdog")}</strong>
         <span className="cb-spacer" />
         <button type="button" className="lv-btn cb-icon" title={t("Hide")} aria-label={t("Hide")} onClick={onDismiss}><Icon name="x" size={11} /></button>
       </div>
@@ -83,7 +90,7 @@ export function WatchCard({ alert, onDismiss }: { alert: WatchAlert; onDismiss: 
         <button type="button" className="lv-btn primary" onClick={() => { send({ type: "restartSubagent", agentId: alert.agentId, model: targetModel }); onDismiss(); }}>
           <Icon name="refresh" size={11} /> {restartLabel}
         </button>
-        <button type="button" className="lv-btn secondary" onClick={() => send({ type: "cancel" })}><Icon name="stop" size={11} /> {t("Stop answer")}</button>
+        {!stopped && <button type="button" className="lv-btn secondary" onClick={() => send({ type: "cancel" })}><Icon name="stop" size={11} /> {t("Stop answer")}</button>}
         <button type="button" className="lv-btn" onClick={() => send({ type: "openAgentMap" })}><Icon name="agents" size={11} /> {t("Open agent map")}</button>
       </div>
     </div>
@@ -91,15 +98,50 @@ export function WatchCard({ alert, onDismiss }: { alert: WatchAlert; onDismiss: 
 }
 
 /** Budget pro Antwort überschritten. */
-export function BudgetCard({ used, budget, busy }: { used: number; budget: number; busy: boolean }) {
+export function BudgetCard({ used, budget, busy, autoStopped }: { used: number; budget: number; busy: boolean; autoStopped?: boolean }) {
   return (
-    <div className="watch-card budget">
-      <div className="watch-head"><Icon name="target" size={13} /> <strong>{t("Answer budget reached")}</strong></div>
-      <div className="watch-text">{t("This answer has used {0} % of a weekly quota – your budget is {1} %.").replace("{0}", used.toFixed(1)).replace("{1}", String(budget))}</div>
-      {busy && <div className="watch-actions">
-        <button className="lv-btn primary" onClick={() => send({ type: "cancel" })}><Icon name="stop" size={11} /> {t("Stop answer")}</button>
+    <div className={`watch-card budget${autoStopped ? " firewall" : ""}`} role={autoStopped ? "alert" : undefined}>
+      <div className="watch-head">
+        <Icon name={autoStopped ? "shield" : "target"} size={13} />
+        <strong>{autoStopped ? t("Quota Firewall · Answer budget reached") : t("Answer budget reached")}</strong>
+      </div>
+      <div className="watch-text">
+        {autoStopped
+          ? t("Levity stopped this turn after it used {0} % of a weekly quota (budget: {1} %).", used.toFixed(1), String(budget))
+          : t("This answer has used {0} % of a weekly quota – your budget is {1} %.", used.toFixed(1), String(budget))}
+      </div>
+      {busy && !autoStopped && <div className="watch-actions">
+        <button type="button" className="lv-btn primary" onClick={() => send({ type: "cancel" })}><Icon name="stop" size={11} /> {t("Stop answer")}</button>
         <span className="lv-muted">{t("or let it continue")}</span>
       </div>}
+    </div>
+  );
+}
+
+/** Tageslimit erreicht: vor dem Senden anhalten und Wahl zwischen Gemini-Übergabe oder Ausnahme heute anbieten. */
+export function DailyLimitCard({ usedPct, limitPct, onAllowToday, onToGemini, onCancel }: {
+  usedPct: number; limitPct: number; onAllowToday: () => void; onToGemini: () => void; onCancel: () => void;
+}) {
+  return (
+    <div className="watch-card firewall daily-hold" role="alert">
+      <div className="watch-head">
+        <Icon name="shield" size={13} />
+        <strong>{t("Daily quota limit reached")}</strong>
+      </div>
+      <div className="watch-text">
+        {t("Today's sessions have used {0} % of a weekly quota (daily limit: {1} %).", usedPct.toFixed(1), String(limitPct))}
+      </div>
+      <div className="watch-actions">
+        <button type="button" className="lv-btn primary" onClick={onToGemini}>
+          <Icon name="sparkles" size={11} /> {t("To Gemini (0 agy quota)")}
+        </button>
+        <button type="button" className="lv-btn secondary" onClick={onAllowToday}>
+          {t("Send anyway today")}
+        </button>
+        <button type="button" className="lv-btn" onClick={onCancel}>
+          {t("Cancel")}
+        </button>
+      </div>
     </div>
   );
 }

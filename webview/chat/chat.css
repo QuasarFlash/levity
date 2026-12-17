@@ -495,9 +495,16 @@ body { background: var(--lv-bg); overflow: hidden; }
 .watch-card { margin: 4px 0 12px; padding: 10px 12px; border-radius: var(--lv-radius); display: flex; flex-direction: column; gap: 6px;
   border: 1px solid color-mix(in srgb, var(--lv-warn, #d29922) 45%, transparent); background: color-mix(in srgb, var(--lv-warn, #d29922) 8%, transparent); }
 .watch-card.budget { border-color: color-mix(in srgb, var(--lv-brand) 45%, transparent); background: color-mix(in srgb, var(--lv-brand) 8%, transparent); }
+.watch-card.firewall {
+  border-color: color-mix(in srgb, var(--lv-brand) 55%, var(--lv-border));
+  box-shadow: inset 3px 0 0 var(--lv-brand);
+  background: color-mix(in srgb, var(--lv-brand) 9%, transparent);
+}
+.watch-card.daily-hold { max-width: 1320px; margin: 0 auto 8px; }
 .watch-head { display: flex; align-items: center; gap: 6px; }
 .watch-head > svg { color: var(--lv-warn, #d29922); }
-.watch-card.budget .watch-head > svg { color: var(--lv-brand); }
+.watch-card.budget .watch-head > svg,
+.watch-card.firewall .watch-head > svg { color: var(--lv-brand); }
 .watch-text { font-size: 12.5px; }
 .watch-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .watch-actions .lv-btn { display: inline-flex; align-items: center; gap: 5px; }

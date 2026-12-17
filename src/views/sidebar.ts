@@ -149,6 +149,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider, vscode.Dispo
       case "previewDemoReplay": this.manager.previewDemoReplay(); break;
       case "whatsNew": await this.manager.showWhatsNew(); break;
       case "reportIssue": await this.manager.reportIssue(); break;
+      case "openAnalytics": this.manager.openAnalytics(); break;
     }
   }
 }

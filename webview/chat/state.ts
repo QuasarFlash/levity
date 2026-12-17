@@ -15,7 +15,7 @@ export type Item =
   | { kind: "quota"; id: string; groups?: UsageGroup[]; error?: string; loading?: boolean }
   | { kind: "receipt"; id: string; receipt: TurnReceipt }
   | { kind: "watch"; id: string; alert: WatchAlert; dismissed?: boolean }
-  | { kind: "budget"; id: string; used: number; budget: number }
+  | { kind: "budget"; id: string; used: number; budget: number; autoStopped?: boolean }
   // Gemini-Übergabe: Vorschau bzw. gesendetes Paket, übernommene Antwort, kurzer Hinweis
   | { kind: "handoff"; id: string; preview: HandoffPreview; sent?: { how: HandoffOpenResult; mac: boolean; followUp: boolean }; dismissed?: boolean }
   | { kind: "handoffAnswer"; id: string; answer: HandoffAnswerView; edits: Record<string, { state: "applied" | "rejected" | "failed"; reason?: string }> }
@@ -52,6 +52,7 @@ export interface ChatState {
   quotaWait?: QuotaWait | null; // Nachricht wartet auf freies Kontingent
   lastTurnError?: boolean; // letzte Antwort endete mit Fehler (1-Klick-Recovery)
   supportBanner?: { reason: "subagents" | "watchdog" | "replay"; count?: number } | null;
+  dailyGuard?: { usedPct: number; limitPct: number };
 }
 
 /** Eine abzuschickende Nachricht samt Anhängen (auch für die Warteschlange). */
@@ -214,7 +215,7 @@ function hostReducer(state: ChatState, msg: HostToChat, now: number): ChatState 
     case "watchAlert":
       return { ...state, items: [...closeThought(state.items, now), { kind: "watch", id: nid(), alert: msg.alert }] };
     case "budgetHit":
-      return { ...state, items: [...closeThought(state.items, now), { kind: "budget", id: nid(), used: msg.used, budget: msg.budget }] };
+      return { ...state, items: [...closeThought(state.items, now), { kind: "budget", id: nid(), used: msg.used, budget: msg.budget, autoStopped: msg.autoStopped }] };
     case "supportBanner":
       return { ...state, supportBanner: { reason: msg.reason, count: msg.count } };
     case "quotaWait":
@@ -245,7 +246,7 @@ function hostReducer(state: ChatState, msg: HostToChat, now: number): ChatState 
     case "theme":
       return state; // wird im Composer/App behandelt
     case "dailyGuard":
-      return state; // placeholder until Task 4 wires dailyGuard state
+      return { ...state, dailyGuard: { usedPct: msg.usedPct, limitPct: msg.limitPct } };
     case "update":
       return applyUpdate({ ...state, lastActivityAt: state.busy ? now : state.lastActivityAt }, msg.update, now);
   }

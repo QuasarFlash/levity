@@ -32,6 +32,7 @@ export const LEVITY_COMMANDS: Omit<SlashItem, "key" | "group">[] = [
   { name: "queue", description: "Clear the queued messages" },
   { name: "stop", description: "Stop the current answer" },
   { name: "usage", description: "Show account and usage" },
+  { name: "analytics", description: "Open usage analytics & quota firewall" },
   { name: "mcp", description: "Manage MCP servers and plugins" },
   { name: "plugins", description: "Browse recommended plugins and MCP servers" },
   { name: "login", description: "Sign in to agy" },

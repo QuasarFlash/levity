@@ -694,5 +694,17 @@
   "The clipboard still holds the package Levity copied. Send it in Gemini, copy the code block of the answer, then click Paste answer again.": "剪贴板中仍是 Levity 复制的包。请在 Gemini 中发送它，复制回答的代码块，然后再次点击“粘贴回答”。",
   "This answer belongs to another Levity package ({0}). Use it anyway?": "此回答属于另一个 Levity 包（{0}）。仍要使用吗？",
   "Use anyway": "仍然使用",
-  "used": "已用"
+  "used": "已用",
+  "Quota Firewall · Turn stopped": "配额防火墙 · 已停止本轮",
+  "Levity stopped this turn because \"{0}\" kept repeating {1} with the same input.": "Levity 已停止本轮，因为“{0}”不断使用相同输入重复调用 {1}。",
+  "Levity stopped this turn because \"{0}\" stopped making progress.": "Levity 已停止本轮，因为“{0}”已停止取得进展。",
+  "Levity stopped this turn because \"{0}\" was burning tokens too fast ({1} in 5 minutes).": "Levity 已停止本轮，因为“{0}”消耗 Token 过快（5 分钟内 {1}）。",
+  "Quota Firewall · Answer budget reached": "配额防火墙 · 已达到回答预算",
+  "Levity stopped this turn after it used {0} % of a weekly quota (budget: {1} %).": "Levity 已停止本轮，因为其已消耗每周配额的 {0}%（预算：{1}%）。",
+  "Daily quota limit reached": "已达到每日配额上限",
+  "Today's sessions have used {0} % of a weekly quota (daily limit: {1} %).": "今天的会话已消耗每周配额的 {0}%（每日上限：{1}%）。",
+  "To Gemini (0 agy quota)": "交给 Gemini（0 agy 配额）",
+  "Send anyway today": "今天仍然发送",
+  "Open usage analytics & quota firewall": "打开用量分析与配额防火墙",
+  "Usage analytics": "用量分析"
 }

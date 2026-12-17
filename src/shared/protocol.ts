@@ -478,7 +478,7 @@ export type ChatToHost =
   | { type: "handoffOpenExternal" };
 
 /** Befehle, die das Slash-Menü im Host auslösen darf. */
-export type LevityCommandId = "levity.setupGeminiReserve" | "levity.newSession" | "levity.manageMcp" | "levity.openCatalog" | "levity.whatsNew" | "levity.login" | "levity.refresh" | "levity.openSettings" | "levity.showUsage" | "levity.switchAccount";
+export type LevityCommandId = "levity.setupGeminiReserve" | "levity.newSession" | "levity.manageMcp" | "levity.openCatalog" | "levity.whatsNew" | "levity.login" | "levity.refresh" | "levity.openSettings" | "levity.showUsage" | "levity.switchAccount" | "levity.openAnalytics";
 
 // ---------- Sidebar-Webview ----------
 

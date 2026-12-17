@@ -141,7 +141,9 @@ body { background: transparent; }
 .sb-q-head-btn.warn, .sb-q-head-btn.warn > .lv-icon:first-child { color: var(--lv-warn); }
 .sb-q-head-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sb-q-remote { color: var(--lv-ok); display: inline-flex; flex: none; }
+.sb-q-analytics,
 .sb-q-refresh { flex: none; opacity: .65; transition: opacity .12s; }
+.sb-q-analytics:hover, .sb-q-analytics:focus-visible,
 .sb-q-refresh:hover, .sb-q-refresh:focus-visible { opacity: 1; }
 
 .sb-q-drawer {

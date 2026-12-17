@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildPrSummaryFromChat, buildPrSummaryFromReplay, extractChatWorkflowDraft, extractStepFileTarget } from "../src/shared/prSummary";
-import { slashAt } from "../webview/chat/slash";
+import { buildSlashItems, filterSlash, slashAt } from "../webview/chat/slash";
 import { initialState, reducer } from "../webview/chat/state";
 import type { AgentNode, ReplayData } from "../src/shared/protocol";
 import { initialSidebarUi, SIDEBAR_UI_VERSION } from "../src/shared/sidebarUi";
@@ -155,4 +155,24 @@ test("initialSidebarUi: defaults toolsOpen to false and migrates v4/v3 state cle
   const resetV3 = initialSidebarUi({ v: 3, query: "stale", toolsOpen: true });
   assert.equal(resetV3.query, "");
   assert.equal(resetV3.toolsOpen, false);
+});
+
+test("chat reducer & slash: tracks budgetHit.autoStopped, dailyGuard state, and /analytics command", () => {
+  let st = reducer(initialState, { type: "host", msg: { type: "dailyGuard", usedPct: 35.5, limitPct: 30 } });
+  assert.deepEqual(st.dailyGuard, { usedPct: 35.5, limitPct: 30 });
+
+  st = reducer(st, { type: "host", msg: { type: "budgetHit", used: 12.4, budget: 10, autoStopped: true } });
+  const budgetItem = st.items.find((it) => it.kind === "budget");
+  assert.deepEqual(budgetItem && { kind: budgetItem.kind, used: budgetItem.used, budget: budgetItem.budget, autoStopped: budgetItem.autoStopped }, {
+    kind: "budget",
+    used: 12.4,
+    budget: 10,
+    autoStopped: true,
+  });
+
+  const slashItems = buildSlashItems([], []);
+  const analyticsIdx = slashItems.findIndex((i) => i.group === "levity" && i.name === "analytics");
+  const usageIdx = slashItems.findIndex((i) => i.group === "levity" && i.name === "usage");
+  assert.ok(usageIdx >= 0 && analyticsIdx === usageIdx + 1);
+  assert.equal(filterSlash(slashItems, "analyt")[0]?.name, "analytics");
 });

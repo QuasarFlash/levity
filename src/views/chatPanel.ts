@@ -458,7 +458,7 @@ export class ChatPanel {
         switch (m.command) {
           case "levity.openSettings": await vscode.commands.executeCommand("workbench.action.openSettings", "levity"); break;
           case "levity.showUsage": this.post({ type: "quotaCard", ...(await this.host.loadUsage()) }); break;
-          case "levity.setupGeminiReserve": case "levity.newSession": case "levity.manageMcp": case "levity.openCatalog": case "levity.whatsNew": case "levity.login": case "levity.refresh": case "levity.switchAccount":
+          case "levity.setupGeminiReserve": case "levity.newSession": case "levity.manageMcp": case "levity.openCatalog": case "levity.whatsNew": case "levity.login": case "levity.refresh": case "levity.switchAccount": case "levity.openAnalytics":
             await vscode.commands.executeCommand(m.command);
             break;
         }

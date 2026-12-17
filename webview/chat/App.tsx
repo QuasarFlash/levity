@@ -14,7 +14,8 @@ import logo from "../shared/logo.png?inline";
 import { initialState, reducer, type QueuedPrompt } from "./state";
 import { ChangesCard } from "./ChangesCard";
 import { QuotaCard } from "./QuotaCard";
-import { BudgetCard, QuotaWaitBar, ReceiptCard, WatchCard } from "./TurnCards";
+import { BudgetCard, DailyLimitCard, QuotaWaitBar, ReceiptCard, WatchCard } from "./TurnCards";
+import { localDateKey } from "../../src/shared/analytics";
 import { AGE_HELP_URL, eligibilityIssue } from "../../src/shared/eligibility";
 import { checkModelQuota, isQuotaError, resetTime, type QuotaCheck } from "../../src/shared/quota";
 import { Markdown } from "./Markdown";
@@ -32,6 +33,8 @@ export function App() {
   const [state, dispatch] = useReducer(reducer, initialState);
   const [insert, setInsert] = useState<{ text: string; mentions?: Mention[]; n: number; replace?: boolean } | null>(null);
   const [quotaHold, setQuotaHold] = useState<{ prompt: QueuedPrompt; check: QuotaCheck } | null>(null);
+  const [dailyHold, setDailyHold] = useState<QueuedPrompt | null>(null);
+  const [dailyOverrideDate, setDailyOverrideDate] = useState<string | null>(null);
   const [openPrompts, setOpenPrompts] = useState(0);
   const [supportHidden, setSupportHidden] = useState(false);
   const [hint, setHint] = useState<string | null>(null);
@@ -75,17 +78,14 @@ export function App() {
 
   // Eingereihte Nachrichten nach Turn-Ende einzeln abschicken (nie mehrere gleichzeitig, nicht nach Fehler oder manuellem Stopp)
   useEffect(() => {
-    if (state.busy || state.dispatching || !state.queue.length || !state.sessionId) return;
+    if (state.busy || state.dispatching || quotaHold || dailyHold || !state.queue.length || !state.sessionId) return;
     const forced = prioritizedRef.current;
     prioritizedRef.current = false;
     if (state.lastStopReason === "error") return;
     if (state.lastStopReason === "cancelled" && !forced) return;
     const next = state.queue[0];
     dispatch({ type: "dequeue" });
-    // Kann der Host selbst ausweichen, entfällt die Limit-Karte; ist alles leer, erscheint sie wie bisher
-    const check = state.autoFallback ? undefined : checkModelQuota(modelOption, state.quota);
-    if (check) { setQuotaHold({ prompt: next, check }); return; }
-    dispatchPrompt(next);
+    dispatchOrHold(next);
   }, [state.busy, state.dispatching, state.queue.length, state.sessionId, state.lastStopReason]);
 
   // Vom Host angestoßene Nachrichten (Team starten, „Mit agy beheben“, Kontingent zurück) wie eine Eingabe abschicken
@@ -140,13 +140,42 @@ export function App() {
     send({ type: "prompt", text: p.text, mentions: p.mentions, extras: p.extras, switchModel });
   }
 
-  function onSend(p: QueuedPrompt) {
-    stick.current = true;
-    if (state.busy || state.dispatching) { dispatch({ type: "enqueue", prompt: p }); return; }
+  const dailyExceeded = () =>
+    !!state.dailyGuard &&
+    state.dailyGuard.limitPct > 0 &&
+    state.dailyGuard.usedPct >= state.dailyGuard.limitPct &&
+    dailyOverrideDate !== localDateKey();
+
+  function dispatchOrHold(p: QueuedPrompt) {
+    if (dailyExceeded()) { setDailyHold(p); return; }
     // Limit-Warnung: Kontingent des gewählten Modells leer? Erst fragen – außer Levity weicht selbst aus.
     const check = state.autoFallback ? undefined : checkModelQuota(modelOption, state.quota);
     if (check) { setQuotaHold({ prompt: p, check }); return; }
     dispatchPrompt(p);
+  }
+
+  function onSend(p: QueuedPrompt) {
+    stick.current = true;
+    if (state.busy || state.dispatching) { dispatch({ type: "enqueue", prompt: p }); return; }
+    dispatchOrHold(p);
+  }
+
+  function releaseDailyHold(mode: "allowToday" | "toGemini" | "cancel") {
+    const hold = dailyHold;
+    setDailyHold(null);
+    if (!hold) return;
+    if (mode === "cancel") {
+      setInsert((cur) => ({ text: hold.text, mentions: hold.mentions, n: (cur?.n ?? 0) + 1 }));
+      return;
+    }
+    if (mode === "toGemini") {
+      send({ type: "handoffPrepare", question: hold.text, mentions: hold.mentions, extras: hold.extras });
+      return;
+    }
+    setDailyOverrideDate(localDateKey());
+    const check = state.autoFallback ? undefined : checkModelQuota(modelOption, state.quota);
+    if (check) { setQuotaHold({ prompt: hold, check }); return; }
+    dispatchPrompt(hold);
   }
 
   /** Nachricht zurückstellen und abschicken, sobald das Kontingent wieder frei ist. */
@@ -198,6 +227,7 @@ export function App() {
       case "queue": if (!state.queue.length) return fail(t("The queue is empty.")); dispatch({ type: "clearQueue" }); return true;
       case "stop": if (!state.busy) return fail(t("No answer is running right now.")); send({ type: "cancel" }); return true;
       case "usage": dispatch({ type: "quotaLoading" }); send({ type: "runCommand", command: "levity.showUsage" }); return true;
+      case "analytics": send({ type: "runCommand", command: "levity.openAnalytics" }); return true;
       case "mcp": send({ type: "runCommand", command: "levity.manageMcp" }); return true;
       case "plugins": send({ type: "runCommand", command: "levity.openCatalog" }); return true;
       case "login": send({ type: "runCommand", command: "levity.login" }); return true;
@@ -526,7 +556,7 @@ export function App() {
               case "watch":
                 return it.dismissed ? null : <WatchCard key={it.id} alert={it.alert} onDismiss={() => dispatch({ type: "dismissWatch", id: it.id })} />;
               case "budget":
-                return <BudgetCard key={it.id} used={it.used} budget={it.budget} busy={state.busy} />;
+                return <BudgetCard key={it.id} used={it.used} budget={it.budget} busy={state.busy} autoStopped={it.autoStopped} />;
               case "handoff":
                 return it.dismissed ? null : <HandoffPreviewCard key={it.id} preview={it.preview} sent={it.sent} onDismiss={() => dispatch({ type: "dismissHandoff", id: it.id })} />;
               case "handoffAnswer":
@@ -638,6 +668,15 @@ export function App() {
             <Icon name="bolt" size={12} />
             <span><strong>{t("Gemini reserve")}</strong> <span className="lv-muted">· {t("own API key · switches back automatically")}</span></span>
           </div>
+        )}
+        {dailyHold && state.dailyGuard && (
+          <DailyLimitCard
+            usedPct={state.dailyGuard.usedPct}
+            limitPct={state.dailyGuard.limitPct}
+            onAllowToday={() => releaseDailyHold("allowToday")}
+            onToGemini={() => releaseDailyHold("toGemini")}
+            onCancel={() => releaseDailyHold("cancel")}
+          />
         )}
         {quotaHold && (
           <div className="quota-card">

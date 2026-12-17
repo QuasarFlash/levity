@@ -694,5 +694,17 @@
   "The clipboard still holds the package Levity copied. Send it in Gemini, copy the code block of the answer, then click Paste answer again.": "El portapapeles todavía contiene el paquete que copió Levity. Envíalo en Gemini, copia el bloque de código de la respuesta y vuelve a hacer clic en Pegar respuesta.",
   "This answer belongs to another Levity package ({0}). Use it anyway?": "Esta respuesta pertenece a otro paquete de Levity ({0}). ¿Usarla de todos modos?",
   "Use anyway": "Usar de todos modos",
-  "used": "usado"
+  "used": "usado",
+  "Quota Firewall · Turn stopped": "Cortafuegos de cuota · Turno detenido",
+  "Levity stopped this turn because \"{0}\" kept repeating {1} with the same input.": "Levity detuvo este turno porque \"{0}\" repetía {1} una y otra vez con la misma entrada.",
+  "Levity stopped this turn because \"{0}\" stopped making progress.": "Levity detuvo este turno porque \"{0}\" dejó de avanzar.",
+  "Levity stopped this turn because \"{0}\" was burning tokens too fast ({1} in 5 minutes).": "Levity detuvo este turno porque \"{0}\" consumía tokens demasiado rápido ({1} en 5 minutos).",
+  "Quota Firewall · Answer budget reached": "Cortafuegos de cuota · Presupuesto de respuesta alcanzado",
+  "Levity stopped this turn after it used {0} % of a weekly quota (budget: {1} %).": "Levity detuvo este turno tras consumir el {0} % de una cuota semanal (presupuesto: {1} %).",
+  "Daily quota limit reached": "Límite diario de cuota alcanzado",
+  "Today's sessions have used {0} % of a weekly quota (daily limit: {1} %).": "Las sesiones de hoy han consumido el {0} % de una cuota semanal (límite diario: {1} %).",
+  "To Gemini (0 agy quota)": "A Gemini (0 cuota agy)",
+  "Send anyway today": "Enviar igualmente hoy",
+  "Open usage analytics & quota firewall": "Abrir análisis de uso y cortafuegos de cuota",
+  "Usage analytics": "Análisis de uso"
 }
