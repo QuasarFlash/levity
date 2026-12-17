@@ -42,6 +42,7 @@ import { QuotaQueue } from "../features/quotaQueue";
 import { QuotaFallback, type FallbackHint } from "../features/quotaFallback";
 import { AnalyticsStore } from "../features/analyticsStore";
 import { estimateReserveUsd, localDateKey, type AnalyticsEvent } from "../shared/analytics";
+import { computeTurnCache, DEFAULT_COMPACT_HINT_TOKENS } from "../shared/cacheHealth";
 import { dailyWeeklyQuotaUsedPct, normalizeBudgetAction, normalizeWatchdogAction, normalizeWatchdogSensitivity, shouldAutoStopBudget, shouldAutoStopWatchdog, watchdogThresholds } from "../shared/firewall";
 import { CONTINUE_PROMPT, fallbackSetting } from "../shared/fallback";
 
@@ -111,6 +112,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
   readonly onDidChangeAnalytics = this.analyticsChanged.event;
   openAnalyticsPage: () => void = () => {};
   private dailyUsageCache?: { date: string; usedPct: number };
+  private lastTurnMeta = new Map<string, { atMs: number; model?: string }>();
   private countedSubagentSessions = new Set<string>();
   private supportPromptShownThisRun = false;
 
@@ -288,6 +290,9 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
       ) {
         this.analyticsChanged.fire();
         this.pushDailyGuardAll();
+      }
+      if (e.affectsConfiguration("levity.compactHintTokens") || e.affectsConfiguration("levity.ecoContext")) {
+        this.pushEcoSettingsAll();
       }
       if (!e.affectsConfiguration("levity.accent")) return;
       const theme = { type: "theme" as const, ...this.accent() };
@@ -804,6 +809,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
         if (err && !/not found/i.test(msg)) reject(new Error(msg)); else resolve();
       }));
       this.deletedSessions.add(sessionId);
+      this.lastTurnMeta.delete(sessionId);
       this.remoteSessions = this.remoteSessions.filter((s) => s.sessionId !== sessionId);
       const titles = { ...this.context.globalState.get<Record<string, string>>(TITLES_KEY, {}) };
       delete titles[sessionId];
@@ -1078,12 +1084,18 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
         this.changed.fire();
         const turnModel = modelOptOf(panel.configOptions)?.currentValue;
         const durationMs = Math.max(0, Date.now() - started);
+        const nowMs = Date.now();
+        const prevMeta = this.lastTurnMeta.get(sessionId);
+        const input = turnUsage?.inputTokens ?? 0;
+        const output = turnUsage?.outputTokens ?? 0;
+        const cacheRead = turnUsage?.cachedReadTokens ?? 0;
+        const thought = turnUsage?.thoughtTokens ?? 0;
+        const cacheStats = turnExecuted && (input + cacheRead > 0)
+          ? computeTurnCache({ input, cacheRead }, prevMeta, { atMs: nowMs, model: turnModel })
+          : undefined;
+        if (turnExecuted) this.lastTurnMeta.set(sessionId, { atMs: nowMs, model: turnModel });
         const recordTurn = (receipt: TurnReceipt | undefined) => {
           if (!turnExecuted) return;
-          const input = turnUsage?.inputTokens ?? 0;
-          const output = turnUsage?.outputTokens ?? 0;
-          const cacheRead = turnUsage?.cachedReadTokens ?? 0;
-          const thought = turnUsage?.thoughtTokens ?? 0;
           const total = turnUsage?.totalTokens ?? ((input + output) || receipt?.totalTokens || 0);
           const quotaDeltas = (receipt?.buckets ?? []).map((b) => ({ group: b.group, window: b.window, used: b.used }));
           const agents = (receipt?.agents ?? []).filter((a) => a.id !== "_others").map((a) => ({ role: a.role, main: a.main, model: a.model, tokens: a.tokens }));
@@ -1104,12 +1116,36 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
             agents,
           });
         };
+        const withCache = (receipt: TurnReceipt | undefined): TurnReceipt | undefined => {
+          if (!cacheStats) return receipt;
+          const cache = {
+            hitRate: cacheStats.hitRate,
+            cachedTokens: cacheStats.cachedTokens,
+            inputTokens: cacheStats.inputTokens,
+            isMiss: cacheStats.isMiss,
+            missReason: cacheStats.missReason,
+          };
+          if (receipt) return { ...receipt, cache };
+          if (cacheStats.isMiss) {
+            return {
+              buckets: [],
+              agents: [],
+              totalTokens: turnUsage?.totalTokens ?? (input + output + cacheRead),
+              ms: durationMs,
+              cache,
+            };
+          }
+          return undefined;
+        };
         // Beleg: Kontingent vorher/nachher (lädt dabei auch die Anzeige neu)
         void this.meter.finish(panel, sessionId).then((receipt) => {
-          if (receipt && vscode.workspace.getConfiguration("levity").get<boolean>("quotaReceipts", true)) panel.post({ type: "receipt", receipt });
+          const enriched = withCache(receipt);
+          if (enriched && vscode.workspace.getConfiguration("levity").get<boolean>("quotaReceipts", true)) panel.post({ type: "receipt", receipt: enriched });
           recordTurn(receipt);
         }, (e) => {
           this.output.warn(`receipt: ${errorText(e)}`);
+          const fallbackReceipt = withCache(undefined);
+          if (fallbackReceipt && vscode.workspace.getConfiguration("levity").get<boolean>("quotaReceipts", true)) panel.post({ type: "receipt", receipt: fallbackReceipt });
           recordTurn(undefined);
         });
       }
@@ -1258,6 +1294,21 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
 
   dailyGuardState(): { usedPct: number; limitPct: number } {
     return { usedPct: this.todayWeeklyQuotaPct(), limitPct: this.dailyQuotaLimit() };
+  }
+
+  ecoSettings(): { compactHintTokens: number; ecoContext: boolean } {
+    const cfg = vscode.workspace.getConfiguration("levity");
+    const rawTokens = cfg.get<number>("compactHintTokens", DEFAULT_COMPACT_HINT_TOKENS);
+    const compactHintTokens = typeof rawTokens === "number" && Number.isFinite(rawTokens) && rawTokens >= 0 ? Math.round(rawTokens) : DEFAULT_COMPACT_HINT_TOKENS;
+    const ecoContext = cfg.get<boolean>("ecoContext", true) !== false;
+    return { compactHintTokens, ecoContext };
+  }
+
+  private pushEcoSettingsAll(): void {
+    const eco = this.ecoSettings();
+    for (const p of this.panels) {
+      if (!p.isClosed) p.post({ type: "ecoSettings", ...eco });
+    }
   }
 
   private pushDailyGuardAll(): void {

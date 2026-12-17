@@ -85,5 +85,7 @@
   "cfg.answerBudgetAction": "Qué hace Levity cuando una sola respuesta alcanza `levity.answerBudget` (> 0).",
   "cfg.answerBudgetAction.autoStop": "Detener automáticamente el turno activo cuando se alcanza el presupuesto por respuesta (predeterminado).",
   "cfg.answerBudgetAction.warn": "Solo avisar sin detener el turno automáticamente.",
-  "cfg.dailyQuotaLimit": "Límite diario opcional en porcentaje de una cuota semanal (`0` = desactivado). Al alcanzarlo, Levity hace una pausa antes de enviar nuevos prompts para que puedas continuar o pasar a Gemini."
+  "cfg.dailyQuotaLimit": "Límite diario opcional en porcentaje de una cuota semanal (`0` = desactivado). Al alcanzarlo, Levity hace una pausa antes de enviar nuevos prompts para que puedas continuar o pasar a Gemini.",
+  "cfg.compactHintTokens": "Sugiere ejecutar `/compact` o iniciar una nueva sesión cuando el contexto del chat alcance esta cantidad de tokens (`0` = solo umbral porcentual). Ayuda a mantener bajos la caché y el consumo de cuota en ventanas de 1M tokens.",
+  "cfg.ecoContext": "Evita volver a enviar el archivo activo del editor cuando ya se compartió sin cambios en la misma sesión de chat. Haz clic en el chip del archivo para adjuntarlo manualmente en cualquier momento."
 }

@@ -15,6 +15,22 @@ const windowLabel = (w: string) => (w === "5h" ? t("5 hours") : w === "weekly" ?
 export function ReceiptCard({ receipt }: { receipt: TurnReceipt }) {
   const [open, setOpen] = useState(false);
   const top = [...receipt.buckets].sort((a, b) => b.used - a.used)[0];
+  const cache = receipt.cache && receipt.cache.cachedTokens + receipt.cache.inputTokens > 0 ? receipt.cache : undefined;
+  const cachePct = cache ? Math.round(cache.hitRate * 100) : 0;
+  const cacheTone = cache ? (cache.isMiss ? "miss" : cachePct >= 50 ? "hit" : "mid") : "";
+  const cacheReason = cache?.isMiss
+    ? cache.missReason === "idle_gap"
+      ? t("Likely cause: idle > 5 min (cache TTL expired)")
+      : cache.missReason === "model_switch"
+        ? t("Likely cause: model changed mid-session")
+        : t("Likely cause: context/prefix changed or upstream cache miss")
+    : undefined;
+  const cacheTip = cache
+    ? [
+        t("Prompt cache: {0}% ({1} cached, {2} uncached)", String(cachePct), formatTokens(cache.cachedTokens), formatTokens(cache.inputTokens)),
+        cacheReason,
+      ].filter(Boolean).join(" · ")
+    : undefined;
   return (
     <div className={`receipt ${open ? "open" : ""}`}>
       <button className="receipt-head" onClick={() => setOpen(!open)} aria-expanded={open}>
@@ -25,11 +41,21 @@ export function ReceiptCard({ receipt }: { receipt: TurnReceipt }) {
           : <span className="receipt-main lv-muted">{t("no measurable quota change")}</span>}
         {receipt.buckets.length > 1 && <span className="lv-muted">+{receipt.buckets.length - 1}</span>}
         {receipt.totalTokens > 0 && <span className="lv-muted">· {formatTokens(receipt.totalTokens)} {t("Tokens")}</span>}
+        {cache && (
+          <span className={`receipt-cache ${cacheTone}`} title={cacheTip}>
+            {cache.isMiss ? "❄" : "⚡"} {t("{0}% cached", String(cachePct))}
+          </span>
+        )}
         <span className="lv-muted">· {duration(receipt.ms)}</span>
         <Icon name={open ? "chev-down" : "chev-right"} size={11} />
       </button>
       {open && (
         <div className="receipt-body">
+          {cache && (
+            <div className={`receipt-sec receipt-cache-detail ${cacheTone}`}>
+              <span>{cacheTip}</span>
+            </div>
+          )}
           {receipt.buckets.length > 0 && <div className="receipt-sec">
             {receipt.buckets.map((b) => (
               <div key={b.group + b.window} className="receipt-row">

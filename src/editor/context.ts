@@ -19,6 +19,7 @@ export class EditorContextTracker implements vscode.Disposable {
     this.disposables.push(
       vscode.window.onDidChangeActiveTextEditor((e) => { if (usable(e)) { this.editor = e; this.schedule(0); } }),
       vscode.window.onDidChangeTextEditorSelection((e) => { if (e.textEditor === this.editor) this.schedule(200); }),
+      vscode.workspace.onDidChangeTextDocument((e) => { if (this.editor && e.document === this.editor.document) this.schedule(300); }),
       vscode.languages.onDidChangeDiagnostics((e) => {
         if (this.editor && e.uris.some((u) => u.toString() === this.editor!.document.uri.toString())) this.schedule(300);
       }),
@@ -63,6 +64,7 @@ export class EditorContextTracker implements vscode.Disposable {
       path: doc.uri.fsPath,
       rel: vscode.workspace.asRelativePath(doc.uri, false),
       languageId: doc.languageId,
+      version: doc.version,
       selection: sel.isEmpty ? undefined : {
         startLine: sel.start.line + 1,
         endLine: sel.end.line + 1 - (sel.end.character === 0 && sel.end.line > sel.start.line ? 1 : 0),

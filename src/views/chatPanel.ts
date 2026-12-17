@@ -79,6 +79,7 @@ export interface ChatPanelHost {
   openStudio(focus?: StudioFocus): void;
   recordHandoffCopied(tokens: number): void;
   dailyGuardState(): { usedPct: number; limitPct: number };
+  ecoSettings(): { compactHintTokens: number; ecoContext: boolean };
 }
 
 type PermissionResult = { outcome: { outcome: "selected"; optionId: string } | { outcome: "cancelled" } };
@@ -429,6 +430,7 @@ export class ChatPanel {
         this.post({ type: "prompts", list: this.host.savedPrompts() });
         this.post({ type: "theme", ...this.host.accent() });
         this.post({ type: "dailyGuard", ...this.host.dailyGuardState() });
+        this.post({ type: "ecoSettings", ...this.host.ecoSettings() });
         break;
       case "exportMarkdown":
         await this.saveMarkdown(m.markdown);

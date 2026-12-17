@@ -1,5 +1,6 @@
 // Typisierte Nachrichten zwischen Extension-Host und den Webviews.
 import type { AnalyticsRange, AnalyticsSummary } from "./analytics";
+import type { CacheMissReason } from "./cacheHealth";
 import type { BudgetAction, WatchdogAction, WatchdogSensitivity } from "./firewall";
 import type { MemberLive } from "./team";
 // Wird von beiden Seiten importiert – nur Typen, kein Laufzeitcode mit vscode-Abhängigkeit.
@@ -118,6 +119,13 @@ export interface TurnReceipt {
   agents: { id: string; role: string; main: boolean; model?: string; tokens: number; share: number }[];
   totalTokens: number;
   ms: number;
+  cache?: {
+    hitRate: number;
+    cachedTokens: number;
+    inputTokens: number;
+    isMiss: boolean;
+    missReason?: CacheMissReason;
+  };
 }
 
 /** Warnung des Schwarm-Wächters (siehe src/agents/watchdog.ts). */
@@ -276,6 +284,7 @@ export interface EditorContext {
   path: string;
   rel: string;
   languageId: string;
+  version?: number;
   selection?: { startLine: number; endLine: number; text: string };
   problems: { line: number; severity: "error" | "warning"; message: string }[];
 }
@@ -397,6 +406,7 @@ export type HostToChat =
   | { type: "autoFallback"; available: boolean; reserve?: ReserveState; inReserve?: boolean }
   | { type: "budgetHit"; used: number; budget: number; autoStopped?: boolean }
   | { type: "dailyGuard"; usedPct: number; limitPct: number }
+  | { type: "ecoSettings"; compactHintTokens: number; ecoContext: boolean }
   | { type: "supportBanner"; reason: "subagents" | "watchdog" | "replay"; count?: number }
   | { type: "sendPrompt"; text: string; mentions?: Mention[] } // wie vom Nutzer abgeschickt (z. B. „Mit agy beheben“)
   | { type: "sound"; kind: "done" | "approval" }
@@ -468,7 +478,7 @@ export type ChatToHost =
   | { type: "openSponsor" }
   | { type: "openStudio"; focus?: StudioFocus }
   | { type: "runCommand"; command: LevityCommandId }
-  | { type: "handoffPrepare"; question: string; mentions?: Mention[]; extras?: PromptExtras }
+  | { type: "handoffPrepare"; question: string; mentions?: Mention[]; extras?: PromptExtras; chatContext?: string }
   | { type: "handoffUpdate"; id: string; level?: HandoffLevel; toggle?: string; unredact?: string; newChat?: boolean; addFiles?: boolean }
   | { type: "handoffCopy"; id: string }
   | { type: "handoffPaste"; force?: boolean }

@@ -28,6 +28,7 @@ export interface PrepareInput {
   selection?: CollectRequest["selection"];
   openFile?: string;
   mentions?: string[];
+  chatContext?: string;
 }
 
 interface Draft {
@@ -106,7 +107,7 @@ export class HandoffSession {
 
   /** Klick auf "An Gemini": Kontext frisch sammeln und die Vorschau bauen. */
   async prepare(input: PrepareInput, level: HandoffLevel = "normal"): Promise<HandoffPreview> {
-    const req: CollectRequest = { question: input.question, selection: input.selection, openFile: input.openFile, mentions: input.mentions ?? [] };
+    const req: CollectRequest = { question: input.question, selection: input.selection, openFile: input.openFile, mentions: input.mentions ?? [], chatContext: input.chatContext };
     const { parts, skipped } = await this.collect(req);
     const d: Draft = { id: newPackageId(), question: input.question, req, level, excluded: new Set(), unredacted: new Set(), newChat: false, needRound: 0, sources: parts, skipped, built: undefined as unknown as BuiltPackage };
     d.built = this.build(d);

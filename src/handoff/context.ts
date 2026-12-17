@@ -31,6 +31,8 @@ export interface CollectRequest {
   largeFiles?: string[];
   /** Nachforderung: nur diese Dateien (relativ) – sonst nichts außer der Frage. */
   needFiles?: string[];
+  /** Letzte Chat-Nachrichten aus dem laufenden Levity-Chat (für Rückfragen wie „zu 3.“). */
+  chatContext?: string;
 }
 
 export interface Skipped { label: string; reason: string }
@@ -126,6 +128,10 @@ export async function collectSources(req: CollectRequest, deps: ContextDeps): Pr
       addFile(gateFile(root, abs, deps.readText), "need");
     }
     return { parts, skipped };
+  }
+
+  if (req.chatContext?.trim()) {
+    parts.push({ key: "chat:recent", kind: "chat", label: "Recent chat", text: req.chatContext.trim() });
   }
 
   const involved: Gate[] = [];

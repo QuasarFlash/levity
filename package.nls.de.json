@@ -85,5 +85,7 @@
   "cfg.answerBudgetAction": "Was Levity tut, wenn eine einzelne Antwort `levity.answerBudget` (> 0) erreicht.",
   "cfg.answerBudgetAction.autoStop": "Den laufenden Zug automatisch stoppen, sobald das Antwort-Budget erreicht ist (Standard).",
   "cfg.answerBudgetAction.warn": "Nur warnen, ohne den Zug automatisch zu stoppen.",
-  "cfg.dailyQuotaLimit": "Optionales tägliches Selbstlimit in Prozent eines Wochenkontingents (`0` = aus). Ist es erreicht, hält Levity vor dem Senden neuer Eingaben kurz an, damit Sie bewusst fortfahren oder an Gemini übergeben können."
+  "cfg.dailyQuotaLimit": "Optionales tägliches Selbstlimit in Prozent eines Wochenkontingents (`0` = aus). Ist es erreicht, hält Levity vor dem Senden neuer Eingaben kurz an, damit Sie bewusst fortfahren oder an Gemini übergeben können.",
+  "cfg.compactHintTokens": "Empfiehlt `/compact` oder eine neue Sitzung, sobald der Chat-Kontext diese Token-Zahl erreicht (`0` = nur Prozent-Schwelle). Hilft, Prompt-Cache und Kontingentverbrauch bei 1M-Kontextfenstern niedrig zu halten.",
+  "cfg.ecoContext": "Vermeidet das doppelte Mitsenden der aktiven Editor-Datei, wenn sie unverändert bereits in derselben Sitzung geteilt wurde. Ein Klick auf den Datei-Chip hängt sie jederzeit manuell wieder an."
 }

@@ -226,6 +226,7 @@ export class GeminiHandoff {
         selection: useSel ? { abs: ctx!.path, startLine: ctx!.selection!.startLine, endLine: ctx!.selection!.endLine, text: ctx!.selection!.text, lang: ctx!.languageId } : undefined,
         openFile: m.extras?.file && ctx ? ctx.path : undefined,
         mentions: (m.mentions ?? []).map((x) => x.path).filter((p) => typeof p === "string"),
+        chatContext: typeof m.chatContext === "string" && m.chatContext.trim() ? m.chatContext : undefined,
       }),
     );
     this.postPreview(preview);

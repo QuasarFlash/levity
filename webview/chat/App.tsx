@@ -16,6 +16,7 @@ import { ChangesCard } from "./ChangesCard";
 import { QuotaCard } from "./QuotaCard";
 import { BudgetCard, DailyLimitCard, QuotaWaitBar, ReceiptCard, WatchCard } from "./TurnCards";
 import { localDateKey } from "../../src/shared/analytics";
+import { extractRecentChatContext } from "../../src/shared/contextText";
 import { AGE_HELP_URL, eligibilityIssue } from "../../src/shared/eligibility";
 import { checkModelQuota, isQuotaError, resetTime, type QuotaCheck } from "../../src/shared/quota";
 import { Markdown } from "./Markdown";
@@ -169,7 +170,8 @@ export function App() {
       return;
     }
     if (mode === "toGemini") {
-      send({ type: "handoffPrepare", question: hold.text, mentions: hold.mentions, extras: hold.extras });
+      const chatContext = extractRecentChatContext(itemsRef.current) || undefined;
+      send({ type: "handoffPrepare", question: hold.text, mentions: hold.mentions, extras: hold.extras, chatContext });
       return;
     }
     setDailyOverrideDate(localDateKey());
@@ -707,15 +709,21 @@ export function App() {
           </div>
         )}
         <Composer
+          sessionId={state.sessionId}
           busy={state.busy}
           disabled={!state.sessionId}
           configOptions={state.configOptions}
           commands={state.commands}
           context={state.context}
+          lastTurnEndAt={state.lastTurnEndAt}
+          ecoSettings={state.ecoSettings}
           queued={state.queue.length}
           insert={insert}
           onSend={onSend}
-          onHandoff={(h) => send({ type: "handoffPrepare", question: h.text, mentions: h.mentions, extras: h.extras })}
+          onHandoff={(h) => {
+            const chatContext = extractRecentChatContext(itemsRef.current) || undefined;
+            send({ type: "handoffPrepare", question: h.text, mentions: h.mentions, extras: h.extras, chatContext });
+          }}
           editorContext={state.editorContext}
           onFork={() => send({ type: "forkSession" })}
           onStop={() => send({ type: "cancel" })}

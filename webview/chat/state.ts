@@ -53,6 +53,8 @@ export interface ChatState {
   lastTurnError?: boolean; // letzte Antwort endete mit Fehler (1-Klick-Recovery)
   supportBanner?: { reason: "subagents" | "watchdog" | "replay"; count?: number } | null;
   dailyGuard?: { usedPct: number; limitPct: number };
+  lastTurnEndAt?: number;
+  ecoSettings?: { compactHintTokens: number; ecoContext: boolean };
 }
 
 /** Eine abzuschickende Nachricht samt Anhängen (auch für die Warteschlange). */
@@ -157,7 +159,18 @@ function hostReducer(state: ChatState, msg: HostToChat, now: number): ChatState 
       if (msg.usage && (msg.usage.totalTokens || msg.usage.inputTokens || msg.usage.outputTokens)) {
         items = [...items, { kind: "usage", id: nid(), usage: msg.usage, ms: state.turnStartedAt ? now - state.turnStartedAt : undefined }];
       }
-      return { ...state, busy: false, dispatching: false, lastStopReason: msg.stopReason, turnStartedAt: undefined, lastActivityAt: undefined, lastTurnError: msg.stopReason === "error", items, lastUsage: msg.usage ?? state.lastUsage };
+      return {
+        ...state,
+        busy: false,
+        dispatching: false,
+        lastStopReason: msg.stopReason,
+        turnStartedAt: undefined,
+        lastActivityAt: undefined,
+        lastTurnError: msg.stopReason === "error",
+        lastTurnEndAt: msg.stopReason === "error" ? state.lastTurnEndAt : now,
+        items,
+        lastUsage: msg.usage ?? state.lastUsage,
+      };
     }
     case "hint":
       return { ...state, items: [...state.items, { kind: "notice", id: nid(), tone: "info", text: msg.message, hint: true }] };
@@ -247,6 +260,8 @@ function hostReducer(state: ChatState, msg: HostToChat, now: number): ChatState 
       return state; // wird im Composer/App behandelt
     case "dailyGuard":
       return { ...state, dailyGuard: { usedPct: msg.usedPct, limitPct: msg.limitPct } };
+    case "ecoSettings":
+      return { ...state, ecoSettings: { compactHintTokens: msg.compactHintTokens, ecoContext: msg.ecoContext } };
     case "update":
       return applyUpdate({ ...state, lastActivityAt: state.busy ? now : state.lastActivityAt }, msg.update, now);
   }

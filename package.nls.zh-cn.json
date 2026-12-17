@@ -85,5 +85,7 @@
   "cfg.answerBudgetAction": "当单个回答达到 `levity.answerBudget`（> 0）时 Levity 执行的操作。",
   "cfg.answerBudgetAction.autoStop": "达到单次回答预算时自动停止当前轮次（默认）。",
   "cfg.answerBudgetAction.warn": "仅发出警告，不自动停止当前轮次。",
-  "cfg.dailyQuotaLimit": "可选的每日自设上限，按每周配额百分比计（`0` = 关闭）。达到后，Levity 会在发送新提示词前暂停，以便你选择继续或转交给 Gemini。"
+  "cfg.dailyQuotaLimit": "可选的每日自设上限，按每周配额百分比计（`0` = 关闭）。达到后，Levity 会在发送新提示词前暂停，以便你选择继续或转交给 Gemini。",
+  "cfg.compactHintTokens": "当对话上下文达到此 Token 数时建议运行 `/compact` 或新建会话（`0` = 仅按百分比阈值）。有助于在 1M 上下文窗口下降低提示词缓存与配额消耗。",
+  "cfg.ecoContext": "如果当前活动编辑器文件在同一会话中已原样分享且未修改，则避免重复发送。随时点击文件标签即可手动重新附加。"
 }

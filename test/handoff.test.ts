@@ -599,3 +599,20 @@ test("the handoff never starts an agy process and never sends a prompt", async (
     assert.doesNotMatch(text, /session\/prompt|AcpConnection/, f);
   }
 });
+
+test("handoff: recent chat context is included in normal/large, omitted in question, and redacted for secrets", () => {
+  const secret = ["AIza", "SyD9kLmPqR7vXwZ2nBcF4jHtY8uAe3sG5mK"].join("");
+  const sources = [
+    { key: "question", kind: "question" as const, label: "Question", text: "zu 3. erklär mal genauer" },
+    { key: "chat:recent", kind: "chat" as const, label: "Recent chat", text: `Assistant:\n3. Usage Analytics (${secret})` },
+  ];
+  const normal = buildPackage("zu 3. erklär mal genauer", sources, { id: "c1", level: "normal", maxTokens: 15_000 });
+  assert.ok(normal.parts.some((p) => p.kind === "chat"));
+  assert.ok(normal.text.includes("### Recent chat context"));
+  assert.ok(normal.text.includes("3. Usage Analytics"));
+  assert.equal(normal.text.includes(secret), false, "secret in chat context must be redacted");
+  assert.ok(normal.parts.find((p) => p.kind === "chat")!.findings.length >= 1);
+
+  const qOnly = buildPackage("zu 3. erklär mal genauer", sources, { id: "c2", level: "question", maxTokens: 15_000 });
+  assert.equal(qOnly.parts.some((p) => p.kind === "chat"), false);
+});
