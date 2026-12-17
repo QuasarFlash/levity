@@ -581,6 +581,43 @@ test("AnalyticsStore.compact: preserves existing file and invokes onError on tra
   assert.deepEqual(fs.readdirSync(path.dirname(store.filePath)), ["events.jsonl"]);
 });
 
+test("AnalyticsStore.readAll: skips malformed v1 lines with invalid nested elements or optional fields", () => {
+  const dir = mkTmp("lv-analytics-malformed-v1-");
+  const store = new AnalyticsStore(dir);
+  const validTurn = makeTurn({ sessionId: "valid-turn" });
+  const validSaving = makeSaving({ detail: "valid saving", tokensEstimated: 500 });
+
+  assert.equal(store.append(validTurn), true);
+  fs.appendFileSync(
+    store.filePath,
+    [
+      JSON.stringify({ ...validTurn, quotaDeltas: [null] }),
+      JSON.stringify({ ...validTurn, quotaDeltas: [{ group: "Claude", window: "weekly", used: "bad" }] }),
+      JSON.stringify({ ...validTurn, agents: [null] }),
+      JSON.stringify({ ...validTurn, agents: [{ role: "Main", main: "yes", tokens: 100 }] }),
+      JSON.stringify({ ...validTurn, agents: [{ role: "Main", main: true, tokens: 100, model: 123 }] }),
+      JSON.stringify({ ...validTurn, model: 123 }),
+      JSON.stringify({ ...validTurn, workspace: 42 }),
+      JSON.stringify({ ...validTurn, stopReason: { reason: "end" } }),
+      JSON.stringify({ ...validTurn, estimatedUsd: "1.5" }),
+      JSON.stringify({ ...validTurn, tokens: { ...validTurn.tokens, cacheRead: "50" } }),
+      JSON.stringify({ ...validTurn, tokens: { ...validTurn.tokens, thought: null } }),
+      JSON.stringify({ ...validSaving, workspace: 99 }),
+      JSON.stringify({ ...validSaving, detail: false }),
+      JSON.stringify({ ...validSaving, tokensEstimated: "500" }),
+    ].join("\n") + "\n",
+    "utf8",
+  );
+  assert.equal(store.append(validSaving), true);
+
+  const events = store.readAll();
+  assert.deepEqual(events, [validTurn, validSaving]);
+  const summary = aggregateAnalytics(events, "all");
+  assert.equal(summary.turnCount, 1);
+  assert.equal(summary.savings.total, 1);
+  assert.doesNotThrow(() => exportCsv(events));
+});
+
 test("architecture: zero vscode imports in both modules and zero node imports in src/shared/analytics.ts", () => {
   const root = path.resolve(import.meta.dirname, "..");
   const sharedSrc = fs.readFileSync(path.join(root, "src", "shared", "analytics.ts"), "utf8");

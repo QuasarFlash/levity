@@ -32,7 +32,7 @@ type ChartMetric = "quota" | "tokens";
 
 function formatCompactTokens(n: number | undefined, locale: string): string {
   if (typeof n !== "number" || !Number.isFinite(n) || n <= 0) return "0";
-  if (n >= 1_000_000) {
+  if (n >= 999_500) {
     const val = n >= 100_000_000 ? Math.round(n / 1_000_000).toString() : (n / 1_000_000).toFixed(1).replace(/\.0$/, "");
     return `${val}M`;
   }

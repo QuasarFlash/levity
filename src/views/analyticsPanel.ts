@@ -24,7 +24,7 @@ function isAnalyticsRange(value: unknown): value is AnalyticsRange {
 function sanitizeSettingsQuery(raw: unknown): string {
   if (typeof raw !== "string") return "levity.watchdog";
   const trimmed = raw.trim();
-  return /^levity(\.[a-zA-Z0-9_.-]+)?$/.test(trimmed) ? trimmed : "levity.watchdog";
+  return /^levity(\.[a-zA-Z0-9_-]+)*$/.test(trimmed) ? trimmed : "levity.watchdog";
 }
 
 export class AnalyticsPanel {
@@ -151,7 +151,7 @@ export class AnalyticsPanel {
       ok,
     );
     if (answer !== ok) return;
-    this.deps.store.clear();
+    if (!this.deps.store.clear()) return;
     this.deps.onCleared();
     this.pushData();
   }

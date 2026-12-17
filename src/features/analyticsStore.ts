@@ -28,6 +28,37 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+function isOptionalString(value: unknown): value is string | undefined {
+  return value === undefined || typeof value === "string";
+}
+
+function isOptionalFiniteNumber(value: unknown): value is number | undefined {
+  return value === undefined || isFiniteNumber(value);
+}
+
+function isValidQuotaDelta(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    typeof value.group === "string" &&
+    typeof value.window === "string" &&
+    isFiniteNumber(value.used)
+  );
+}
+
+function isValidAgentEntry(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    typeof value.role === "string" &&
+    typeof value.main === "boolean" &&
+    isFiniteNumber(value.tokens) &&
+    isOptionalString(value.model)
+  );
+}
+
 function parseAnalyticsLine(line: string): AnalyticsEvent | undefined {
   const trimmed = line.trim();
   if (!trimmed) return undefined;
@@ -43,14 +74,21 @@ function parseAnalyticsLine(line: string): AnalyticsEvent | undefined {
     if (
       typeof parsed.sessionId !== "string" ||
       (parsed.source !== "plan" && parsed.source !== "reserve") ||
-      typeof parsed.durationMs !== "number" ||
-      !Number.isFinite(parsed.durationMs) ||
+      !isFiniteNumber(parsed.durationMs) ||
+      !isOptionalString(parsed.workspace) ||
+      !isOptionalString(parsed.model) ||
+      !isOptionalString(parsed.stopReason) ||
+      !isOptionalFiniteNumber(parsed.estimatedUsd) ||
       !isRecord(parsed.tokens) ||
-      typeof parsed.tokens.input !== "number" ||
-      typeof parsed.tokens.output !== "number" ||
-      typeof parsed.tokens.total !== "number" ||
+      !isFiniteNumber(parsed.tokens.input) ||
+      !isFiniteNumber(parsed.tokens.output) ||
+      !isFiniteNumber(parsed.tokens.total) ||
+      !isFiniteNumber(parsed.tokens.cacheRead) ||
+      !isFiniteNumber(parsed.tokens.thought) ||
       !Array.isArray(parsed.quotaDeltas) ||
-      !Array.isArray(parsed.agents)
+      !parsed.quotaDeltas.every(isValidQuotaDelta) ||
+      !Array.isArray(parsed.agents) ||
+      !parsed.agents.every(isValidAgentEntry)
     ) {
       return undefined;
     }
@@ -58,7 +96,13 @@ function parseAnalyticsLine(line: string): AnalyticsEvent | undefined {
   }
 
   if (parsed.type === "saving") {
-    if (typeof parsed.kind !== "string" || !VALID_SAVINGS_KINDS.has(parsed.kind as SavingsKind)) {
+    if (
+      typeof parsed.kind !== "string" ||
+      !VALID_SAVINGS_KINDS.has(parsed.kind as SavingsKind) ||
+      !isOptionalString(parsed.workspace) ||
+      !isOptionalString(parsed.detail) ||
+      !isOptionalFiniteNumber(parsed.tokensEstimated)
+    ) {
       return undefined;
     }
     return parsed as unknown as AnalyticsEvent;
