@@ -17,6 +17,8 @@ tsconfig.json
 **/*.map
 assets/**
 .tour/**
+.worktrees/**
+.superpowers/**
 # Aus media/ nur die Symbole und Walkthrough-Texte ausliefern (keine großen Screenshots/GIFs)
 media/**
 !media/icon.png

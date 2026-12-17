@@ -9,3 +9,5 @@ probe-output/
 Screenshot *.png
 # Werbevideos (groß, nicht ins Repo)
 promo/
+.worktrees/
+.superpowers/
