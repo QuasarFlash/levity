@@ -3,6 +3,7 @@ import type { AnalyticsRange, AnalyticsSummary } from "./analytics";
 import type { CacheMissReason } from "./cacheHealth";
 import type { BudgetAction, WatchdogAction, WatchdogSensitivity } from "./firewall";
 import type { MemberLive } from "./team";
+import type { FallbackSetting } from "./fallback";
 // Wird von beiden Seiten importiert – nur Typen, kein Laufzeitcode mit vscode-Abhängigkeit.
 
 // ---------- ACP-Datentypen (so, wie agy 1.5.x sie sendet; siehe docs/acp-capabilities.md) ----------
@@ -675,6 +676,8 @@ export interface SidebarState {
   locale: string;
   tools?: ToolsState;
   studio?: StudioSummary;
+  /** levity.quotaFallback / levity.fallbackModel – in der Seitenleiste einstellbar. */
+  fallback?: { mode: FallbackSetting; preferred?: string };
 }
 
 export type HostToSidebar =
@@ -700,6 +703,8 @@ export type SidebarToHost =
   | { type: "loginTerminal" }
   | { type: "logout"; switchAccount?: boolean }
   | { type: "reserve"; action: "setup" | "remove" }
+  /** Ausweichen bei leerem Kontingent einstellen; preferred "" = automatisch. */
+  | { type: "setFallback"; mode?: FallbackSetting; preferred?: string }
   | { type: "openUrl"; url: string }
   | { type: "cancelSetupJob" }
   | { type: "installTerminal" }

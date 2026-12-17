@@ -7,8 +7,8 @@ import os from "node:os";
 import path from "node:path";
 import { AcpConnection } from "../src/agy/acpConnection";
 import { QuotaFallback, type Attempt, type FallbackHint, type FallbackTarget } from "../src/features/quotaFallback";
-import { CONTINUE_PROMPT, QUOTA_LOCK_MS, QuotaLocks, RESERVE_POT, TurnActivity, fallbackSetting, route, type FallbackSetting } from "../src/shared/fallback";
-import { resetTime } from "../src/shared/quota";
+import { CONTINUE_PROMPT, QUOTA_LOCK_MS, QuotaLocks, RESERVE_POT, TurnActivity, fallbackPreview, fallbackSetting, route, type FallbackSetting } from "../src/shared/fallback";
+import { groupModelNames, isQuotaError, resetTime } from "../src/shared/quota";
 import type { ConfigOption, UsageGroup } from "../src/shared/protocol";
 
 const tmpDirs: string[] = [];
@@ -145,6 +145,46 @@ test("TurnActivity: error-only text vs. real work", () => {
   a.reset();
   a.observe({ sessionUpdate: "tool_call" });
   assert.equal(a.started, true);
+});
+
+test("TurnActivity: agy's quota notice (\"⚠ Individual quota reached\") counts as quota error", () => {
+  const notice = "\n⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 78h6m38s.\n";
+  const a = new TurnActivity();
+  // allein: Fehler, nichts gearbeitet → dieselbe Nachricht darf auf einem anderen Modell neu gesendet werden
+  a.observe({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: notice } });
+  assert.match(String(a.errorText), /^Individual quota reached/);
+  assert.ok(isQuotaError(a.errorText));
+  assert.equal(a.started, false);
+  // nach geleisteter Arbeit angehängt: Fehler, aber schon begonnen → fortsetzen statt wiederholen
+  a.reset();
+  a.observe({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "I looked at cart.ts and started the fix." } });
+  a.observe({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: notice } });
+  assert.match(String(a.errorText), /Individual quota reached/);
+  assert.equal(a.started, true);
+  // eine Antwort, die nur über Kontingente spricht, ist kein Fehler
+  for (const text of ["⚠ Note: check your quota settings before deploying.", "The API returned 429 earlier.\nAll good now.", "⚠ Individual quota reached.\nBut here is the rest of my answer."]) {
+    a.reset();
+    a.observe({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } });
+    assert.equal(a.errorText, undefined, text);
+    assert.equal(a.started, true, text);
+  }
+});
+
+test("fallbackPreview: what the sidebar shows matches route()", () => {
+  // nichts leer → keine Zeile
+  assert.deepEqual(fallbackPreview({ groups: usage(0.5, 0.5), ...base }), []);
+  // Gemini leer, auto → erstes Modell der anderen Gruppe (Reihenfolge wie bei agy)
+  assert.deepEqual(fallbackPreview({ groups: usage(0, 0.5), ...base }), [{ group: "Gemini Models", to: { kind: "model", name: "Claude Sonnet 5.5" } }]);
+  // bevorzugtes Modell gewinnt
+  assert.deepEqual(fallbackPreview({ groups: usage(0, 0.5), ...base, preferred: "Claude Opus 5.5" })[0].to, { kind: "model", name: "Claude Opus 5.5" });
+  // sameModel + Reserve bereit → Reserve; ohne Reserve → anderes Modell
+  assert.deepEqual(fallbackPreview({ groups: usage(0, 0.5), setting: "sameModel", reserveReady: true })[0].to, { kind: "reserve" });
+  assert.deepEqual(fallbackPreview({ groups: usage(0, 0.5), setting: "sameModel", reserveReady: false })[0].to, { kind: "model", name: "Claude Sonnet 5.5" });
+  // aus → nichts; alles leer → Reserve oder nichts
+  assert.deepEqual(fallbackPreview({ groups: usage(0, 0.5), setting: "off", reserveReady: true })[0].to, { kind: "none" });
+  assert.deepEqual(fallbackPreview({ groups: usage(0, 0), ...base, reserveReady: true }).map((p) => p.to.kind), ["reserve", "reserve"]);
+  assert.deepEqual(fallbackPreview({ groups: usage(0, 0), ...base }).map((p) => p.to.kind), ["none", "none"]);
+  assert.deepEqual(groupModelNames(usage(1, 1)[1]), ["Claude Sonnet 5.5", "Claude Opus 5.5"]);
 });
 
 // ---------- Abläufe gegen das simulierte agy ----------
@@ -295,6 +335,20 @@ test("flow: quota error sent as answer text (agy executor error) is recognised a
   const a = await h.send("hi");
   assert.equal(a.errorText, undefined);
   assert.deepEqual(h.prompts().map((p) => [p.model, p.text]), [["gemini-4-neon", "hi"], ["claude-sonnet-5-5", "hi"]]);
+});
+
+test("flow: agy's quota notice as answer text (agy 1.5.x over ACP) → switch and resend the same message", async () => {
+  const h = await harness({ usage: usage(0.6, 0.6), control: { empty: ["gemini"], errorStyle: "notice" } });
+  const a = await h.send("hi");
+  assert.equal(a.errorText, undefined);
+  assert.deepEqual(h.prompts().map((p) => [p.model, p.text]), [["gemini-4-neon", "hi"], ["claude-sonnet-5-5", "hi"]]);
+  assert.equal(h.hints[0]?.kind, "switch");
+});
+
+test("flow: quota notice after work already done → continue on the other model instead of repeating", async () => {
+  const h = await harness({ usage: usage(0.6, 0.6), control: { empty: ["gemini"], errorStyle: "notice", workBeforeError: true } });
+  await h.send("refactor the module");
+  assert.deepEqual(h.prompts().map((p) => [p.model, p.text]), [["gemini-4-neon", "refactor the module"], ["claude-sonnet-5-5", CONTINUE_PROMPT]]);
 });
 
 test("flow: all pots empty → each pot tried at most once, then the ORIGINAL error, no endless loop", async () => {

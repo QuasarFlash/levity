@@ -138,6 +138,7 @@ test("initialSidebarUi: defaults toolsOpen to false and migrates v4/v3 state cle
     sessionsOpen: true,
     toolsOpen: false,
     showAll: false,
+    fallbackOpen: false,
     scope: "workspace",
     query: "",
   });

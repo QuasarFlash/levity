@@ -795,7 +795,6 @@
   "Prompt cache is about to expire (~{0} left).": "Prompt-Cache läuft bald ab (noch ~{0}).",
   "Idle over 5 minutes – the next turn will likely rebuild the prompt cache. Consider /compact on long chats.": "Über 5 Minuten Pause – der nächste Zug baut den Prompt-Cache wahrscheinlich neu auf. Bei langen Chats lohnt sich /compact.",
   "Cache cold": "Cache kalt",
-  "Cache": "Cache",
   "Prompt Cache Health & Diagnostics": "Prompt-Cache-Gesundheit & Diagnose",
   "No input/cache token telemetry recorded in this range yet.": "In diesem Zeitraum wurden noch keine Eingabe-/Cache-Token-Daten erfasst.",
   "Cached input": "Eingabe aus Cache",
@@ -818,5 +817,16 @@
   "No agents match this filter.": "Keine Agenten passen zu diesem Filter.",
   "Show all": "Alle anzeigen",
   "Wave {0}": "Welle {0}",
-  "{0} parallel": "{0} parallel"
+  "{0} parallel": "{0} parallel",
+  "Other model": "Anderes Modell",
+  "Stay on Gemini": "Bei Gemini bleiben",
+  "nothing free": "nichts frei",
+  "used up": "aufgebraucht",
+  "When a quota runs out": "Wenn ein Kontingent leer ist",
+  "Prefer": "Bevorzugt",
+  "Automatic (first model with quota)": "Automatisch (erstes Modell mit Kontingent)",
+  "Continue on a model of your plan that still has quota – no extra cost. The Gemini reserve is used only when your whole plan is used up.": "Mit einem Modell Ihres Abos weitermachen, das noch Kontingent hat – ohne Zusatzkosten. Die Gemini-Reserve springt erst ein, wenn Ihr ganzes Abo aufgebraucht ist.",
+  "Gemini stays Gemini: continue in the Gemini reserve with your own API key (billed to your Google Cloud project). Without a reserve, like \"Other model\".": "Gemini bleibt Gemini: in der Gemini-Reserve mit Ihrem eigenen API-Schlüssel weitermachen (Abrechnung über Ihr Google-Cloud-Projekt). Ohne Reserve wie „Anderes Modell“.",
+  "Don't switch. Before sending, Levity asks what to do when the model's quota is used up.": "Nicht wechseln. Vor dem Senden fragt Levity, was passieren soll, wenn das Kontingent des Modells aufgebraucht ist.",
+  "Used when your plan's quota is used up – see \"When a quota runs out\". Billed to your own Google Cloud project; set a spending limit in AI Studio.": "Wird genutzt, wenn das Kontingent Ihres Abos aufgebraucht ist – siehe „Wenn ein Kontingent leer ist“. Abrechnung über Ihr eigenes Google-Cloud-Projekt; legen Sie in AI Studio ein Ausgabenlimit fest."
 }

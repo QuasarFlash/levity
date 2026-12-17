@@ -7,7 +7,7 @@
 //  - Schlüssel mit "bad" im Text lehnt "Google" beim ersten Prompt ab (Fehlertext wie agy 1.5.27).
 //  - FAKE_AGY_LEAK=1: schreibt den Schlüssel nach stderr (prüft das Schwärzen in Logs).
 //  - Steuerdatei FAKE_AGY_CONTROL (JSON, wird bei jedem Prompt neu gelesen):
-//      { empty: ["gemini"|"claude"|"api"], errorStyle: "rpc"|"text", workBeforeError: bool, delayMs: number,
+//      { empty: ["gemini"|"claude"|"api"], errorStyle: "rpc"|"text"|"notice", workBeforeError: bool, delayMs: number,
 //        exitOnPrompt: bool (API-Prozess stirbt beim Prompt) }
 //  - Protokoll aller Prompts und Optionswechsel: FAKE_AGY_LOG (eine JSON-Zeile je Ereignis)
 // Aufruf: node fake-agy.mjs acp   |   node fake-agy.mjs conversations clean --yes <id>
@@ -160,6 +160,11 @@ async function handle(m) {
           update(p.sessionId, { sessionUpdate: "tool_call", toolCallId: randomUUID(), kind: "edit", title: "Edit file", status: "completed" });
         }
         const msg = "RESOURCE_EXHAUSTED (429): You have exhausted your capacity on this model.";
+        if (c.errorStyle === "notice") {
+          // So meldet agy 1.5.x ein leeres Kontingent über ACP: als letzte Antwortzeile, ohne JSON-RPC-Fehler
+          update(p.sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "\n⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 78h6m38s.\n" } });
+          return ok({ stopReason: "end_turn" });
+        }
         if (c.errorStyle === "text") {
           update(p.sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `\n⚠ agent executor error: generating and executing: Error 429, Message: ${msg}` } });
           return ok({ stopReason: "end_turn" });

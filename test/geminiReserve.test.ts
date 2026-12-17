@@ -414,6 +414,22 @@ test("reserve flow: Claude wish, whole plan empty (error only, usage lags) → p
   assert.equal(h.fallback.wish(h.target)?.model, "claude-opus-5-5", "the wish stays Claude");
 });
 
+test("reserve flow: agy's quota notice (\"⚠ Individual quota reached\") with sameModel → straight into the reserve, same message", async () => {
+  const h = await harness({ setting: "sameModel", usage: usage(0.6, 0.6), control: { empty: ["gemini"], errorStyle: "notice" } });
+  const a = await h.send("hi");
+  assert.equal(a.errorText, undefined);
+  assert.deepEqual(h.prompts().map((p) => [p.api, p.model, p.text]), [[false, "gemini-4-neon", "hi"], [true, "gemini-4-neon", "hi"]]);
+  assert.equal(h.hints.at(-1)!.kind, "reserve");
+});
+
+test("reserve flow: quota notices from both plan pots (auto) → Claude once, then the reserve", async () => {
+  const h = await harness({ usage: usage(0.6, 0.6), control: { empty: ["gemini", "claude"], errorStyle: "notice" } });
+  const a = await h.send("hi");
+  assert.equal(a.errorText, undefined);
+  assert.deepEqual(h.prompts().map((p) => [p.api, p.model]), [[false, "gemini-4-neon"], [false, "claude-sonnet-5-5"], [true, "gemini-4-neon"]]);
+  assert.equal(h.hints.at(-1)!.kind, "reserve");
+});
+
 test("reserve flow: every pot empty incl. the reserve → each tried once, original error, chat back in the plan", async () => {
   const h = await harness({ usage: usage(0.6, 0.6), control: { empty: ["gemini", "claude", "api"] } });
   const a = await h.send("hi");

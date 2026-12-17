@@ -12,6 +12,12 @@ function groupModels(g: UsageGroup): string[] {
   return m ? m[1].split(",").map((s) => s.trim().toLowerCase()).filter(Boolean) : [];
 }
 
+/** Modellnamen einer Gruppe in agys Schreibweise ("Claude Sonnet 5.5"), für Auswahllisten. */
+export function groupModelNames(g: UsageGroup): string[] {
+  const m = /Models within this group:\s*(.+)$/i.exec(g.description ?? "");
+  return m ? m[1].split(",").map((s) => s.trim()).filter(Boolean) : [];
+}
+
 export function groupForModel(modelName: string | undefined, groups: UsageGroup[] | undefined): UsageGroup | undefined {
   if (!modelName || !groups) return undefined;
   const base = baseModelName(modelName);

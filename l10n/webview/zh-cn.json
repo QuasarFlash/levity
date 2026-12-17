@@ -795,7 +795,6 @@
   "Prompt cache is about to expire (~{0} left).": "提示词缓存即将过期（约剩 {0}）。",
   "Idle over 5 minutes – the next turn will likely rebuild the prompt cache. Consider /compact on long chats.": "空闲已超过 5 分钟——下一轮可能需要重建提示词缓存。长对话建议先执行 /compact。",
   "Cache cold": "缓存已冷",
-  "Cache": "缓存",
   "Prompt Cache Health & Diagnostics": "提示词缓存健康度与诊断",
   "No input/cache token telemetry recorded in this range yet.": "此时间范围内尚未记录输入/缓存 Token 数据。",
   "Cached input": "缓存命中输入",
@@ -818,5 +817,16 @@
   "No agents match this filter.": "没有符合筛选条件的代理。",
   "Show all": "显示全部",
   "Wave {0}": "第 {0} 批",
-  "{0} parallel": "{0} 并行"
+  "{0} parallel": "{0} 并行",
+  "Other model": "其他模型",
+  "Stay on Gemini": "继续使用 Gemini",
+  "nothing free": "无可用配额",
+  "used up": "已用完",
+  "When a quota runs out": "配额用完时",
+  "Prefer": "首选",
+  "Automatic (first model with quota)": "自动（第一个有配额的模型）",
+  "Continue on a model of your plan that still has quota – no extra cost. The Gemini reserve is used only when your whole plan is used up.": "改用你的套餐中仍有配额的模型继续，无额外费用。只有整个套餐都用完时才会使用 Gemini 备用。",
+  "Gemini stays Gemini: continue in the Gemini reserve with your own API key (billed to your Google Cloud project). Without a reserve, like \"Other model\".": "Gemini 保持为 Gemini：使用你自己的 API 密钥在 Gemini 备用中继续（费用计入你的 Google Cloud 项目）。没有备用时，与“其他模型”相同。",
+  "Don't switch. Before sending, Levity asks what to do when the model's quota is used up.": "不切换。发送前，若模型配额已用完，Levity 会询问如何处理。",
+  "Used when your plan's quota is used up – see \"When a quota runs out\". Billed to your own Google Cloud project; set a spending limit in AI Studio.": "当你的套餐配额用完时使用——参见“配额用完时”。费用计入你自己的 Google Cloud 项目；请在 AI Studio 中设置支出上限。"
 }

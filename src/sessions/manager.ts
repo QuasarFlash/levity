@@ -44,7 +44,7 @@ import { AnalyticsStore } from "../features/analyticsStore";
 import { estimateReserveUsd, localDateKey, type AnalyticsEvent } from "../shared/analytics";
 import { computeTurnCache, DEFAULT_COMPACT_HINT_TOKENS, isCompactCommand } from "../shared/cacheHealth";
 import { dailyWeeklyQuotaUsedPct, normalizeBudgetAction, normalizeWatchdogAction, normalizeWatchdogSensitivity, shouldAutoStopBudget, shouldAutoStopWatchdog, watchdogThresholds } from "../shared/firewall";
-import { CONTINUE_PROMPT, fallbackSetting } from "../shared/fallback";
+import { CONTINUE_PROMPT, fallbackSetting, type FallbackSetting } from "../shared/fallback";
 
 const modelOptOf = (opts: ConfigOption[]) => opts.find((o) => o.id === "model" || o.category === "model");
 import { Watchdog } from "../agents/watchdog";
@@ -1613,7 +1613,21 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
       loading: this.loading, locale: uiLanguage(),
       tools: this.toolsService.tools,
       studio: this.studioSummary(),
+      fallback: { mode: this.fallbackMode(), preferred: vscode.workspace.getConfiguration("levity").get<string>("fallbackModel") || undefined },
     };
+  }
+
+  /** Seitenleiste: Ausweich-Einstellungen ändern. Geschrieben wird dort, wo der Wert schon gilt (Arbeitsbereich vor Benutzer). */
+  async setFallback(mode?: FallbackSetting, preferred?: string): Promise<void> {
+    const cfg = vscode.workspace.getConfiguration("levity");
+    const write = async (key: string, value: unknown) => {
+      const i = cfg.inspect(key);
+      const target = i?.workspaceFolderValue !== undefined ? vscode.ConfigurationTarget.WorkspaceFolder
+        : i?.workspaceValue !== undefined ? vscode.ConfigurationTarget.Workspace : vscode.ConfigurationTarget.Global;
+      await cfg.update(key, value, target);
+    };
+    if (mode !== undefined) await write("quotaFallback", fallbackSetting(mode));
+    if (preferred !== undefined) await write("fallbackModel", preferred.trim() || undefined);
   }
 
   /** Für die Statusleiste: aktuelle Kontingentdaten. */

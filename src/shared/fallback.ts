@@ -4,7 +4,7 @@
 // Nur so kehrt der Chat von selbst zurück, sobald das Kontingent des Wunschmodells wieder frei ist.
 // Fehlen Daten (kein Kontingent bekannt, Modell keiner Gruppe zuzuordnen), wird nicht gewechselt.
 import type { ConfigOption, UsageGroup } from "./protocol";
-import { groupForModel, isExhausted } from "./quota";
+import { groupForModel, groupModelNames, isExhausted } from "./quota";
 
 /** Einstellung levity.quotaFallback */
 export type FallbackSetting = "auto" | "sameModel" | "off";
@@ -78,6 +78,33 @@ export function route(input: RouteInput): Route {
   return { kind: "blocked", group: wishGroup.name };
 }
 
+// ---------- Vorschau für die Seitenleiste ----------
+
+export type FallbackPreviewTarget = { kind: "model"; name: string } | { kind: "reserve" } | { kind: "none" };
+
+/**
+ * Was passiert gerade mit Nachrichten an eine leere Gruppe? Dieselben Regeln wie route(), nur ohne
+ * Sitzung: die Modellliste kommt aus den Gruppenbeschreibungen von `agy usage` (gleiche Reihenfolge).
+ * Nur leere Gruppen erscheinen; ist nichts leer, ist die Liste leer.
+ */
+export function fallbackPreview(input: {
+  groups: UsageGroup[] | undefined; setting: FallbackSetting; preferred?: string; reserveReady: boolean;
+}): Array<{ group: string; to: FallbackPreviewTarget }> {
+  const groups = input.groups ?? [];
+  const out: Array<{ group: string; to: FallbackPreviewTarget }> = [];
+  for (const g of groups) {
+    if (!isExhausted(g)) continue;
+    const models = groupModelNames(g);
+    const fakeWish = models[0] ?? g.name;
+    const options = groups.flatMap((x) => groupModelNames(x)).map((name) => ({ value: name, name }));
+    if (!options.some((o) => o.value === fakeWish)) options.unshift({ value: fakeWish, name: fakeWish });
+    const model: ConfigOption = { id: "model", name: "Model", type: "select", currentValue: fakeWish, options };
+    const r = route({ model, wish: fakeWish, groups, setting: input.setting, preferred: input.preferred, reserveReady: input.reserveReady });
+    out.push({ group: g.name, to: r.kind === "plan" && r.switched ? { kind: "model", name: r.model } : r.kind === "reserve" ? { kind: "reserve" } : { kind: "none" } });
+  }
+  return out;
+}
+
 // ---------- Sperre nach Kontingentfehlern ----------
 
 /** `agy usage` kann einem Fehler hinterherhinken: so lange gilt eine Gruppe nach einem Fehler als leer. */
@@ -108,6 +135,13 @@ export class QuotaLocks {
 
 /** agy meldet Modellfehler teils als Chattext („⚠ agent executor error: … Error 429 …“) statt als JSON-RPC-Fehler. */
 const ERROR_TEXT = /^\s*⚠?\s*agent executor error\b/i;
+/**
+ * Leeres Kontingent meldet agy (1.5.x) über ACP als letzte Antwortzeile mit stopReason end_turn, z. B.
+ * „⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 78h6m38s.“
+ * – allein oder angehängt, wenn das Kontingent mitten in der Arbeit ausgeht. Nur eine ⚠-Schlusszeile mit
+ * eindeutigem Wortlaut zählt, damit eine Antwort, die bloß über Kontingente spricht, kein Fehler wird.
+ */
+const QUOTA_NOTICE = /(?:^|\n)[ \t]*⚠[ \t]*([^\n]*(?:quota (?:reached|exceeded|exhausted)|RESOURCE_EXHAUSTED|\b429\b|rate limit(?:ed| reached| exceeded)?)[^\n]*)\s*$/i;
 
 export class TurnActivity {
   private text = "";
@@ -123,18 +157,22 @@ export class TurnActivity {
     }
   }
 
-  /** Fehlertext, den agy als Antwort geschickt hat (nur wenn die Antwort sonst nichts enthält). */
+  /**
+   * Fehlertext, den agy als Antwort geschickt hat: eine reine Fehlerantwort („agent executor error“)
+   * oder eine Kontingent-Meldung als letzte Zeile (auch nach schon geleisteter Arbeit).
+   */
   get errorText(): string | undefined {
     const t = this.text.trim();
-    if (!ERROR_TEXT.test(t)) return undefined;
-    return t;
+    if (ERROR_TEXT.test(t)) return t;
+    return QUOTA_NOTICE.exec(t)?.[1].trim();
   }
 
   /** Hat agy schon geschrieben oder Werkzeuge benutzt? Dann darf der Prompt nicht wiederholt werden. */
   get started(): boolean {
     if (this.tools) return true;
     const t = this.text.trim();
-    return !!t && !ERROR_TEXT.test(t);
+    if (!t || ERROR_TEXT.test(t)) return false;
+    return !!t.replace(QUOTA_NOTICE, "").trim();
   }
 }
 

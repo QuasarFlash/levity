@@ -170,6 +170,44 @@ body { background: transparent; }
 .sb-q-analytics-bar:hover > .lv-icon:last-child { transform: translateX(2px); opacity: 1; }
 .sb-q-analytics-bar:focus-visible { outline: 1px solid var(--lv-accent); outline-offset: -1px; }
 
+/* Ausweichen bei leerem Kontingent: zugeklappt eine Zeile mit der Wirkung, aufgeklappt Modus, Modell, Reserve */
+.sb-fb { border-top: 1px solid var(--sb-divider); }
+.sb-fb-head {
+  display: flex; align-items: center; gap: 6px; width: 100%; padding: 6px 9px;
+  border: none; background: none; color: var(--lv-fg); font: inherit; font-size: 11.5px; cursor: pointer; text-align: left;
+}
+.sb-fb-head:hover { background: var(--vscode-list-hoverBackground); }
+.sb-fb-head:focus-visible { outline: 1px solid var(--lv-accent); outline-offset: -1px; }
+.sb-fb-head > .lv-icon:first-child { color: var(--lv-muted); flex: none; }
+.sb-fb-title { flex: none; }
+.sb-fb-sum { flex: 1; min-width: 0; text-align: right; color: var(--lv-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sb-fb-head .sb-chev { flex: none; }
+.sb-fb.active .sb-fb-head > .lv-icon:first-child, .sb-fb.active .sb-fb-sum { color: var(--lv-brand); }
+.sb-fb.blocked .sb-fb-head > .lv-icon:first-child, .sb-fb.blocked .sb-fb-sum { color: var(--vscode-editorWarning-foreground, var(--lv-warn)); }
+.sb-fb-body { display: flex; flex-direction: column; gap: 7px; padding: 2px 9px 9px; animation: lv-fade-in .14s ease-out; }
+.sb-seg { display: flex; border: 1px solid var(--lv-border); border-radius: 6px; overflow: hidden; }
+.sb-seg button {
+  flex: 1 1 auto; min-width: 0; padding: 4px 7px; border: none; border-left: 1px solid var(--lv-border);
+  background: none; color: var(--lv-muted); font: inherit; font-size: 11.5px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.sb-seg button:first-child { border-left: none; }
+.sb-seg button:hover { color: var(--lv-fg); background: var(--vscode-list-hoverBackground); }
+.sb-seg button.on { color: var(--vscode-button-foreground); background: var(--vscode-button-background); }
+.sb-seg button:focus-visible { outline: 1px solid var(--lv-accent); outline-offset: -1px; }
+.sb-fb-help { margin: 0; font-size: 11px; line-height: 1.4; color: var(--lv-muted); }
+.sb-fb-row { display: flex; align-items: center; gap: 6px; font-size: 11.5px; }
+.sb-fb-row > span { flex: none; color: var(--lv-muted); }
+.sb-fb-row select {
+  flex: 1; min-width: 0; padding: 2px 4px; font: inherit; font-size: 11.5px;
+  color: var(--vscode-dropdown-foreground, var(--lv-fg)); background: var(--vscode-dropdown-background, transparent);
+  border: 1px solid var(--vscode-dropdown-border, var(--lv-border)); border-radius: 4px;
+}
+.sb-fb-now { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--lv-brand); }
+.sb-fb-now.blocked { color: var(--vscode-editorWarning-foreground, var(--lv-warn)); }
+.sb-fb-now > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sb-fb-body .sb-remote { margin-top: 0; }
+.sb-fb-body .sb-who-sub { white-space: normal; overflow: visible; }
+
 .sb-q-drawer {
   padding: 7px 9px 9px;
   border-top: 1px solid var(--sb-divider);

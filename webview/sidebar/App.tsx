@@ -9,6 +9,8 @@ import logo from "../shared/logo.png?inline";
 import { Splash } from "./Splash";
 import { COMPACT_BUCKET_LIMIT, prepareQuotaGroups, selectCompactBuckets, visibleQuotaGroups, type QuotaBucketView } from "../../src/shared/sidebarQuota";
 import { AGE_HELP_URL } from "../../src/shared/eligibility";
+import { fallbackPreview, type FallbackSetting } from "../../src/shared/fallback";
+import { groupModelNames } from "../../src/shared/quota";
 import { REMOTE_CONTROL_URL } from "../../src/shared/links";
 import { initialSidebarUi, SIDEBAR_UI_VERSION, type SidebarUiState } from "../../src/shared/sidebarUi";
 
@@ -78,7 +80,8 @@ export function App() {
 
       {ready
         ? <Quota state={state} open={!!ui.accountOpen} onToggle={() => setUi({ ...ui, accountOpen: !ui.accountOpen })}
-            expanded={!!ui.quotasExpanded} onToggleExpanded={() => setUi({ ...ui, quotasExpanded: !ui.quotasExpanded })} />
+            expanded={!!ui.quotasExpanded} onToggleExpanded={() => setUi({ ...ui, quotasExpanded: !ui.quotasExpanded })}
+            fallbackOpen={!!ui.fallbackOpen} onToggleFallback={() => setUi({ ...ui, fallbackOpen: !ui.fallbackOpen })} />
         : state.agy.checking
           ? <div className="sb-checking lv-muted"><span className="lv-dot run" /> {t("Loading…")}</div>
           : <div className="sb-setup-wrap"><Account state={state} /></div>}
@@ -128,8 +131,9 @@ export function App() {
 const bucketLabel = (b: UsageBucket) => (b.window === "5h" ? t("5 hours") : b.window === "weekly" ? t("Weekly") : b.name);
 
 /** Konto- & Kontingent-Karte: % übrig, voller Balken mit Zeit-Marker, Reset & Prognose beide sichtbar. */
-function Quota({ state, open, onToggle, expanded, onToggleExpanded }: {
+function Quota({ state, open, onToggle, expanded, onToggleExpanded, fallbackOpen, onToggleFallback }: {
   state: SidebarState; open: boolean; onToggle: () => void; expanded: boolean; onToggleExpanded: () => void;
+  fallbackOpen: boolean; onToggleFallback: () => void;
 }) {
   // levity.sidebar.hiddenQuotaGroups: einzelne Kontingent-Gruppen (z. B. "claude") ausblenden
   const groups = useMemo(() => prepareQuotaGroups(visibleQuotaGroups(state.usage, state.hiddenQuotaGroups)), [state.usage, state.hiddenQuotaGroups]);
@@ -194,12 +198,74 @@ function Quota({ state, open, onToggle, expanded, onToggleExpanded }: {
         </div>
       )}
 
+      {!problem && <Fallback state={state} open={fallbackOpen} onToggle={onToggleFallback} />}
+
       <button type="button" className="sb-q-analytics-bar" onClick={() => send({ type: "openAnalytics" })}>
         <Icon name="chart" size={12} />
         <span className="sb-q-analytics-label">{t("Usage analytics & firewall")}</span>
         <Icon name="arrow-right" size={11} />
       </button>
     </section>
+  );
+}
+
+const FALLBACK_MODES: Array<{ mode: FallbackSetting; label: string; help: string }> = [
+  { mode: "auto", label: "Other model", help: "Continue on a model of your plan that still has quota – no extra cost. The Gemini reserve is used only when your whole plan is used up." },
+  { mode: "sameModel", label: "Stay on Gemini", help: "Gemini stays Gemini: continue in the Gemini reserve with your own API key (billed to your Google Cloud project). Without a reserve, like \"Other model\"." },
+  { mode: "off", label: "Off", help: "Don't switch. Before sending, Levity asks what to do when the model's quota is used up." },
+];
+
+/** Ausweichen bei leerem Kontingent: Modus, bevorzugtes Modell und Gemini-Reserve – zugeklappt nur die Wirkung. */
+function Fallback({ state, open, onToggle }: { state: SidebarState; open: boolean; onToggle: () => void }) {
+  const mode = state.fallback?.mode ?? "auto";
+  const preferred = state.fallback?.preferred ?? "";
+  const reserve = state.account.reserve;
+  const reserveReady = reserve?.state === "ready" && !reserve.paused;
+  const preview = useMemo(() => fallbackPreview({ groups: state.usage, setting: mode, preferred: preferred || undefined, reserveReady }),
+    [state.usage, mode, preferred, reserveReady]);
+  const models = useMemo(() => [...new Set((state.usage ?? []).flatMap((g) => groupModelNames(g)))], [state.usage]);
+  const target = (to: (typeof preview)[number]["to"]) => to.kind === "model" ? to.name : to.kind === "reserve" ? t("Gemini reserve") : t("nothing free");
+  const active = preview[0];
+  const label = FALLBACK_MODES.find((m) => m.mode === mode)!;
+  const summary = active ? `→ ${target(active.to)}` : mode === "off" ? t("Off") : preferred ? `${t(label.label)} · ${preferred}` : t(label.label);
+  const summaryTip = active ? preview.map((p) => `${p.group} ${t("used up")} → ${target(p.to)}`).join("\n") : summary;
+  return (
+    <div className={`sb-fb ${active ? (active.to.kind === "none" ? "blocked" : "active") : ""}`}>
+      <button type="button" className="sb-fb-head" onClick={onToggle} aria-expanded={open} title={`${t("When a quota runs out")}\n${summaryTip}`}>
+        <Icon name="swap" size={12} />
+        <span className="sb-fb-title">{t("When a quota runs out")}</span>
+        <span className="sb-fb-sum">{summary}</span>
+        <span className={`sb-chev ${open ? "open" : ""}`}><Icon name="chev-right" size={11} /></span>
+      </button>
+      {open && (
+        <div className="sb-fb-body">
+          <div className="sb-seg" role="radiogroup" aria-label={t("When a quota runs out")}>
+            {FALLBACK_MODES.map((m) => (
+              <button key={m.mode} type="button" role="radio" aria-checked={mode === m.mode} className={mode === m.mode ? "on" : ""}
+                onClick={() => mode !== m.mode && send({ type: "setFallback", mode: m.mode })}>{t(m.label)}</button>
+            ))}
+          </div>
+          <p className="sb-fb-help">{t(label.help)}</p>
+          {mode !== "off" && models.length > 0 && (
+            <label className="sb-fb-row">
+              <span>{t("Prefer")}</span>
+              <select value={models.includes(preferred) || !preferred ? preferred : "__custom"} onChange={(e) => send({ type: "setFallback", preferred: e.target.value === "__custom" ? preferred : e.target.value })}>
+                <option value="">{t("Automatic (first model with quota)")}</option>
+                {models.map((m) => <option key={m} value={m}>{m}</option>)}
+                {preferred && !models.includes(preferred) && <option value="__custom">{preferred}</option>}
+              </select>
+            </label>
+          )}
+          {preview.map((p) => (
+            <div key={p.group} className={`sb-fb-now ${p.to.kind === "none" ? "blocked" : ""}`}>
+              <Icon name={p.to.kind === "none" ? "warn" : "arrow-right"} size={11} />
+              <span>{p.group} {t("used up")} → <strong>{target(p.to)}</strong></span>
+            </div>
+          ))}
+          {reserve && <Reserve r={reserve} />}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -405,7 +471,6 @@ function Account({ state }: { state: SidebarState }) {
       </div>
       {elig}
       {state.remote && <Remote r={state.remote} />}
-      {acc.reserve && <Reserve r={acc.reserve} />}
       {state.usageError && !state.eligibility && (
         <div className="sb-card warn sb-small">
           <div>{state.usageError}</div>
@@ -476,7 +541,7 @@ function Reserve({ r }: { r: NonNullable<SidebarState["account"]["reserve"]> }) 
     : `${t("Ready")} · ${usage}`;
   const on = r.state === "ready";
   return (
-    <div className={`sb-remote ${on && r.chats ? "on" : ""}`} title={t("Used only when every quota of your plan is used up. Billed to your own Google Cloud project; set a spending limit in AI Studio.")}>
+    <div className={`sb-remote ${on && r.chats ? "on" : ""}`} title={t("Used when your plan's quota is used up – see \"When a quota runs out\". Billed to your own Google Cloud project; set a spending limit in AI Studio.")}>
       <span className="sb-remote-icon"><Icon name="bolt" size={12} /></span>
       <div className="sb-who-text">
         <span className="sb-remote-name">{t("Gemini reserve")}{on && r.chats > 0 && <span className="lv-dot ok" />}</span>
