@@ -806,5 +806,17 @@
   "Upstream / context": "上游 / 上下文变化",
   "Pauses over 5 minutes or switching models mid-chat invalidate ephemeral prompt caches. Use /compact on long chats before resuming.": "暂停超过 5 分钟或中途切换模型通常会使临时提示词缓存失效。长对话继续前建议先使用 /compact。",
   "Compacted": "已压缩",
-  "Conversation compacted – the smaller context size will appear on your next message.": "对话已压缩——更小的上下文大小将在下一条消息后更新。"
+  "Conversation compacted – the smaller context size will appear on your next message.": "对话已压缩——更小的上下文大小将在下一条消息后更新。",
+  "Timeline": "时间线",
+  "Tree": "树状图",
+  "Top": "最高",
+  "Active": "运行中",
+  "Latest wave": "最新批次",
+  "Most expensive": "最耗 Token",
+  "Search role or model…": "搜索角色或模型…",
+  "cache": "缓存",
+  "No agents match this filter.": "没有符合筛选条件的代理。",
+  "Show all": "显示全部",
+  "Wave {0}": "第 {0} 批",
+  "{0} parallel": "{0} 并行"
 }

@@ -165,6 +165,20 @@ test("layoutTree centers parents over children and survives cycles", () => {
   assert.match(edgePath({ x: 0, y: 0 }, { x: 0, y: 100 }, o), /^M 50 50 C/);
 });
 
+test("layoutTree wraps large flat fan-outs into compact rows", () => {
+  const o = { nodeW: 100, nodeH: 50, gapX: 10, gapY: 20, maxRowCols: 4 };
+  const nodes = [{ id: "m", parentId: null }, ...Array.from({ length: 10 }, (_, i) => ({ id: `c${i}`, parentId: "m" }))];
+  const r = layoutTree(nodes, o);
+  assert.equal(r.pos.size, 11);
+  // Width should be bounded to 4 columns: 4*100 + 3*10 = 430
+  assert.equal(r.width, 430);
+  // 5th child wraps to row 2 (greater y than 1st child)
+  assert.ok(r.pos.get("c4")!.y > r.pos.get("c0")!.y);
+  assert.equal(r.pos.get("c4")!.x, r.pos.get("c0")!.x);
+  // Root centered over the 4-column block
+  assert.equal(r.pos.get("m")!.x, (430 - 100) / 2);
+});
+
 test("Unteragent mit beendetem Durchlauf gilt sofort als wartend, nicht als laufend", async () => {
   const { applyTranscriptLine } = await import("../src/agents/brain");
   const now = Date.parse("2026-12-09T10:00:10Z");

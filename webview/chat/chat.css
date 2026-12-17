@@ -35,20 +35,22 @@ body { background: var(--lv-bg); overflow: hidden; }
 .msg-user .md p { margin: 2px 0; }
 .msg-agent { padding: 0 2px 0 20px; animation: lv-fade-in .15s ease-out; }
 
-/* Aktueller Prompt: ist er ganz aus dem Bild gescrollt, schwebt oben eine Leiste mit seinen ersten zwei Zeilen.
-   Sie liegt über dem Verlauf (nicht darin) – nichts springt, und lange Prompts bleiben vollständig lesbar. */
+/* Aktueller Prompt: ist er ganz aus dem Bild gescrollt, schwebt er oben vollständig lesbar als Leiste.
+   Sie liegt über dem Verlauf (nicht darin) – nichts springt; sehr lange Prompts bleiben scrollbar. */
 .pin-bar-wrap { position: absolute; top: 0; left: 0; z-index: 6; padding: 0 20px; pointer-events: none; }
 .pin-bar {
   position: relative; display: block; width: 100%; max-width: 1320px; margin: 0 auto; pointer-events: auto;
   text-align: left; font: inherit; color: inherit; cursor: pointer;
-  padding: 4px 12px 4px 14px; border: 1px solid color-mix(in srgb, var(--lv-brand) 45%, var(--lv-border)); border-top: none;
+  padding: 6px 12px 7px 14px; border: 1px solid color-mix(in srgb, var(--lv-brand) 45%, var(--lv-border)); border-top: none;
   border-radius: 0 0 var(--lv-radius) var(--lv-radius);
   background: var(--vscode-input-background, var(--lv-bg)); box-shadow: 0 6px 14px -6px rgba(0, 0, 0, .45);
   animation: lv-fade-in .12s ease-out;
 }
 .pin-bar::before { content: ""; position: absolute; left: -1px; top: 0; bottom: 0; width: 3px; background: var(--lv-logo-gradient); }
-.pin-bar .md { max-height: 2.9em; overflow: hidden; -webkit-mask-image: linear-gradient(#000 55%, transparent); mask-image: linear-gradient(#000 55%, transparent); }
+.pin-bar .md { max-height: 40vh; overflow-y: auto; }
 .pin-bar .md p { margin: 2px 0; }
+.pin-bar .md > :first-child { margin-top: 0; }
+.pin-bar .md > :last-child { margin-bottom: 0; }
 
 /* ---------- Zeitleiste ---------- */
 .tl-row { display: flex; gap: 12px; align-items: flex-start; padding-left: 8px; animation: lv-fade-in .15s ease-out; }

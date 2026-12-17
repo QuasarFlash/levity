@@ -806,5 +806,17 @@
   "Upstream / context": "Upstream / Kontext",
   "Pauses over 5 minutes or switching models mid-chat invalidate ephemeral prompt caches. Use /compact on long chats before resuming.": "Pausen über 5 Minuten oder Modellwechsel mitten im Chat machen den flüchtigen Prompt-Cache ungültig. Nutze /compact bei langen Chats vor dem Weiterschreiben.",
   "Compacted": "Komprimiert",
-  "Conversation compacted – the smaller context size will appear on your next message.": "Gespräch komprimiert – die kleinere Kontextgröße erscheint bei deiner nächsten Nachricht."
+  "Conversation compacted – the smaller context size will appear on your next message.": "Gespräch komprimiert – die kleinere Kontextgröße erscheint bei deiner nächsten Nachricht.",
+  "Timeline": "Zeitleiste",
+  "Tree": "Baum",
+  "Top": "Top",
+  "Active": "Aktiv",
+  "Latest wave": "Letzte Welle",
+  "Most expensive": "Teuerste",
+  "Search role or model…": "Rolle oder Modell suchen…",
+  "cache": "Cache",
+  "No agents match this filter.": "Keine Agenten passen zu diesem Filter.",
+  "Show all": "Alle anzeigen",
+  "Wave {0}": "Welle {0}",
+  "{0} parallel": "{0} parallel"
 }
