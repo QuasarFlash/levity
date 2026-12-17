@@ -311,5 +311,10 @@
   "Quota Firewall stopped \"{0}\" because subagent \"{1}\" kept repeating {2}.": "El cortafuegos de cuota detuvo \"{0}\" porque el subagente \"{1}\" repetía sin parar {2}.",
   "Quota Firewall stopped \"{0}\" because subagent \"{1}\" stalled.": "El cortafuegos de cuota detuvo \"{0}\" porque el subagente \"{1}\" se quedó bloqueado.",
   "Quota Firewall stopped \"{0}\" because subagent \"{1}\" was burning tokens too fast.": "El cortafuegos de cuota detuvo \"{0}\" porque el subagente \"{1}\" consumía tokens demasiado rápido.",
-  "Quota Firewall stopped \"{0}\" because the answer reached {1} % of a weekly quota (budget {2} %).": "El cortafuegos de cuota detuvo \"{0}\" porque la respuesta alcanzó el {1} % de una cuota semanal (presupuesto {2} %)."
+  "Quota Firewall stopped \"{0}\" because the answer reached {1} % of a weekly quota (budget {2} %).": "El cortafuegos de cuota detuvo \"{0}\" porque la respuesta alcanzó el {1} % de una cuota semanal (presupuesto {2} %).",
+  "Usage Analytics": "Análisis de uso",
+  "Exported analytics to {0}.": "Análisis exportado a {0}.",
+  "Clear": "Borrar",
+  "Clear all local usage analytics?": "¿Borrar todos los análisis de uso locales?",
+  "This deletes your local usage history file. It cannot be undone.": "Esto elimina tu archivo local de historial de uso. No se puede deshacer."
 }

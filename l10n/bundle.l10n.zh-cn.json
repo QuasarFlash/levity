@@ -311,5 +311,10 @@
   "Quota Firewall stopped \"{0}\" because subagent \"{1}\" kept repeating {2}.": "配额防火墙已停止“{0}”，因为子代理“{1}”一直在重复 {2}。",
   "Quota Firewall stopped \"{0}\" because subagent \"{1}\" stalled.": "配额防火墙已停止“{0}”，因为子代理“{1}”已停滞。",
   "Quota Firewall stopped \"{0}\" because subagent \"{1}\" was burning tokens too fast.": "配额防火墙已停止“{0}”，因为子代理“{1}”消耗 Token 过快。",
-  "Quota Firewall stopped \"{0}\" because the answer reached {1} % of a weekly quota (budget {2} %).": "配额防火墙已停止“{0}”，因为该回答已达到每周配额的 {1}%（预算 {2}%）。"
+  "Quota Firewall stopped \"{0}\" because the answer reached {1} % of a weekly quota (budget {2} %).": "配额防火墙已停止“{0}”，因为该回答已达到每周配额的 {1}%（预算 {2}%）。",
+  "Usage Analytics": "用量分析",
+  "Exported analytics to {0}.": "已将分析数据导出至 {0}。",
+  "Clear": "清除",
+  "Clear all local usage analytics?": "要清除所有本地用量分析数据吗？",
+  "This deletes your local usage history file. It cannot be undone.": "这会删除你的本地用量历史文件，且无法撤销。"
 }

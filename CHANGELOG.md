@@ -7,6 +7,8 @@
 - **Git-native YAML teams**: team presets are now stored as YAML files (`.agents/teams/*.yaml` in your workspace and `~/.gemini/config/teams/*.yaml` globally), with automatic migration from previous settings and a Workspace/Global scope switcher plus *Open file* button in Agent Studio.
 - **Calmer sidebar & focused UI**: collapsed the **MCP, plugins & skills** section by default and removed the redundant Project Page (`Levity: Open Project Page`).
 - **Fix**: removed the duplicate `"Levity: "` prefix from the `Remove Gemini reserve` command title.
+- **Usage Analytics dashboard** (`/analytics`, `Levity: Open Usage Analytics`, sidebar chart button): inspect 100% local usage across *Today*, *7 days*, *30 days*, and *All time* with KPI cards (weekly quota used, tokens & cache hit rate, approximate Gemini Reserve API cost estimate, and Levity savings interventions), a daily quota/token bar chart, per-model / per-subagent-role / per-project breakdowns, actionable savings tips, and CSV/JSON export (`events.jsonl` bounded locally with zero telemetry and no prompts stored).
+- **Active Quota Firewall**: configurable Watchdog enforcement (`levity.watchdogAction`: `autoStopLoops` default, `autoStopAll`, `warn`) and sensitivity (`levity.watchdogSensitivity`: `strict`, `balanced`, `relaxed`), optional per-answer auto-stop (`levity.answerBudgetAction`), and an optional daily weekly-quota self-limit (`levity.dailyQuotaLimit`) that pauses before sending with a 1-click *To Gemini (0 agy quota)* handoff or same-day override.
 
 ## 0.8.1 – 2026-12-15
 

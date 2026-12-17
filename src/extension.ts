@@ -6,20 +6,30 @@ import { FixWithAgyProvider } from "./editor/agentMarks";
 import { createStatusBar } from "./views/statusBar";
 import type { ChatPanel } from "./views/chatPanel";
 import type { StudioFocus } from "./shared/protocol";
+import { AnalyticsPanel } from "./views/analyticsPanel";
 import { initL10n, tr } from "./l10n";
 
 export function activate(context: vscode.ExtensionContext): void {
   initL10n(context.extensionPath);
   const output = vscode.window.createOutputChannel("Levity", { log: true });
   const manager = new SessionManager(context, output);
+  manager.openAnalyticsPage = () => AnalyticsPanel.show(context.extensionUri, {
+    store: manager.analytics,
+    firewallStatus: () => manager.firewallStatus(),
+    theme: () => ({ type: "theme", ...manager.accent() }),
+    onCleared: () => manager.notifyAnalyticsCleared(),
+    openStudio: () => manager.openStudio(),
+  });
   const sidebar = new SidebarProvider(context.extensionUri, manager);
 
   context.subscriptions.push(
     output,
     manager,
     sidebar,
+    manager.onDidChangeAnalytics(() => AnalyticsPanel.refresh()),
     vscode.commands.registerCommand("levity.sponsor", () => vscode.env.openExternal(vscode.Uri.parse(SPONSOR_URL))),
     vscode.commands.registerCommand("levity.openSettings", () => vscode.commands.executeCommand("workbench.action.openSettings", "levity")),
+    vscode.commands.registerCommand("levity.openAnalytics", () => manager.openAnalytics()),
     createStatusBar(manager),
     vscode.window.registerWebviewViewProvider("levity.sidebar", sidebar, { webviewOptions: { retainContextWhenHidden: true } }),
     vscode.workspace.registerTextDocumentContentProvider(DIFF_SCHEME, manager.diff),

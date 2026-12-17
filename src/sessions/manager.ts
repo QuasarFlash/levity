@@ -51,6 +51,7 @@ import { AgentMarks, fixPrompt } from "../editor/agentMarks";
 import type { RecordedChange } from "../editor/changes";
 import { buildReplay } from "../agents/replay";
 import { ReplayPanel } from "../views/replayPanel";
+import { AnalyticsPanel } from "../views/analyticsPanel";
 import { loadStudioTeams, StudioPanel } from "../views/studioPanel";
 import { listStudioAgents, teamPrompt } from "../agents/studio";
 import { effectiveTeams } from "../agents/teams";
@@ -295,6 +296,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
       this.toolsService.broadcastTheme(theme);
       StudioPanel.broadcastTheme(theme);
       ReplayPanel.broadcastTheme(theme);
+      AnalyticsPanel.broadcastTheme(theme);
       this.themeListeners.forEach((fn) => fn());
     }));
   }
