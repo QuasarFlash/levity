@@ -34,6 +34,7 @@ export class ReplayPanel {
   readonly panel: vscode.WebviewPanel;
   private ready = false;
   private closed = false;
+  private activeCompare?: ReplayData;
   private readonly disposables: vscode.Disposable[] = [];
 
   static show(
@@ -48,6 +49,7 @@ export class ReplayPanel {
       existing.data = data;
       existing.theme = theme;
       existing.opts = normalized;
+      existing.activeCompare = normalized.compare;
       existing.panel.title = `${tr("Replay")} · ${data.title}`;
       existing.push(theme);
       existing.panel.reveal();
@@ -70,6 +72,7 @@ export class ReplayPanel {
     private theme: ThemeMessage,
     private opts: ReplayPanelOptions,
   ) {
+    this.activeCompare = opts.compare;
     this.panel = vscode.window.createWebviewPanel("levity.replay", `${tr("Replay")} · ${data.title}`, vscode.ViewColumn.Active, {
       enableScripts: true,
       retainContextWhenHidden: true,
@@ -100,8 +103,9 @@ export class ReplayPanel {
       type: "replay",
       data: this.data,
       canExport: true,
+      canOpenFiles: Boolean(this.opts.openFile),
       ...(this.opts.sessions ? { sessions: this.opts.sessions } : {}),
-      ...(this.opts.compare ? { compare: this.opts.compare } : {}),
+      ...(this.activeCompare ? { compare: this.activeCompare } : {}),
       ...(this.opts.initialMode ? { initialMode: this.opts.initialMode } : {}),
     };
     const msgs: HostToReplay[] = [theme, replayMsg];
@@ -113,7 +117,7 @@ export class ReplayPanel {
     switch (m.type) {
       case "ready": this.ready = true; this.push(this.theme); break;
       case "export": {
-        const compare = m.compare && typeof m.compare === "object" && !Array.isArray(m.compare) ? m.compare : undefined;
+        const compare = m.compare ? this.activeCompare : undefined;
         if (await exportReplay(this.extensionUri, this.data, compare)) this.opts.onExported?.();
         break;
       }
@@ -123,22 +127,29 @@ export class ReplayPanel {
       case "copy":
         if (typeof m.text === "string") {
           await vscode.env.clipboard.writeText(m.text);
-          void vscode.window.setStatusBarMessage(tr("PR summary copied to clipboard"), 3000);
+          const msg = m.kind === "benchmark"
+            ? tr("Comparison benchmark copied to clipboard")
+            : tr("PR summary copied to clipboard");
+          void vscode.window.setStatusBarMessage(msg, 3000);
         }
         break;
       case "selectCompare": {
         if (typeof m.sessionId !== "string" || !m.sessionId.trim()) {
+          this.activeCompare = undefined;
           this.safePost({ type: "compareData", data: null, error: tr("Could not load comparison session.") });
           break;
         }
         try {
           const loaded = this.opts.loadSession?.(m.sessionId);
           if (loaded) {
+            this.activeCompare = loaded;
             this.safePost({ type: "compareData", data: loaded });
           } else {
+            this.activeCompare = undefined;
             this.safePost({ type: "compareData", data: null, error: tr("agy has no recorded activity for this session yet.") });
           }
         } catch (e) {
+          this.activeCompare = undefined;
           this.safePost({
             type: "compareData",
             data: null,
@@ -154,7 +165,12 @@ export class ReplayPanel {
         break;
       case "forkFromReplay":
         if (typeof m.prompt === "string" && m.prompt.trim()) {
-          await this.opts.forkWithPrompt?.(m.prompt, typeof m.title === "string" ? m.title : this.data.title);
+          if (this.opts.forkWithPrompt) {
+            await this.opts.forkWithPrompt(m.prompt, typeof m.title === "string" ? m.title : this.data.title);
+          } else {
+            await vscode.env.clipboard.writeText(m.prompt);
+            void vscode.window.setStatusBarMessage(tr("Continuation prompt copied to clipboard"), 3000);
+          }
         }
         break;
     }
@@ -163,7 +179,9 @@ export class ReplayPanel {
 
 export async function exportReplay(extensionUri: vscode.Uri, data: ReplayData, compare?: ReplayData): Promise<boolean> {
   const ok = tr("Export");
-  const detail = tr("The file contains this session's prompts, agent answers and tool activity. Paths inside the workspace and your home folder are shortened. Check the content before you share it.");
+  const detail = compare
+    ? tr("The file contains both compared sessions' prompts, agent answers and tool activity. Paths inside the workspace and your home folder are shortened. Check the content before you share it.")
+    : tr("The file contains this session's prompts, agent answers and tool activity. Paths inside the workspace and your home folder are shortened. Check the content before you share it.");
   if (await vscode.window.showWarningMessage(tr("Export the replay as an HTML file?"), { modal: true, detail }, ok) !== ok) return false;
   const slug = data.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "session";
   const base = vscode.workspace.workspaceFolders?.[0]?.uri ?? vscode.Uri.file(os.homedir());

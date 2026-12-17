@@ -352,8 +352,9 @@ export function buildForkPrompt(data: ReplayData, cursorMs: number, maxChars = 3
 
   const title = (data.title || data.sessionId || "Session").trim();
   const header = `Forked session from "${title}" at ${formatOffsetMs(offsetMs)} elapsed.`;
+  const continuationCue = "Continue from this point without repeating completed work.";
 
-  const render = (actions: string[], maxFiles: number): string => {
+  const render = (actions: string[], maxFiles: number, includeCue: boolean): string => {
     const sections: string[] = [header];
     if (editedFiles.length > 0) {
       const shown = editedFiles.slice(0, maxFiles);
@@ -367,20 +368,26 @@ export function buildForkPrompt(data: ReplayData, cursorMs: number, maxChars = 3
     if (actions.length > 0) {
       sections.push(`Recent actions before fork:\n${actions.join("\n")}`);
     }
+    if (includeCue) {
+      sections.push(continuationCue);
+    }
     return sections.join("\n\n");
   };
 
   let keptActions = [...actionLines];
   let maxFiles = editedFiles.length;
-  let out = render(keptActions, maxFiles);
+  let out = render(keptActions, maxFiles, true);
 
   while (out.length > limit && keptActions.length > 0) {
     keptActions = keptActions.slice(1);
-    out = render(keptActions, maxFiles);
+    out = render(keptActions, maxFiles, true);
   }
   while (out.length > limit && maxFiles > 1) {
     maxFiles = Math.max(1, Math.floor(maxFiles / 2));
-    out = render(keptActions, maxFiles);
+    out = render(keptActions, maxFiles, true);
+  }
+  if (out.length > limit) {
+    out = render(keptActions, maxFiles, false);
   }
 
   if (out.length <= limit) return out;

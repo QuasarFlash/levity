@@ -186,7 +186,6 @@ test("compareRuns: deltas, direction polarity, fileDiff, and 21-point burnCurves
   assert.equal(cmp.deltas.cacheHitRate.better, "b");
 
   // Neutral for subagentCount, toolCalls, editedFiles
-  assert.equal(cmp.deltas.subagentCount.better, "tie" === cmp.deltas.subagentCount.better ? "tie" : "neutral");
   assert.equal(cmp.deltas.subagentCount.better, "neutral");
   assert.equal(cmp.deltas.toolCalls.better, "neutral");
   assert.equal(cmp.deltas.editedFiles.better, "neutral");
@@ -243,6 +242,28 @@ test("formatComparisonMarkdown: clean GFM table, file diff summary, zero undefin
   assert.ok(md.includes("src/x.ts"));
   assert.equal(md.includes("undefined"), false);
   assert.equal(md.includes("NaN"), false);
+
+  // Tiny negative deltas must never format as -0, -0.0%, -0.0 pp, or -$0.00
+  const tinyA = makeReplay({
+    title: "Tiny A",
+    sessionId: "ta",
+    analytics: { turns: 1, weeklyQuotaPct: 10.02, reserveUsd: 1.002, models: [] },
+    agents: [
+      { id: "1", parentId: null, role: "Main", typeName: "self", tokens: 100_000, inputTokens: 100_000, outputTokens: 0, cacheTokens: 100_000, steps: [] },
+    ],
+  });
+  const tinyB = makeReplay({
+    title: "Tiny B",
+    sessionId: "tb",
+    analytics: { turns: 1, weeklyQuotaPct: 10.0, reserveUsd: 1.0, models: [] },
+    agents: [
+      { id: "1", parentId: null, role: "Main", typeName: "self", tokens: 99_999, inputTokens: 99_999, outputTokens: 0, cacheTokens: 99_950, steps: [] },
+    ],
+  });
+  const tinyMd = formatComparisonMarkdown(compareRuns(tinyA, tinyB));
+  assert.equal(tinyMd.includes("-0.0%"), false);
+  assert.equal(tinyMd.includes("-0.0 pp"), false);
+  assert.equal(tinyMd.includes("-$0.00"), false);
 });
 
 test("compareRuns: handles ties, missing analytics, and empty/timestamp-less runs safely", () => {

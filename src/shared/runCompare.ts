@@ -351,7 +351,7 @@ export function compareRuns(a: ReplayData, b: ReplayData): RunComparison {
 
 function fmtInt(n: number | undefined): string {
   if (n === undefined || !Number.isFinite(n)) return "—";
-  return Math.round(n).toLocaleString("en-US");
+  return (Math.round(n) || 0).toLocaleString("en-US");
 }
 
 function fmtPct(rate: number | null | undefined): string {
@@ -370,17 +370,28 @@ function fmtDuration(ms: number): string {
 
 function fmtDelta(d: MetricDelta, unit: "int" | "duration" | "pp" | "pct" | "usd"): string {
   if (d.delta === null || !Number.isFinite(d.delta)) return "—";
-  const sign = d.delta > 0 ? "+" : "";
   let main = "";
-  if (unit === "int") main = `${sign}${Math.round(d.delta).toLocaleString("en-US")}`;
-  else if (unit === "duration") main = `${d.delta < 0 ? "-" : sign}${fmtDuration(Math.abs(d.delta))}`;
-  else if (unit === "pp") main = `${sign}${d.delta.toFixed(1)} pp`;
-  else if (unit === "pct") main = `${sign}${d.delta.toFixed(1)}%`;
-  else main = `${d.delta < 0 ? "-" : sign}$${Math.abs(d.delta).toFixed(2)}`;
+  if (unit === "int") {
+    const rounded = Math.round(d.delta) || 0;
+    main = `${rounded > 0 ? "+" : ""}${rounded.toLocaleString("en-US")}`;
+  } else if (unit === "duration") {
+    const abs = Math.abs(d.delta);
+    main = abs < 0.5 ? "0s" : `${d.delta < 0 ? "-" : "+"}${fmtDuration(abs)}`;
+  } else if (unit === "pp") {
+    const v = Math.abs(d.delta) < 0.05 ? 0 : d.delta;
+    main = `${v > 0 ? "+" : ""}${v.toFixed(1)} pp`;
+  } else if (unit === "pct") {
+    const v = Math.abs(d.delta) < 0.05 ? 0 : d.delta;
+    main = `${v > 0 ? "+" : ""}${v.toFixed(1)}%`;
+  } else {
+    const v = Math.abs(d.delta) < 0.005 ? 0 : d.delta;
+    main = v === 0 ? "$0.00" : `${v < 0 ? "-" : "+"}$${Math.abs(v).toFixed(2)}`;
+  }
 
   if (d.deltaPct !== null && Number.isFinite(d.deltaPct) && unit !== "pp") {
-    const pctSign = d.deltaPct > 0 ? "+" : "";
-    return `${main} (${pctSign}${d.deltaPct.toFixed(1)}%)`;
+    const p = Math.abs(d.deltaPct) < 0.05 ? 0 : d.deltaPct;
+    const pctSign = p > 0 ? "+" : "";
+    return `${main} (${pctSign}${p.toFixed(1)}%)`;
   }
   return main;
 }

@@ -94,6 +94,10 @@ test("resolveWorkspaceFile: allows valid relative paths inside workspace and rej
   assert.equal(resolveWorkspaceFile(workspace, "~/secret.ts"), undefined);
   assert.equal(resolveWorkspaceFile(workspace, "\\\\server\\share\\file.ts"), undefined);
   assert.equal(resolveWorkspaceFile(workspace, "//server/share/file.ts"), undefined);
+  assert.equal(resolveWorkspaceFile(workspace, "./C:/Windows/win.ini"), undefined);
+  assert.equal(resolveWorkspaceFile(workspace, "././C:\\Windows\\win.ini"), undefined);
+  assert.equal(resolveWorkspaceFile(workspace, ".//server/share/file.ts"), undefined);
+  assert.equal(resolveWorkspaceFile(workspace, "./~/secret.ts"), undefined);
 
   // Directories, non-existent files, empty inputs, null bytes, and missing workspaceRoot
   assert.equal(resolveWorkspaceFile(workspace, "src"), undefined);

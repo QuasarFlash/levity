@@ -162,8 +162,10 @@ export function App() {
   const standalone = !!window.__LEVITY_REPLAY__;
   const [data, setData] = useState<ReplayData | null>(window.__LEVITY_REPLAY__ ?? null);
   const [canExport, setCanExport] = useState(false);
+  const [canOpenFiles, setCanOpenFiles] = useState(true);
   const [sessions, setSessions] = useState<ReplaySessionChoice[]>([]);
   const [compareData, setCompareData] = useState<ReplayData | null>(window.__LEVITY_REPLAY_COMPARE__ ?? null);
+  const [pendingCompareId, setPendingCompareId] = useState<string | null>(null);
   const [compareLoading, setCompareLoading] = useState(false);
   const [compareError, setCompareError] = useState<string | null>(null);
   const [mode, setMode] = useState<"replay" | "compare">(() =>
@@ -180,12 +182,15 @@ export function App() {
         setLocale(m.data.locale);
         setData(m.data);
         setCanExport(m.canExport);
+        setCanOpenFiles(m.canOpenFiles !== false);
         setSessions(m.sessions ?? []);
         setCompareData(m.compare ?? null);
+        setPendingCompareId(null);
         setCompareLoading(false);
         setCompareError(null);
         setMode(m.initialMode ?? "replay");
       } else if (m.type === "compareData") {
+        setPendingCompareId(null);
         setCompareLoading(false);
         setCompareData(m.data);
         setCompareError(m.error ?? null);
@@ -201,14 +206,17 @@ export function App() {
     <Replay
       data={data}
       canExport={canExport}
+      canOpenFiles={canOpenFiles}
       standalone={standalone}
       mode={mode}
       onModeChange={setMode}
       sessions={sessions}
       compareData={compareData}
+      selectedCompareId={pendingCompareId ?? compareData?.sessionId ?? ""}
       compareLoading={compareLoading}
       compareError={compareError}
       onSelectCompare={(sessionId) => {
+        setPendingCompareId(sessionId);
         setCompareLoading(true);
         setCompareError(null);
         send({ type: "selectCompare", sessionId });
@@ -220,11 +228,13 @@ export function App() {
 interface ReplayProps {
   data: ReplayData;
   canExport: boolean;
+  canOpenFiles: boolean;
   standalone: boolean;
   mode: "replay" | "compare";
   onModeChange: (mode: "replay" | "compare") => void;
   sessions: ReplaySessionChoice[];
   compareData: ReplayData | null;
+  selectedCompareId: string;
   compareLoading: boolean;
   compareError: string | null;
   onSelectCompare: (sessionId: string) => void;
@@ -233,11 +243,13 @@ interface ReplayProps {
 function Replay({
   data,
   canExport,
+  canOpenFiles,
   standalone,
   mode,
   onModeChange,
   sessions,
   compareData,
+  selectedCompareId,
   compareLoading,
   compareError,
   onSelectCompare,
@@ -325,6 +337,10 @@ function Replay({
     return Math.max(0, Math.min(width, ((tVal - t0) / dur) * width));
   };
   const now = t0 + cursor;
+  const displayCursor = realDur === 0 ? 0 : cursor;
+  const displayDur = realDur === 0 ? 0 : dur;
+  const effectiveNow = t0 + displayCursor;
+  const allowOpenFiles = !standalone && canOpenFiles;
   const totalTokens = useMemo(() => data.agents.reduce((s, a) => s + (Number.isFinite(a.tokens) ? a.tokens : 0), 0), [data]);
   const totalSteps = useMemo(() => data.agents.reduce((s, a) => s + a.steps.length, 0), [data]);
   const useLod = totalSteps > LOD_STEP_THRESHOLD;
@@ -356,36 +372,36 @@ function Replay({
     return { a, depth, last, active: started && !ended };
   }).filter((r) => r.last);
   const recentMsgs = data.messages.filter((m) => ms(m.at) <= now).slice(-3).reverse();
-  const traceNow = playing ? Math.min(t0 + dur, Math.floor(now / 200) * 200) : now;
+  const traceNow = realDur === 0 ? t0 : (playing ? Math.min(t0 + dur, Math.floor(now / 200) * 200) : now);
   const fileTrace = useMemo(() => filesAtCursor(data, traceNow), [data, traceNow]);
   const nameOf = (id: string) => data.agents.find((a) => a.id === id)?.role ?? id.slice(0, 8);
   const axis = Array.from({ length: 6 }, (_, i) => (i / 5) * dur);
   const cursorX = Number.isFinite(cursor) && dur > 0 ? Math.max(0, Math.min(width, (cursor / dur) * width)) : 0;
 
-  const copyText = (text: string) => {
+  const copyText = (text: string, kind: "pr" | "benchmark") => {
     if (standalone) {
       void navigator.clipboard?.writeText(text).catch(() => {});
     } else {
-      send({ type: "copy", text });
+      send({ type: "copy", text, kind });
     }
   };
 
   const play = () => { if (cursor >= dur) setCursor(0); setPlaying(!playing); };
   const copyPr = () => {
-    copyText(buildPrSummaryFromReplay(data));
+    copyText(buildPrSummaryFromReplay(data), "pr");
     setCopiedPr(true);
     window.clearTimeout(prTimerRef.current);
     prTimerRef.current = window.setTimeout(() => setCopiedPr(false), 1800);
   };
   const copyBenchmark = () => {
     if (!comparison) return;
-    copyText(formatComparisonMarkdown(comparison));
+    copyText(formatComparisonMarkdown(comparison), "benchmark");
     setCopiedBench(true);
     window.clearTimeout(benchTimerRef.current);
     benchTimerRef.current = window.setTimeout(() => setCopiedBench(false), 1800);
   };
   const handleForkFromHere = () => {
-    const prompt = buildForkPrompt(data, now);
+    const prompt = buildForkPrompt(data, effectiveNow);
     if (!prompt) return;
     if (standalone) {
       void navigator.clipboard?.writeText(prompt).catch(() => {});
@@ -426,8 +442,6 @@ function Replay({
 
   const startValid = data.start && Number.isFinite(ms(data.start));
   const showModeToggle = !standalone || !!compareData;
-  const displayCursor = realDur === 0 ? 0 : cursor;
-  const displayDur = realDur === 0 ? 0 : dur;
   const cachePct = insights.overallCacheHitRate !== null ? Math.round(insights.overallCacheHitRate * 100) : null;
   const cacheTone = cachePct === null ? "" : cachePct >= 50 ? "is-ok" : cachePct < 20 ? "is-warn" : "";
 
@@ -508,7 +522,7 @@ function Replay({
               <button
                 type="button"
                 className="lv-btn secondary"
-                onClick={() => send({ type: "export", compare: compareData ?? undefined })}
+                onClick={() => send({ type: "export", compare: Boolean(compareData) })}
               >
                 <Icon name="download" size={12} /> {t("Export as HTML")}
               </button>
@@ -530,11 +544,13 @@ function Replay({
           runB={compareData}
           comparison={comparison}
           sessions={sessions}
+          selectedSessionId={selectedCompareId}
           loading={compareLoading}
           error={compareError}
           standalone={standalone}
+          canOpenFiles={canOpenFiles}
           onSelectSession={onSelectCompare}
-          onOpenFile={(filePath) => { if (!standalone) send({ type: "openFile", path: filePath }); }}
+          onOpenFile={(filePath) => { if (allowOpenFiles) send({ type: "openFile", path: filePath }); }}
         />
       ) : (
         <>
@@ -796,9 +812,7 @@ function Replay({
                         <span className={`rp-fop ${entry.op}`} title={entry.op === "write" ? t("Write") : t("Read")}>
                           {entry.op === "write" ? "W" : "R"}
                         </span>
-                        {standalone ? (
-                          <span className="rp-file-text" title={`${entry.path} · ${entry.agentRole}`}>{entry.path}</span>
-                        ) : (
+                        {allowOpenFiles ? (
                           <button
                             type="button"
                             className="rp-file-btn"
@@ -807,6 +821,8 @@ function Replay({
                           >
                             <span className="rp-file-path">{entry.path}</span>
                           </button>
+                        ) : (
+                          <span className="rp-file-text" title={`${entry.path} · ${entry.agentRole}`}>{entry.path}</span>
                         )}
                         {entry.count > 1 && <span className="rp-file-count lv-muted">×{entry.count}</span>}
                       </li>

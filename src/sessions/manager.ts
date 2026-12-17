@@ -1465,8 +1465,12 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
             void vscode.window.showWarningMessage(tr("Could not open {0}", relPath));
             return;
           }
-          const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(resolved));
-          await vscode.window.showTextDocument(doc, { viewColumn: vscode.ViewColumn.Beside, preview: true });
+          try {
+            const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(resolved));
+            await vscode.window.showTextDocument(doc, { viewColumn: vscode.ViewColumn.Beside, preview: true });
+          } catch {
+            void vscode.window.showWarningMessage(tr("Could not open {0}", relPath));
+          }
         },
         forkWithPrompt: (prompt, replayTitle) => this.forkFromReplay(prompt, replayTitle),
         onExported: () => {

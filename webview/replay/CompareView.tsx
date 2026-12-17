@@ -9,9 +9,11 @@ export interface CompareViewProps {
   runB: ReplayData | null;
   comparison: RunComparison | null;
   sessions: ReplaySessionChoice[];
+  selectedSessionId?: string;
   loading: boolean;
   error: string | null;
   standalone: boolean;
+  canOpenFiles?: boolean;
   onSelectSession: (sessionId: string) => void;
   onOpenFile: (path: string) => void;
 }
@@ -92,9 +94,11 @@ function formatDeltaBadge(
   }
 
   if (d.deltaPct !== null && Number.isFinite(d.deltaPct) && abs > 1e-9) {
-    const pSign = d.deltaPct > 0 ? "+" : "";
     const pAbs = Math.abs(d.deltaPct);
-    const pctText = `${pSign}${pAbs >= 10 ? Math.round(d.deltaPct) : d.deltaPct.toFixed(1).replace(/\.0$/, "")}%`;
+    const roundedPct = pAbs < 0.05 ? 0 : pAbs >= 10 ? Math.round(d.deltaPct) : Number(d.deltaPct.toFixed(1));
+    const pSign = roundedPct > 0 ? "+" : "";
+    const pctNum = roundedPct === 0 ? "0" : pAbs >= 10 ? String(roundedPct) : roundedPct.toFixed(1).replace(/\.0$/, "");
+    const pctText = `${pSign}${pctNum}%`;
     return { text: `${pctText} (${main})`, tone, title };
   }
 
@@ -106,16 +110,19 @@ export function CompareView({
   runB,
   comparison,
   sessions,
+  selectedSessionId,
   loading,
   error,
   standalone,
+  canOpenFiles = true,
   onSelectSession,
   onOpenFile,
 }: CompareViewProps) {
   const locale = getLocale();
   const choices = sessions.filter((s) => s.sessionId !== runA.sessionId);
-  const selectedId = runB?.sessionId ?? "";
+  const selectedId = selectedSessionId ?? runB?.sessionId ?? "";
   const hasSelectedInChoices = selectedId !== "" && choices.some((s) => s.sessionId === selectedId);
+  const allowOpenFiles = !standalone && canOpenFiles;
 
   return (
     <div className="cmp-wrap">
@@ -135,6 +142,7 @@ export function CompareView({
             <select
               className="cmp-select"
               value={selectedId}
+              disabled={loading}
               aria-label={t("Select comparison session")}
               onChange={(e) => {
                 const nextId = e.target.value;
@@ -142,7 +150,7 @@ export function CompareView({
               }}
             >
               {!selectedId && <option value="">{t("Choose a session to compare…")}</option>}
-              {selectedId && !hasSelectedInChoices && runB && (
+              {selectedId && !hasSelectedInChoices && runB && runB.sessionId === selectedId && (
                 <option value={runB.sessionId}>{runB.title}</option>
               )}
               {choices.map((s) => {
@@ -193,7 +201,7 @@ export function CompareView({
         <div className={`cmp-body ${loading ? "is-loading" : ""}`}>
           <CompareKpiSection cmp={comparison} locale={locale} />
           <CompareBurnCurve cmp={comparison} locale={locale} />
-          <CompareFileDiff cmp={comparison} standalone={standalone} onOpenFile={onOpenFile} />
+          <CompareFileDiff cmp={comparison} allowOpenFiles={allowOpenFiles} onOpenFile={onOpenFile} />
         </div>
       )}
     </div>
@@ -477,11 +485,11 @@ function CompareBurnCurve({ cmp, locale }: { cmp: RunComparison; locale: string 
 
 function CompareFileDiff({
   cmp,
-  standalone,
+  allowOpenFiles,
   onOpenFile,
 }: {
   cmp: RunComparison;
-  standalone: boolean;
+  allowOpenFiles: boolean;
   onOpenFile: (path: string) => void;
 }) {
   const columns: Array<{ key: string; title: string; files: string[] }> = [
@@ -505,9 +513,7 @@ function CompareFileDiff({
               <ul className="cmp-file-list">
                 {col.files.map((filePath) => (
                   <li key={filePath} className="cmp-file-item">
-                    {standalone ? (
-                      <span className="rp-file-text" title={filePath}>{filePath}</span>
-                    ) : (
+                    {allowOpenFiles ? (
                       <button
                         type="button"
                         className="rp-file-btn"
@@ -516,6 +522,8 @@ function CompareFileDiff({
                       >
                         <span className="rp-file-path">{filePath}</span>
                       </button>
+                    ) : (
+                      <span className="rp-file-text" title={filePath}>{filePath}</span>
                     )}
                   </li>
                 ))}

@@ -136,7 +136,7 @@ export function resolveWorkspaceFile(workspaceRoot: string | undefined, relPath:
   if (!clean || clean.includes("\0")) return undefined;
   if (/^[~/\\]|^[A-Za-z]:/.test(clean) || path.isAbsolute(clean)) return undefined;
   const rel = clean.replace(/\\/g, "/").replace(/^(?:\.\/)+/, "");
-  if (!rel || rel === ".") return undefined;
+  if (!rel || rel === "." || /^[~/\\]|^[A-Za-z]:/.test(rel) || path.isAbsolute(rel)) return undefined;
 
   const root = path.resolve(workspaceRoot);
   const target = path.resolve(root, rel);

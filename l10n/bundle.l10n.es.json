@@ -318,5 +318,8 @@
   "Clear all local usage analytics?": "¿Borrar todos los análisis de uso locales?",
   "This deletes your local usage history file. It cannot be undone.": "Esto elimina tu archivo local de historial de uso. No se puede deshacer.",
   "Open Usage Analytics": "Abrir análisis de uso",
-  "Could not load comparison session.": "No se pudo cargar la sesión para comparar."
+  "Could not load comparison session.": "No se pudo cargar la sesión para comparar.",
+  "The file contains both compared sessions' prompts, agent answers and tool activity. Paths inside the workspace and your home folder are shortened. Check the content before you share it.": "El archivo contiene los prompts, las respuestas de los agentes y la actividad de herramientas de ambas sesiones comparadas. Las rutas dentro del espacio de trabajo y de tu carpeta personal se acortan. Revisa el contenido antes de compartirlo.",
+  "Continuation prompt copied to clipboard": "Prompt de continuación copiado al portapapeles",
+  "Comparison benchmark copied to clipboard": "Comparativa copiada al portapapeles"
 }

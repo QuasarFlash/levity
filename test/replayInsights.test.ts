@@ -298,6 +298,7 @@ test("buildForkPrompt: includes title, offset, edited files, recent actions, lat
   assert.ok(prompt.includes("30s") || prompt.includes("0:30"));
   assert.ok(prompt.includes("src/parser.ts"));
   assert.ok(prompt.includes("npm test failed with syntax error"));
+  assert.ok(prompt.endsWith("Continue from this point without repeating completed work."));
   assert.equal(prompt.includes("SECRET_FUTURE_FILE"), false);
   assert.equal(prompt.includes("SECRET_FUTURE_ACTION_DONE"), false);
   assert.ok(prompt.length <= 3000);

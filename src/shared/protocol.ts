@@ -185,14 +185,14 @@ export interface ReplayData {
   analytics?: ReplayAnalyticsMeta;
 }
 export type HostToReplay =
-  | { type: "replay"; data: ReplayData; canExport: boolean; sessions?: ReplaySessionChoice[]; compare?: ReplayData; initialMode?: "replay" | "compare" }
+  | { type: "replay"; data: ReplayData; canExport: boolean; canOpenFiles?: boolean; sessions?: ReplaySessionChoice[]; compare?: ReplayData; initialMode?: "replay" | "compare" }
   | { type: "compareData"; data: ReplayData | null; error?: string }
   | ThemeMessage;
 export type ReplayToHost =
   | { type: "ready" }
-  | { type: "export"; compare?: ReplayData }
+  | { type: "export"; compare?: boolean }
   | { type: "openLink"; href: string }
-  | { type: "copy"; text: string }
+  | { type: "copy"; text: string; kind?: "pr" | "benchmark" }
   | { type: "selectCompare"; sessionId: string }
   | { type: "openFile"; path: string }
   | { type: "forkFromReplay"; prompt: string; title: string };

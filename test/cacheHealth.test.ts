@@ -77,6 +77,10 @@ test("cacheWarmth: probabilistic warm (<5m), uncertain (5-10m or low last hit), 
   assert.deepEqual(w1, { state: "warm", elapsedMs: 270_000, remainingMs: 330_000, lastHitRate: 0.88 });
   const w2 = cacheWarmth(t0, 50_000, t0 + 30_000, undefined);
   assert.deepEqual(w2, { state: "warm", elapsedMs: 30_000, remainingMs: 570_000 });
+  const wExactBoundary = cacheWarmth(t0, 50_000, t0 + 30_000, 0.2);
+  assert.deepEqual(wExactBoundary, { state: "warm", elapsedMs: 30_000, remainingMs: 570_000, lastHitRate: 0.2 });
+  const wNanHit = cacheWarmth(t0, 50_000, t0 + 30_000, Number.NaN);
+  assert.deepEqual(wNanHit, { state: "warm", elapsedMs: 30_000, remainingMs: 570_000 });
 
   // < 5 min but last turn missed cache (< 20%) -> uncertain (low_hit)
   const lowHit = cacheWarmth(t0, 50_000, t0 + 30_000, 0.05);
@@ -89,6 +93,8 @@ test("cacheWarmth: probabilistic warm (<5m), uncertain (5-10m or low last hit), 
   // >= 10 min -> cold (idle), regardless of lastHitRate
   const cold = cacheWarmth(t0, 50_000, t0 + 10 * 60_000 + 5_000, 0.95);
   assert.deepEqual(cold, { state: "cold", elapsedMs: 605_000, remainingMs: 0, reason: "idle", lastHitRate: 0.95 });
+  const coldLowHit = cacheWarmth(t0, 50_000, t0 + 10 * 60_000, 0.05);
+  assert.deepEqual(coldLowHit, { state: "cold", elapsedMs: 600_000, remainingMs: 0, reason: "idle", lastHitRate: 0.05 });
 });
 
 test("shouldSuggestCompact: triggers on 120k tokens OR 75% window, respects 0 disable", () => {
