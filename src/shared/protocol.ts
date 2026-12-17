@@ -73,6 +73,8 @@ export interface AgentStep {
   text?: string;
   tool?: string;
   args?: Record<string, unknown>;
+  tokens?: { input: number; output: number; cache: number };
+  isError?: boolean;
 }
 
 export interface AgentMessage {
@@ -148,19 +150,53 @@ export interface QuotaWait {
 
 // ---------- Schwarm-Replay (siehe src/agents/replay.ts) ----------
 
-export interface ReplayStep { at: string; kind: AgentStep["kind"]; tool?: string; label: string }
+export interface ReplayStep {
+  at: string;
+  kind: AgentStep["kind"];
+  tool?: string;
+  label: string;
+  tokens?: { input: number; output: number; cache: number };
+  file?: string;
+  fileOp?: "read" | "write" | "exec";
+  isError?: boolean;
+}
 export interface ReplayAgent {
   id: string; parentId: string | null; role: string; typeName: string; model?: string;
-  tokens: number; start?: string; end?: string; steps: ReplayStep[];
+  tokens: number; inputTokens?: number; outputTokens?: number; cacheTokens?: number;
+  start?: string; end?: string; steps: ReplayStep[];
+}
+export interface ReplayAnalyticsMeta {
+  turns: number;
+  weeklyQuotaPct: number;
+  reserveUsd: number;
+  models: string[];
+}
+export interface ReplaySessionChoice {
+  sessionId: string;
+  title: string;
+  updatedAt?: string;
+  model?: string;
+  tokens?: number;
 }
 export interface ReplayData {
   title: string; sessionId: string; start?: string; end?: string;
   agents: ReplayAgent[];
   messages: { from: string; to: string; at: string; title?: string; text: string }[];
   locale: string; version: string; createdAt: string;
+  analytics?: ReplayAnalyticsMeta;
 }
-export type HostToReplay = { type: "replay"; data: ReplayData; canExport: boolean } | ThemeMessage;
-export type ReplayToHost = { type: "ready" } | { type: "export" } | { type: "openLink"; href: string } | { type: "copy"; text: string };
+export type HostToReplay =
+  | { type: "replay"; data: ReplayData; canExport: boolean; canOpenFiles?: boolean; sessions?: ReplaySessionChoice[]; compare?: ReplayData; initialMode?: "replay" | "compare" }
+  | { type: "compareData"; data: ReplayData | null; error?: string }
+  | ThemeMessage;
+export type ReplayToHost =
+  | { type: "ready" }
+  | { type: "export"; compare?: boolean }
+  | { type: "openLink"; href: string }
+  | { type: "copy"; text: string; kind?: "pr" | "benchmark" }
+  | { type: "selectCompare"; sessionId: string }
+  | { type: "openFile"; path: string }
+  | { type: "forkFromReplay"; prompt: string; title: string };
 
 // ---------- Agent Studio (siehe src/agents/studio.ts) ----------
 
@@ -714,6 +750,7 @@ export type SidebarToHost =
   | { type: "runTeam"; teamId: string; task?: string }
   | { type: "toolAdd" }
   | { type: "replaySession"; sessionId: string; title: string }
+  | { type: "compareSession"; sessionId: string; title: string }
   | { type: "openSettings" }
   | { type: "installHelp" }
   | { type: "runInstall" }

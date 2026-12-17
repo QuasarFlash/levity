@@ -1,5 +1,6 @@
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -83,4 +84,33 @@ test("security: replayHtml embeds SHA-256 CSP and scrubber preserves hyphenated 
     "--x:1",
   );
   assert.match(html, /<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'; connect-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'sha256-[^']+' 'sha256-[^']+'">/);
+});
+
+test("security: replayHtml safely embeds compare payload under strict SHA-256 CSP", () => {
+  const baseData = { title: "Base", sessionId: "s1", agents: [], messages: [], locale: "en", version: "0.5.2", createdAt: "2026-12-14T00:00:00Z" };
+  const compareData = {
+    title: "</script><img src=x>\u2028\u2029",
+    sessionId: "s2",
+    agents: [],
+    messages: [{ from: "a", to: "b", at: "2026-12-14T00:00:01Z", text: "</script><svg onload=alert(1)>\u2028\u2029" }],
+    locale: "en",
+    version: "0.5.2",
+    createdAt: "2026-12-14T00:00:02Z",
+  };
+  const html = replayHtml(baseData, "console.log(1);", "body{}", "--x:1", "", compareData);
+  assert.match(html, /connect-src 'none'/);
+
+  const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+  assert.equal(scripts.length, 2);
+  const [bootScript, appScript] = scripts;
+  assert.ok(bootScript.includes("window.__LEVITY_REPLAY_COMPARE__="));
+  assert.equal(/<\/script/i.test(bootScript), false);
+  assert.equal(bootScript.includes("<"), false);
+  assert.equal(bootScript.includes("\u2028"), false);
+  assert.equal(bootScript.includes("\u2029"), false);
+
+  const sha = (s: string) => `'sha256-${crypto.createHash("sha256").update(s, "utf8").digest("base64")}'`;
+  const cspMatch = /script-src ([^"]+)"/.exec(html);
+  assert.ok(cspMatch);
+  assert.equal(cspMatch[1], `${sha(bootScript)} ${sha(appScript)}`);
 });

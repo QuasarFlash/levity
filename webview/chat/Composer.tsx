@@ -2,7 +2,7 @@
 // Kontext-Leiste (aktive Datei, Auswahl, Probleme), Bilder per Einfügen/Ziehen, Verzweigen.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { AvailableCommand, ChatToHost, ConfigOption, EditorContext, HostToChat, ImageAttachment, Mention, PromptExtras, SavedPrompt } from "../../src/shared/protocol";
-import { CACHE_COLD_COMPACT_TOKENS, cacheWarmth, DEFAULT_COMPACT_HINT_TOKENS, shouldSuggestCompact } from "../../src/shared/cacheHealth";
+import { CACHE_COLD_COMPACT_TOKENS, cacheWarmth, type CacheWarmth, DEFAULT_COMPACT_HINT_TOKENS, shouldSuggestCompact } from "../../src/shared/cacheHealth";
 import { argChoices, buildSlashItems, filterSlash, parseSlash, slashAt, type SlashGroup, type SlashItem } from "./slash";
 import { formatTokens } from "./exportMarkdown";
 import type { QueuedPrompt } from "./state";
@@ -18,6 +18,7 @@ interface Props {
   commands: AvailableCommand[];
   context?: { used: number; size: number };
   lastTurnEndAt?: number;
+  lastTurnCacheHitRate?: number;
   compacted?: boolean;
   compactCount?: number;
   ecoSettings?: { compactHintTokens: number; ecoContext: boolean };
@@ -52,6 +53,26 @@ const MAX_IMAGES = 5;
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 interface PendingImage extends ImageAttachment { id: number; url: string }
 let imageSeq = 0;
+
+function warmthTooltip(w: CacheWarmth): string {
+  const mins = Math.floor(w.elapsedMs / 60_000);
+  const idleText = mins < 1 ? t("< 1 min idle") : t("~{0} min idle", mins);
+  const lines: string[] = [];
+  if (w.state === "warm") {
+    lines.push(t("Prompt cache is likely warm ({0}).", idleText));
+  } else if (w.state === "uncertain" && w.reason === "low_hit") {
+    lines.push(t("Cache state uncertain: last turn had a low cache hit ({0}).", idleText));
+  } else if (w.state === "uncertain") {
+    lines.push(t("Cache state uncertain after {0} – upstream eviction is possible.", idleText));
+  } else {
+    lines.push(t("Prompt cache is likely cold ({0}) – next turn will likely rebuild the cache.", idleText));
+  }
+  if (w.lastHitRate !== undefined) {
+    lines.push(t("Last turn measured cache hit: {0}%.", Math.round(w.lastHitRate * 100)));
+  }
+  lines.push(t("Implicit prompt caching has no fixed TTL; switching model or thinking resets it. Consider /compact before long pauses on large chats."));
+  return lines.join("\n");
+}
 
 function readImage(file: File): Promise<PendingImage> {
   return new Promise((resolve, reject) => {
@@ -128,21 +149,21 @@ export function Composer(p: Props) {
     setCompactDismissedAt(null);
   }, [p.sessionId, p.compactCount]);
 
-  const warmth = cacheWarmth(p.lastTurnEndAt, p.context?.used, nowTick);
+  const warmth = cacheWarmth(p.lastTurnEndAt, p.context?.used, nowTick, p.lastTurnCacheHitRate);
   useEffect(() => {
     const now0 = Date.now();
     setNowTick(now0);
     if (!p.lastTurnEndAt || p.busy) return;
-    const initial = cacheWarmth(p.lastTurnEndAt, p.context?.used, now0);
+    const initial = cacheWarmth(p.lastTurnEndAt, p.context?.used, now0, p.lastTurnCacheHitRate);
     if (!initial || initial.state === "cold") return;
     const h = setInterval(() => {
       const now = Date.now();
       setNowTick(now);
-      const next = cacheWarmth(p.lastTurnEndAt, p.context?.used, now);
+      const next = cacheWarmth(p.lastTurnEndAt, p.context?.used, now, p.lastTurnCacheHitRate);
       if (!next || next.state === "cold") clearInterval(h);
     }, 15_000);
     return () => clearInterval(h);
-  }, [p.lastTurnEndAt, p.context?.used, p.busy]);
+  }, [p.lastTurnEndAt, p.context?.used, p.lastTurnCacheHitRate, p.busy]);
 
   // ---- Slash-Menü (am Anfang ODER mitten im Text nach Leerzeichen): Befehle, am Anfang auch Argumente ----
   const allSlash = useMemo(() => buildSlashItems(p.commands, p.prompts), [p.commands, p.prompts]);
@@ -360,10 +381,6 @@ export function Composer(p: Props) {
   const coldLarge = warmth?.state === "cold" && (p.context?.used ?? 0) >= CACHE_COLD_COMPACT_TOKENS;
   const warnDismissed = compactDismissedAt !== null && (p.context?.used ?? 0) < compactDismissedAt + 30_000;
   const showCompactWarn = !p.busy && !warnDismissed && (compactSuggested || coldLarge);
-  const fmtCountdown = (ms: number) => {
-    const s = Math.max(0, Math.ceil(ms / 1000));
-    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
-  };
   const modeClass = mode ? `mode-${mode.currentValue.replace(/[^\w-]/g, "")}` : "";
   const libList = p.prompts.filter((x) => !libQuery || `${x.name} ${x.text}`.toLowerCase().includes(libQuery.toLowerCase()));
 
@@ -530,14 +547,12 @@ export function Composer(p: Props) {
         {warmth && !p.busy && (
           <span
             className={`cb-cache ${warmth.state}`}
-            title={
-              warmth.state === "warm"
-                ? t("Prompt cache is likely warm (~{0} left). Follow-ups now reuse cached tokens.", fmtCountdown(warmth.remainingMs))
-                : warmth.state === "cooling"
-                  ? t("Prompt cache is about to expire (~{0} left).", fmtCountdown(warmth.remainingMs))
-                  : t("Idle over 5 minutes – the next turn will likely rebuild the prompt cache. Consider /compact on long chats.")
-            }>
-            {warmth.state === "cold" ? `❄ ${t("Cache cold")}` : `⚡ ${t("Cache")} ${fmtCountdown(warmth.remainingMs)}`}
+            title={warmthTooltip(warmth)}>
+            {warmth.state === "warm"
+              ? `⚡ ${t("Cache ~warm")}`
+              : warmth.state === "uncertain"
+                ? `◐ ${t("Cache uncertain")}`
+                : `❄ ${t("Cache cold")}`}
           </span>
         )}
         {p.compacted && !p.context && !p.busy && (

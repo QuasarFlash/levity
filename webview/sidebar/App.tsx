@@ -862,7 +862,7 @@ function SessionRow({ s, snippet, query }: { s: SessionListItem; snippet?: strin
   const openMenuAt = (clientX: number, clientY: number, keyboard?: boolean) => {
     const row = rowRef.current?.getBoundingClientRect();
     if (!row) return;
-    const W = 176, H = 170;
+    const W = 176, H = 200;
     const x = Math.max(4, Math.min(clientX, window.innerWidth - W - 4));
     const y = clientY + H > window.innerHeight - 4 ? Math.max(4, clientY - H) : clientY;
     setMenuAt({ x: x - row.left, y: y - row.top, keyboard });
@@ -876,6 +876,7 @@ function SessionRow({ s, snippet, query }: { s: SessionListItem; snippet?: strin
   const rename = () => { setMenuOpen(false); send({ type: "renameSession", sessionId: s.sessionId, title: s.title }); };
   const remove = () => { setMenuOpen(false); send({ type: "deleteSession", sessionId: s.sessionId, title: s.title }); };
   const openReplay = () => { setMenuOpen(false); send({ type: "replaySession", sessionId: s.sessionId, title: s.title }); };
+  const compare = () => { setMenuOpen(false); send({ type: "compareSession", sessionId: s.sessionId, title: s.title }); };
   const dotClass = s.waitingApproval ? "warn" : s.lastError ? "err" : s.busy ? "run" : s.open ? "ok" : "";
   return (
     <li ref={rowRef} className={`sb-row ${s.open ? "open" : ""} ${s.pinned ? "pinned" : ""} ${s.waitingApproval ? "approval" : ""} ${menuOpen ? "menu-open" : ""}`} data-session={s.sessionId}
@@ -907,6 +908,7 @@ function SessionRow({ s, snippet, query }: { s: SessionListItem; snippet?: strin
         <div ref={menuRef} className="sb-row-menu" role="menu" style={{ left: menuAt.x, top: menuAt.y }}>
           <button type="button" role="menuitem" onClick={pin}><Icon name="pin" size={12} /> {s.pinned ? t("Unpin") : t("Pin")}</button>
           <button type="button" role="menuitem" onClick={openReplay}><Icon name="history" size={12} /> {t("Swarm replay")}</button>
+          <button type="button" role="menuitem" onClick={compare}><Icon name="swap" size={12} /> {t("Compare runs")}</button>
           <button type="button" role="menuitem" onClick={rename}><Icon name="edit" size={12} /> {t("Rename")}</button>
           <button type="button" role="menuitem" className="danger" onClick={remove} disabled={s.busy}><Icon name="trash" size={12} /> {t("Delete")}</button>
         </div>

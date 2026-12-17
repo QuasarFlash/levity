@@ -317,5 +317,9 @@
   "Clear": "Löschen",
   "Clear all local usage analytics?": "Alle lokalen Nutzungsanalysen löschen?",
   "This deletes your local usage history file. It cannot be undone.": "Dies löscht Ihre lokale Nutzungsverlaufsdatei. Dies kann nicht rückgängig gemacht werden.",
-  "Open Usage Analytics": "Nutzungsanalyse öffnen"
+  "Open Usage Analytics": "Nutzungsanalyse öffnen",
+  "Could not load comparison session.": "Vergleichssitzung konnte nicht geladen werden.",
+  "The file contains both compared sessions' prompts, agent answers and tool activity. Paths inside the workspace and your home folder are shortened. Check the content before you share it.": "Die Datei enthält die Eingaben, Agenten-Antworten und Werkzeug-Aktivität beider verglichener Sitzungen. Pfade im Arbeitsbereich und im Benutzerordner werden gekürzt. Prüfen Sie den Inhalt, bevor Sie ihn teilen.",
+  "Continuation prompt copied to clipboard": "Fortsetzungs-Prompt in die Zwischenablage kopiert",
+  "Comparison benchmark copied to clipboard": "Vergleichs-Benchmark in die Zwischenablage kopiert"
 }

@@ -317,5 +317,9 @@
   "Clear": "清除",
   "Clear all local usage analytics?": "要清除所有本地用量分析数据吗？",
   "This deletes your local usage history file. It cannot be undone.": "这会删除你的本地用量历史文件，且无法撤销。",
-  "Open Usage Analytics": "打开用量分析"
+  "Open Usage Analytics": "打开用量分析",
+  "Could not load comparison session.": "无法加载用于对比的会话。",
+  "The file contains both compared sessions' prompts, agent answers and tool activity. Paths inside the workspace and your home folder are shortened. Check the content before you share it.": "该文件包含两个对比会话的提示词、代理回答和工具活动。工作区和个人文件夹内的路径会被缩短。分享前请检查内容。",
+  "Continuation prompt copied to clipboard": "继续提示词已复制到剪贴板",
+  "Comparison benchmark copied to clipboard": "对比基准已复制到剪贴板"
 }
