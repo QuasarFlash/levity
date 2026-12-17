@@ -66,6 +66,18 @@ export function emptyTranscript(maxSteps?: number): TranscriptState {
   return { offset: 0, rest: "", steps: [], stepCount: 0, tokens: { input: 0, output: 0, cache: 0 }, lastOpen: false, maxSteps };
 }
 
+const ERROR_RESULT_PATTERNS: readonly RegExp[] = [
+  /\bCommand exited with code [1-9]\d*\b/i,
+  /\bexit(?:ed with)? code[:\s]+[1-9]\d*\b/i,
+  /^(?:Error|TypeError|SyntaxError|ReferenceError|RangeError|ENOENT|EPERM|EACCES|FATAL)\b[:\s]/m,
+  /\b(?:Edit failed|Tool call failed|ENOENT:|EPERM:)\b/i,
+];
+
+/** Konservative Fehlererkennung für Werkzeug-Ausgaben (vermeidet Fehlalarme wie „0 errors“). */
+export function isErrorResultText(text: string): boolean {
+  return ERROR_RESULT_PATTERNS.some((re) => re.test(text));
+}
+
 /** Wendet eine Transcript-Zeile auf den Zustand an. */
 export function applyTranscriptLine(st: TranscriptState, line: Record<string, unknown>): void {
   if (!line || typeof line !== "object") return;
@@ -75,9 +87,13 @@ export function applyTranscriptLine(st: TranscriptState, line: Record<string, un
   const toolCalls = Array.isArray(line.tool_calls) ? line.tool_calls : [];
   st.turnDone = line.type === "PLANNER_RESPONSE" && line.status === "DONE" && toolCalls.length === 0;
   st.lastWasTool = line.type === "PLANNER_RESPONSE" && toolCalls.length > 0;
-  if (typeof line.input_tokens === "number") st.tokens.input += line.input_tokens;
-  if (typeof line.output_tokens === "number") st.tokens.output += line.output_tokens;
-  if (typeof line.cache_read_tokens === "number") st.tokens.cache += line.cache_read_tokens;
+  const input = typeof line.input_tokens === "number" ? line.input_tokens : 0;
+  const output = typeof line.output_tokens === "number" ? line.output_tokens : 0;
+  const cache = typeof line.cache_read_tokens === "number" ? line.cache_read_tokens : 0;
+  if (input) st.tokens.input += input;
+  if (output) st.tokens.output += output;
+  if (cache) st.tokens.cache += cache;
+  const stepTokens = input > 0 || output > 0 || cache > 0 ? { input, output, cache } : undefined;
   if (line.model) st.model = String(line.model);
   const idx = typeof line.step_index === "number" ? line.step_index : st.stepCount;
   const push = (s: AgentStep) => { st.steps.push(s); st.stepCount++; };
@@ -87,15 +103,26 @@ export function applyTranscriptLine(st: TranscriptState, line: Record<string, un
     // Von Hooks eingespielte Texte (z. B. Plugins beim Sitzungsstart) sind Rauschen, keine Agenten-Nachricht
     if (!/^The following system message was injected by a \S+ hook/i.test(text)) push({ index: idx, kind: "message", at, text: clip(text) });
   } else if (line.type === "PLANNER_RESPONSE") {
-    if (typeof line.content === "string" && line.content.trim()) push({ index: idx, kind: "text", at, text: clip(line.content.trim()) });
+    // Token-Zähler gelten für die gesamte Planner-Zeile; nur am ersten Schritt anhängen, um Doppelzählung zu vermeiden.
+    let tokensUsed = false;
+    const nextTokens = () => {
+      if (tokensUsed || !stepTokens) return undefined;
+      tokensUsed = true;
+      return stepTokens;
+    };
+    if (typeof line.content === "string" && line.content.trim()) {
+      const tokens = nextTokens();
+      push({ index: idx, kind: "text", at, text: clip(line.content.trim()), ...(tokens ? { tokens } : {}) });
+    }
     for (const rawTc of toolCalls) {
       const tc = (rawTc && typeof rawTc === "object" ? rawTc : {}) as { name?: unknown; args?: unknown };
-      push({ index: idx, kind: "tool", at, tool: String(tc.name ?? "tool"), args: decodeArgs(tc.args) });
+      const tokens = nextTokens();
+      push({ index: idx, kind: "tool", at, tool: String(tc.name ?? "tool"), args: decodeArgs(tc.args), ...(tokens ? { tokens } : {}) });
     }
   } else if (typeof line.content === "string" && line.content.trim()) {
     // Werkzeug-Ergebnis: Kopfzeilen "Created At/Completed At" entfernen
     const text = line.content.replace(/^(Created At|Completed At):.*\n?/gm, "").trim();
-    push({ index: idx, kind: "result", at, text: clip(text, 600) });
+    push({ index: idx, kind: "result", at, text: clip(text, 600), ...(isErrorResultText(text) ? { isError: true } : {}) });
   }
   const max = st.maxSteps ?? MAX_STEPS;
   if (st.steps.length > max) st.steps.splice(0, st.steps.length - max);

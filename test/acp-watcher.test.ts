@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { AcpConnection } from "../src/agy/acpConnection";
 import { checkLayout } from "../src/agents/brainCompat";
-import { BrainReader } from "../src/agents/brain";
+import { applyTranscriptLine, BrainReader, emptyTranscript, isErrorResultText } from "../src/agents/brain";
 import { AgentDefinitions } from "../src/agents/definitions";
 import { AgentWatcher } from "../src/agents/watcher";
 import { QuotaQueue, waitDelay } from "../src/features/quotaQueue";
@@ -155,4 +155,126 @@ test("buildReplay: builds scrubbed timeline with agents and messages", () => {
   assert.equal(data.title, "Audit .");
   assert.equal(data.agents.length, 1);
   assert.equal(data.agents[0].steps[0].label, "Checking .\\a.ts");
+});
+
+test("applyTranscriptLine: attaches tokens only to first emitted step of multi-tool PLANNER_RESPONSE", () => {
+  const st = emptyTranscript();
+  applyTranscriptLine(st, {
+    step_index: 1,
+    type: "PLANNER_RESPONSE",
+    content: "Reading files now.",
+    status: "DONE",
+    created_at: "2026-12-14T10:00:01Z",
+    input_tokens: 12000,
+    output_tokens: 400,
+    cache_read_tokens: 8000,
+    tool_calls: [
+      { name: "read_file", args: { Path: JSON.stringify("src/a.ts") } },
+      { name: "read_file", args: { Path: JSON.stringify("src/b.ts") } },
+    ],
+  });
+  assert.equal(st.steps.length, 3);
+  assert.deepEqual(st.steps[0].tokens, { input: 12000, output: 400, cache: 8000 });
+  assert.equal(st.steps[1].tokens, undefined);
+  assert.equal(st.steps[2].tokens, undefined);
+  const sumIn = st.steps.reduce((acc, s) => acc + (s.tokens?.input ?? 0), 0);
+  const sumOut = st.steps.reduce((acc, s) => acc + (s.tokens?.output ?? 0), 0);
+  const sumCache = st.steps.reduce((acc, s) => acc + (s.tokens?.cache ?? 0), 0);
+  assert.equal(sumIn, st.tokens.input);
+  assert.equal(sumOut, st.tokens.output);
+  assert.equal(sumCache, st.tokens.cache);
+
+  // When text is empty, tokens attach to the first tool call only
+  const st2 = emptyTranscript();
+  applyTranscriptLine(st2, {
+    step_index: 0,
+    type: "PLANNER_RESPONSE",
+    content: "   ",
+    status: "DONE",
+    created_at: "2026-12-14T10:00:02Z",
+    input_tokens: 500,
+    output_tokens: 50,
+    tool_calls: [
+      { name: "read_file", args: { Path: JSON.stringify("src/a.ts") } },
+      { name: "read_file", args: { Path: JSON.stringify("src/b.ts") } },
+    ],
+  });
+  assert.equal(st2.steps.length, 2);
+  assert.deepEqual(st2.steps[0].tokens, { input: 500, output: 50, cache: 0 });
+  assert.equal(st2.steps[1].tokens, undefined);
+});
+
+test("isErrorResultText: conservatively flags real failures and ignores benign zero-error logs", () => {
+  assert.equal(isErrorResultText("Command exited with code 1"), true);
+  assert.equal(isErrorResultText("exited with code: 2"), true);
+  assert.equal(isErrorResultText("TypeError: undefined is not a function"), true);
+  assert.equal(isErrorResultText("Edit failed: target not found"), true);
+  assert.equal(isErrorResultText("0 errors, 243 passing"), false);
+  assert.equal(isErrorResultText("Completed with no errors"), false);
+  assert.equal(isErrorResultText("Process finished with exit code 0"), false);
+});
+
+test("buildReplay: populates token breakdown, scrubbed fileOps, conservative isError, and analytics", () => {
+  const root = mkTmp("lv-breplay-rich-");
+  const sys = path.join(root, "s1", ".system_generated");
+  fs.mkdirSync(path.join(sys, "logs"), { recursive: true });
+  const ws = "C:\\Users\\dev\\repo";
+  fs.writeFileSync(path.join(sys, "logs", "transcript.jsonl"), [
+    JSON.stringify({
+      step_index: 0,
+      type: "PLANNER_RESPONSE",
+      content: "Reading and editing",
+      status: "DONE",
+      created_at: "2026-12-14T10:00:00Z",
+      input_tokens: 1000,
+      output_tokens: 200,
+      cache_read_tokens: 600,
+      tool_calls: [
+        { name: "read_file", args: { AbsolutePath: JSON.stringify(`${ws}\\src\\a.ts`) } },
+        { name: "edit_file", args: { TargetFile: JSON.stringify(`${ws}\\src\\b.ts`) } },
+        { name: "write_file", args: { FilePath: JSON.stringify(`${ws}\\src\\c.ts`) } },
+        { name: "replace_file_content", args: { File: JSON.stringify(`${ws}\\src\\d.ts`) } },
+        { name: "view_file", args: { path: JSON.stringify(`${ws}\\src\\e.ts`) } },
+        { name: "run_command", args: { CommandLine: JSON.stringify("npm test") } },
+      ],
+    }),
+    JSON.stringify({ step_index: 1, type: "TOOL_RESULT", content: "Command exited with code 1\nFailed test", created_at: "2026-12-14T10:00:02Z" }),
+    JSON.stringify({ step_index: 2, type: "TOOL_RESULT", content: "Error: ENOENT: no such file", created_at: "2026-12-14T10:00:03Z" }),
+    JSON.stringify({ step_index: 3, type: "TOOL_RESULT", content: "0 errors, 243 passing", created_at: "2026-12-14T10:00:04Z" }),
+  ].join("\n") + "\n");
+
+  const analytics = { turns: 3, weeklyQuotaPct: 42, reserveUsd: 1.25, models: ["gemini-pro"] };
+  const data = buildReplay(root, "s1", {
+    title: "Rich replay",
+    workspace: ws,
+    home: "C:\\Users\\dev",
+    locale: "en",
+    version: "0.5.2",
+    analytics,
+  });
+
+  assert.deepEqual(data.analytics, analytics);
+  const agent = data.agents[0];
+  assert.equal(agent.inputTokens, 1000);
+  assert.equal(agent.outputTokens, 200);
+  assert.equal(agent.cacheTokens, 600);
+
+  const steps = agent.steps;
+  assert.deepEqual(steps[0].tokens, { input: 1000, output: 200, cache: 600 });
+  assert.equal(steps[1].fileOp, "read");
+  assert.equal(steps[1].file, "src/a.ts");
+  assert.equal(steps[2].fileOp, "write");
+  assert.equal(steps[2].file, "src/b.ts");
+  assert.equal(steps[3].fileOp, "write");
+  assert.equal(steps[3].file, "src/c.ts");
+  assert.equal(steps[4].fileOp, "write");
+  assert.equal(steps[4].file, "src/d.ts");
+  assert.equal(steps[5].fileOp, "read");
+  assert.equal(steps[5].file, "src/e.ts");
+  assert.equal(steps[6].fileOp, "exec");
+  assert.equal(steps[6].file, undefined);
+
+  assert.equal(steps[7].isError, true);
+  assert.equal(steps[8].isError, true);
+  assert.equal(steps[9].isError, undefined);
 });

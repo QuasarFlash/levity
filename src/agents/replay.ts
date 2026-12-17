@@ -2,11 +2,14 @@
 // (alle Agenten mit allen Schritten, Nachrichten zwischen Agenten), bereinigt um lokale Pfade.
 import crypto from "node:crypto";
 import os from "node:os";
-import type { AgentNode, AgentStep, ReplayAgent, ReplayData, ReplayStep } from "../shared/protocol";
+import type { AgentNode, AgentStep, ReplayAgent, ReplayAnalyticsMeta, ReplayData, ReplayStep } from "../shared/protocol";
 import { BrainReader } from "./brain";
 
 const MAX_STEPS = 20_000;
 const ARG_KEYS = ["AbsolutePath", "TargetFile", "FilePath", "File", "Path", "path", "DirectoryPath", "SearchPath", "CommandLine", "Command", "Query", "Url", "Pattern"];
+const FILE_ARG_KEYS = ["AbsolutePath", "TargetFile", "FilePath", "File", "Path", "path"];
+const WRITE_TOOLS = new Set(["edit_file", "write_file", "replace_file_content", "multi_replace_file_content", "write_to_file", "create_file", "apply_patch"]);
+const READ_TOOLS = new Set(["read_file", "view_file", "view_file_outline", "view_code_item"]);
 
 const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n) + "…" : s);
 
@@ -70,20 +73,50 @@ export function stepLabel(s: AgentStep): string {
   return clip(plainText(s.text ?? ""), s.kind === "result" ? 240 : 400);
 }
 
+function extractFileInfo(s: AgentStep, scrub: (t: string) => string): { file?: string; fileOp?: "read" | "write" | "exec" } {
+  if (s.kind !== "tool") return {};
+  const tool = s.tool ?? "";
+  if (tool === "run_command") return { fileOp: "exec" };
+  const fileOp: "read" | "write" | undefined = WRITE_TOOLS.has(tool) ? "write" : READ_TOOLS.has(tool) ? "read" : undefined;
+  const args = s.args ?? {};
+  const key = FILE_ARG_KEYS.find((k) => typeof args[k] === "string" && (args[k] as string).trim());
+  let file: string | undefined;
+  if (key) {
+    const cleaned = scrub((args[key] as string).trim()).replace(/\\/g, "/").replace(/^\.\//, "");
+    if (cleaned) file = cleaned;
+  }
+  return { ...(file ? { file } : {}), ...(fileOp ? { fileOp } : {}) };
+}
+
 function toStep(s: AgentStep, scrub: (t: string) => string): ReplayStep {
-  return { at: s.at ?? "", kind: s.kind, tool: s.tool, label: scrub(stepLabel(s)) };
+  return {
+    at: s.at ?? "",
+    kind: s.kind,
+    tool: s.tool,
+    label: scrub(stepLabel(s)),
+    ...(s.tokens ? { tokens: s.tokens } : {}),
+    ...extractFileInfo(s, scrub),
+    ...(s.isError ? { isError: true } : {}),
+  };
 }
 
 function toAgent(n: AgentNode, scrub: (t: string) => string): ReplayAgent {
   return {
     id: n.id, parentId: n.parentId, role: scrub(n.role), typeName: n.typeName, model: n.model,
     tokens: n.tokens.input + n.tokens.output,
+    inputTokens: n.tokens.input,
+    outputTokens: n.tokens.output,
+    cacheTokens: n.tokens.cache,
     start: n.startedAt, end: n.lastActivityAt,
     steps: n.steps.filter((s) => s.at).map((s) => toStep(s, scrub)),
   };
 }
 
-export function buildReplay(root: string, sessionId: string, opts: { title: string; workspace?: string; home?: string; locale: string; version: string }): ReplayData {
+export function buildReplay(
+  root: string,
+  sessionId: string,
+  opts: { title: string; workspace?: string; home?: string; locale: string; version: string; analytics?: ReplayAnalyticsMeta },
+): ReplayData {
   const reader = new BrainReader(root, MAX_STEPS);
   const nodes = reader.readTree(sessionId, { rootTitle: opts.title, now: 0 });
   const scrub = scrubber(opts.workspace, opts.home);
@@ -103,15 +136,25 @@ export function buildReplay(root: string, sessionId: string, opts: { title: stri
   return {
     title: scrub(opts.title), sessionId, start: times[0], end: times[times.length - 1],
     agents, messages, locale: opts.locale, version: opts.version, createdAt: new Date().toISOString(),
+    ...(opts.analytics ? { analytics: opts.analytics } : {}),
   };
+}
+
+function safeJson(v: unknown): string {
+  return JSON.stringify(v)
+    .replace(/</g, "\\u003c")
+    .replace(/\u2028/g, "\\u2028")
+    .replace(/\u2029/g, "\\u2029")
+    .replace(/<\/script/gi, "<\\/script");
 }
 
 /** Eigenständige HTML-Datei: Replay-Oberfläche + Daten, ohne Netzwerkzugriffe und mit Hash-CSP. */
 /** `i18n` = Skript mit der Übersetzungstabelle (siehe i18nScript), leer = Englisch. */
-export function replayHtml(data: ReplayData, js: string, css: string, themeVars: string, i18n = ""): string {
-  const json = JSON.stringify(data).replace(/</g, "\\u003c").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
+export function replayHtml(data: ReplayData, js: string, css: string, themeVars: string, i18n = "", compare?: ReplayData): string {
+  const json = safeJson(data);
+  const compareScript = compare ? `window.__LEVITY_REPLAY_COMPARE__=${safeJson(compare)};` : "";
   const safeJs = js.replace(/<\/script/gi, "<\\/script");
-  const bootScript = `${i18n.replace(/<\/script/gi, "<\\/script")}window.__LEVITY_REPLAY__=${json};window.acquireVsCodeApi=function(){return{postMessage:function(){},getState:function(){},setState:function(){}}};`;
+  const bootScript = `${i18n.replace(/<\/script/gi, "<\\/script")}window.__LEVITY_REPLAY__=${json};${compareScript}window.acquireVsCodeApi=function(){return{postMessage:function(){},getState:function(){},setState:function(){}}};`;
   const sha256 = (s: string) => `'sha256-${crypto.createHash("sha256").update(s, "utf8").digest("base64")}'`;
   const csp = [
     "default-src 'none'",
