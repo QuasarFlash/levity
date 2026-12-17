@@ -711,6 +711,78 @@ body { background: var(--lv-bg); }
   font-size: 12px;
 }
 
+/* ---------- Prompt Cache Health & Diagnostics ---------- */
+.an-cache-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.an-cache-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.an-cache-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.an-cache-rate.is-ok {
+  color: var(--lv-ok);
+  border-color: color-mix(in srgb, var(--lv-ok) 40%, transparent);
+}
+
+.an-cache-rate.is-warn,
+.an-cache-causes .is-warn {
+  color: var(--lv-warn);
+  border-color: color-mix(in srgb, var(--lv-warn) 45%, transparent);
+}
+
+.an-cache-bar-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.an-cache-bar {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--lv-subtle-2);
+  overflow: hidden;
+}
+
+.an-cache-bar-hit {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--lv-ok);
+}
+
+.an-cache-bar-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  flex-wrap: wrap;
+}
+
+.an-cache-causes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.an-cache-note {
+  margin: 0;
+  font-size: 11.5px;
+}
+
 @container (width < 320px) {
   .an-share-track {
     display: none;

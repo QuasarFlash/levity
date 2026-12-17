@@ -27,6 +27,7 @@ function kindLabel(kind: string): string {
     case "diff": return t("git diff");
     case "knowledge": return t("project knowledge");
     case "map": return t("project map");
+    case "chat": return t("recent chat");
     case "large": return t("whole file");
     case "need": return t("requested");
     default: return kind;

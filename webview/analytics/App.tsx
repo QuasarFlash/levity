@@ -372,6 +372,8 @@ export function App() {
               </section>
             )}
 
+            <CacheHealthCard cacheHealth={summary.cacheHealth} locale={locale} />
+
             <DailyChartCard
               daily={summary.daily}
               metric={chartMetric}
@@ -595,6 +597,58 @@ function SavingsChips({ savings, locale }: { savings: AnalyticsSummary["savings"
         </span>
       )}
     </div>
+  );
+}
+
+function CacheHealthCard({
+  cacheHealth,
+  locale,
+}: {
+  cacheHealth: AnalyticsSummary["cacheHealth"];
+  locale: string;
+}) {
+  const totalIn = cacheHealth.cachedTokens + cacheHealth.uncachedInputTokens;
+  const hitPct = totalIn > 0 ? Math.round((cacheHealth.cachedTokens / totalIn) * 100) : 0;
+  return (
+    <section className="an-card an-cache-card" aria-labelledby="an-cache-heading">
+      <div className="an-cache-head">
+        <div className="an-cache-title-wrap">
+          <Icon name="bolt" size={14} />
+          <h2 id="an-cache-heading" className="an-card-title">{t("Prompt Cache Health & Diagnostics")}</h2>
+        </div>
+        {totalIn > 0 && (
+          <span className={`lv-pill an-cache-rate ${hitPct >= 50 ? "is-ok" : hitPct >= 20 ? "" : "is-warn"}`}>
+            {t("{0}% cache hit rate", String(hitPct))}
+          </span>
+        )}
+      </div>
+      {totalIn === 0 ? (
+        <p className="lv-muted an-table-empty">{t("No input/cache token telemetry recorded in this range yet.")}</p>
+      ) : (
+        <>
+          <div className="an-cache-bar-wrap">
+            <div className="an-cache-bar" role="img" aria-label={t("{0}% cache hit rate", String(hitPct))}>
+              <span className="an-cache-bar-hit" style={{ width: `${hitPct}%` }} />
+            </div>
+            <div className="an-cache-bar-meta">
+              <span>{t("Cached input")}: <strong>{formatCompactTokens(cacheHealth.cachedTokens, locale)}</strong></span>
+              <span className="lv-muted">{t("Uncached input")}: <strong>{formatCompactTokens(cacheHealth.uncachedInputTokens, locale)}</strong></span>
+            </div>
+          </div>
+          <div className="an-cache-causes">
+            <span className={`lv-pill ${cacheHealth.misses > 0 ? "is-warn" : ""}`}>
+              {t("{0} cache misses", cacheHealth.misses.toLocaleString(locale))}
+            </span>
+            <span className="lv-pill">{t("Idle > 5 min")}: {cacheHealth.missesByReason.idleGap.toLocaleString(locale)}</span>
+            <span className="lv-pill">{t("Model switch")}: {cacheHealth.missesByReason.modelSwitch.toLocaleString(locale)}</span>
+            <span className="lv-pill">{t("Upstream / context")}: {cacheHealth.missesByReason.upstream.toLocaleString(locale)}</span>
+          </div>
+          <p className="lv-muted an-cache-note">
+            {t("Pauses over 5 minutes or switching models mid-chat invalidate ephemeral prompt caches. Use /compact on long chats before resuming.")}
+          </p>
+        </>
+      )}
+    </section>
   );
 }
 

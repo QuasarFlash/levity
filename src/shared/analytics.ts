@@ -1,5 +1,6 @@
 // Browser-safe pure analytics types, pricing estimates, aggregation, and export helpers.
 // Zero Node and zero vscode imports so both extension host and webviews can import it directly.
+import { CACHE_MIN_INPUT_TOKENS, computeTurnCache } from "./cacheHealth";
 
 export type AnalyticsRange = "today" | "7d" | "30d" | "all";
 
@@ -100,11 +101,24 @@ export interface AnalyticsTip {
   params: Record<string, string | number>;
 }
 
+export interface CacheHealthSummary {
+  cachedTokens: number;
+  uncachedInputTokens: number;
+  evaluatedTurns: number;
+  misses: number;
+  missesByReason: {
+    idleGap: number;
+    modelSwitch: number;
+    upstream: number;
+  };
+}
+
 export interface AnalyticsSummary {
   range: AnalyticsRange;
   turnCount: number;
   totalTokens: number;
   cacheHitRate: number; // 0..1
+  cacheHealth: CacheHealthSummary;
   reserveUsd: number;
   reserveTurns: number;
   quotaByWindow: QuotaWindowTotal[];
@@ -296,6 +310,7 @@ export function aggregateAnalytics(
   >();
 
   const fixedDailyRange = range === "7d" || range === "30d";
+  const inRangeTurns: Array<{ ts: number; event: TurnAnalyticsEvent }> = [];
   const getDaily = (date: string): DailyPoint | undefined => {
     const existing = dailyMap.get(date);
     if (existing || fixedDailyRange) return existing;
@@ -315,6 +330,7 @@ export function aggregateAnalytics(
     }
 
     turnCount += 1;
+    inRangeTurns.push({ ts, event });
     const tokensTotal = nonNeg(event.tokens?.total);
     totalTokens += tokensTotal;
     totalInput += nonNeg(event.tokens?.input);
@@ -417,6 +433,7 @@ export function aggregateAnalytics(
     .map((d) => ({ ...d, weeklyQuotaPct: round4(d.weeklyQuotaPct), reserveUsd: round4(d.reserveUsd) }))
     .sort((a, b) => a.date.localeCompare(b.date));
 
+  const cacheHealth = buildCacheHealth(inRangeTurns, totalCacheRead, totalInput);
   const tips = buildTips({ byRole, savings, turnCount, totalTokens, cacheHitRate, reserveUsd: roundedReserveUsd });
 
   return {
@@ -424,6 +441,7 @@ export function aggregateAnalytics(
     turnCount,
     totalTokens,
     cacheHitRate,
+    cacheHealth,
     reserveUsd: roundedReserveUsd,
     reserveTurns,
     quotaByWindow,
@@ -434,6 +452,41 @@ export function aggregateAnalytics(
     daily,
     tips,
   };
+}
+
+function buildCacheHealth(
+  turns: Array<{ ts: number; event: TurnAnalyticsEvent }>,
+  cachedTokens: number,
+  uncachedInputTokens: number,
+): CacheHealthSummary {
+  const ordered = [...turns].sort((a, b) => a.ts - b.ts);
+  const lastBySession = new Map<string, { atMs: number; model?: string }>();
+  let evaluatedTurns = 0;
+  let misses = 0;
+  const missesByReason = { idleGap: 0, modelSwitch: 0, upstream: 0 };
+
+  for (const { ts, event } of ordered) {
+    const prev = lastBySession.get(event.sessionId);
+    const input = nonNeg(event.tokens?.input);
+    const cacheRead = nonNeg(event.tokens?.cacheRead);
+    const stats = computeTurnCache(
+      { input, cacheRead },
+      prev,
+      { atMs: ts, model: event.model },
+    );
+    if (prev && input + cacheRead >= CACHE_MIN_INPUT_TOKENS) {
+      evaluatedTurns += 1;
+      if (stats.isMiss) {
+        misses += 1;
+        if (stats.missReason === "idle_gap") missesByReason.idleGap += 1;
+        else if (stats.missReason === "model_switch") missesByReason.modelSwitch += 1;
+        else missesByReason.upstream += 1;
+      }
+    }
+    lastBySession.set(event.sessionId, { atMs: ts, model: event.model });
+  }
+
+  return { cachedTokens, uncachedInputTokens, evaluatedTurns, misses, missesByReason };
 }
 
 function buildTips(ctx: {

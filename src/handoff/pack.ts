@@ -8,7 +8,7 @@ import type { HandoffLevel } from "../shared/protocol";
 export type { HandoffLevel };
 
 export type PartKind =
-  | "question" | "selection" | "openFile" | "mention" | "import" | "problems" | "diff" | "knowledge" | "map" | "large" | "need";
+  | "question" | "selection" | "chat" | "openFile" | "mention" | "import" | "problems" | "diff" | "knowledge" | "map" | "large" | "need";
 
 /** Ein Baustein des Pakets, wie ihn context.ts liefert. */
 export interface SourcePart {
@@ -78,7 +78,7 @@ function inLevel(kind: PartKind, level: HandoffLevel): boolean {
 }
 
 /** Kürzungsreihenfolge (zuerst gekürzt → zuletzt). Frage, Auswahl, Probleme und NEED-Dateien werden nie still gekürzt. */
-export const CUT_ORDER: PartKind[] = ["map", "import", "diff", "knowledge", "openFile", "mention"];
+export const CUT_ORDER: PartKind[] = ["map", "import", "diff", "knowledge", "openFile", "chat", "mention"];
 const MIN_KEEP = 400; // darunter lieber ganz weglassen
 
 const TRUNC_NOTE = "[… truncated by Levity to fit the size limit]";
@@ -128,7 +128,7 @@ export function answerFormat(id: string): string {
 }
 
 const LABEL_FOR: Partial<Record<PartKind, string>> = {
-  selection: "Selected code", openFile: "Open file", mention: "File", import: "Imported file", problems: "Problems",
+  selection: "Selected code", chat: "Recent chat context", openFile: "Open file", mention: "File", import: "Imported file", problems: "Problems",
   diff: "Current changes (git diff)", knowledge: "Project knowledge", map: "Project map", large: "File", need: "Requested file",
 };
 
@@ -136,7 +136,7 @@ function renderPart(p: SourcePart, text: string, truncated: boolean): string {
   const head = `### ${LABEL_FOR[p.kind] ?? p.label}${p.rel ? `: ${p.rel}` : ""}${p.kind === "selection" ? ` (${p.label})` : ""}${truncated ? " [truncated]" : ""}`;
   if (p.kind === "map" || p.kind === "problems") return `${head}\n${text}`;
   const fence = fenceFor(text);
-  const lang = p.kind === "diff" ? "diff" : p.kind === "knowledge" ? "markdown" : p.lang ?? "";
+  const lang = p.kind === "diff" ? "diff" : p.kind === "knowledge" || p.kind === "chat" ? "markdown" : p.lang ?? "";
   return `${head}\n${fence}${lang}\n${text}\n${fence}`;
 }
 

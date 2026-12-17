@@ -1,0 +1,142 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  CACHE_TTL_MS,
+  cacheWarmth,
+  computeTurnCache,
+  DEFAULT_COMPACT_HINT_TOKENS,
+  shouldSuggestCompact,
+} from "../src/shared/cacheHealth";
+import { extractRecentChatContext } from "../src/shared/contextText";
+import { aggregateAnalytics, type TurnAnalyticsEvent } from "../src/shared/analytics";
+
+test("computeTurnCache: hitRate, first turn, idle_gap, model_switch, upstream", () => {
+  const t0 = Date.UTC(2026, 11, 17, 10, 0, 0);
+
+  // First turn is never counted as a miss
+  const first = computeTurnCache({ input: 40_000, cacheRead: 0 }, undefined, { atMs: t0, model: "claude-sonnet" });
+  assert.equal(first.isMiss, false);
+  assert.equal(first.missReason, "first_turn");
+  assert.equal(first.hitRate, 0);
+
+  // Healthy warm hit
+  const warm = computeTurnCache(
+    { input: 5_000, cacheRead: 45_000 },
+    { atMs: t0, model: "claude-sonnet" },
+    { atMs: t0 + 60_000, model: "claude-sonnet" },
+  );
+  assert.equal(warm.isMiss, false);
+  assert.equal(warm.hitRate, 0.9);
+  assert.equal(warm.missReason, undefined);
+
+  // Idle gap > 5 min
+  const idle = computeTurnCache(
+    { input: 30_000, cacheRead: 1_000 },
+    { atMs: t0, model: "claude-sonnet" },
+    { atMs: t0 + CACHE_TTL_MS + 10_000, model: "claude-sonnet" },
+  );
+  assert.equal(idle.isMiss, true);
+  assert.equal(idle.missReason, "idle_gap");
+
+  // Model switch mid-session
+  const switched = computeTurnCache(
+    { input: 25_000, cacheRead: 0 },
+    { atMs: t0, model: "claude-sonnet" },
+    { atMs: t0 + 30_000, model: "gemini-pro" },
+  );
+  assert.equal(switched.isMiss, true);
+  assert.equal(switched.missReason, "model_switch");
+
+  // Upstream eviction (same model, < 5 min, low hit rate)
+  const upstream = computeTurnCache(
+    { input: 20_000, cacheRead: 500 },
+    { atMs: t0, model: "claude-sonnet" },
+    { atMs: t0 + 45_000, model: "claude-sonnet" },
+  );
+  assert.equal(upstream.isMiss, true);
+  assert.equal(upstream.missReason, "upstream");
+
+  // Small turn (< 15k) is not flagged as a miss
+  const small = computeTurnCache(
+    { input: 2_000, cacheRead: 0 },
+    { atMs: t0, model: "claude-sonnet" },
+    { atMs: t0 + 45_000, model: "claude-sonnet" },
+  );
+  assert.equal(small.isMiss, false);
+});
+
+test("cacheWarmth: warm, cooling, cold, and hidden below 15k context", () => {
+  const t0 = 1_000_000;
+  assert.equal(cacheWarmth(undefined, 50_000, t0), null);
+  assert.equal(cacheWarmth(t0, 10_000, t0 + 10_000), null);
+
+  const w = cacheWarmth(t0, 50_000, t0 + 60_000);
+  assert.deepEqual(w, { state: "warm", remainingMs: 240_000 });
+
+  const c = cacheWarmth(t0, 50_000, t0 + 260_000);
+  assert.deepEqual(c, { state: "cooling", remainingMs: 40_000 });
+
+  const cold = cacheWarmth(t0, 50_000, t0 + 310_000);
+  assert.deepEqual(cold, { state: "cold", remainingMs: 0 });
+});
+
+test("shouldSuggestCompact: triggers on 120k tokens OR 75% window, respects 0 disable", () => {
+  assert.equal(DEFAULT_COMPACT_HINT_TOKENS, 120_000);
+  assert.equal(shouldSuggestCompact({ used: 90_000, size: 1_000_000 }, 120_000).suggest, false);
+  const byTokens = shouldSuggestCompact({ used: 125_000, size: 1_000_000 }, 120_000);
+  assert.equal(byTokens.suggest, true);
+  assert.equal(byTokens.reason, "tokens");
+
+  // Disabled token hint still warns at 75%
+  assert.equal(shouldSuggestCompact({ used: 200_000, size: 1_000_000 }, 0).suggest, false);
+  const byPct = shouldSuggestCompact({ used: 760_000, size: 1_000_000 }, 0);
+  assert.equal(byPct.suggest, true);
+  assert.equal(byPct.reason, "percent");
+});
+
+test("extractRecentChatContext: extracts last 2 user+assistant turns, skips tools, clips cleanly", () => {
+  const items = [
+    { kind: "user", text: "Turn 1 question" },
+    { kind: "tool", text: "ignored tool noise" },
+    { kind: "text", text: "Turn 1 answer" },
+    { kind: "user", text: "Turn 2 question" },
+    { kind: "text", text: "Option 1\nOption 2\nOption 3: Analytics" },
+    { kind: "user", text: "Turn 3 question" },
+    { kind: "text", text: "Turn 3 answer" },
+  ];
+  const ctx = extractRecentChatContext(items, 4000, 2);
+  assert.ok(ctx);
+  assert.equal(ctx.includes("Turn 1"), false);
+  assert.equal(ctx.includes("ignored tool noise"), false);
+  assert.equal(ctx.includes("Option 3: Analytics"), true);
+  assert.equal(ctx.includes("Turn 3 answer"), true);
+
+  // Clipping keeps the most recent tail
+  const longCtx = extractRecentChatContext([
+    { kind: "user", text: "A".repeat(3000) },
+    { kind: "text", text: "Latest option 3 details" },
+  ], 500, 2);
+  assert.ok(longCtx && longCtx.length <= 530);
+  assert.equal(longCtx.includes("Latest option 3 details"), true);
+  assert.equal(extractRecentChatContext([]), undefined);
+});
+
+test("aggregateAnalytics: cacheHealth diagnoses idleGap, modelSwitch, and upstream misses per session", () => {
+  const base = Date.UTC(2026, 11, 17, 10, 0, 0);
+  const turn = (offsetMs: number, sessionId: string, model: string, input: number, cacheRead: number): TurnAnalyticsEvent => ({
+    v: 1, type: "turn", at: new Date(base + offsetMs).toISOString(), sessionId, model,
+    source: "plan", durationMs: 1000, tokens: { input, output: 500, cacheRead, thought: 0, total: input + cacheRead + 500 },
+    quotaDeltas: [], agents: [],
+  });
+  const events: TurnAnalyticsEvent[] = [
+    turn(0, "s1", "claude", 30_000, 0),                    // first turn (not evaluated)
+    turn(60_000, "s1", "claude", 2_000, 28_000),          // warm hit
+    turn(420_000, "s1", "claude", 30_000, 1_000),         // idle_gap (+6 min)
+    turn(450_000, "s1", "gemini-pro", 30_000, 0),         // model_switch
+    turn(480_000, "s1", "gemini-pro", 25_000, 500),       // upstream
+  ];
+  const summary = aggregateAnalytics(events, "all", base + 500_000);
+  assert.equal(summary.cacheHealth.evaluatedTurns, 4);
+  assert.equal(summary.cacheHealth.misses, 3);
+  assert.deepEqual(summary.cacheHealth.missesByReason, { idleGap: 1, modelSwitch: 1, upstream: 1 });
+});

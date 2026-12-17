@@ -2,18 +2,23 @@
 // Kontext-Leiste (aktive Datei, Auswahl, Probleme), Bilder per Einfügen/Ziehen, Verzweigen.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { AvailableCommand, ChatToHost, ConfigOption, EditorContext, HostToChat, ImageAttachment, Mention, PromptExtras, SavedPrompt } from "../../src/shared/protocol";
+import { CACHE_COLD_COMPACT_TOKENS, cacheWarmth, DEFAULT_COMPACT_HINT_TOKENS, shouldSuggestCompact } from "../../src/shared/cacheHealth";
 import { argChoices, buildSlashItems, filterSlash, parseSlash, slashAt, type SlashGroup, type SlashItem } from "./slash";
+import { formatTokens } from "./exportMarkdown";
 import type { QueuedPrompt } from "./state";
 import { Icon } from "../shared/Icon";
 import { t } from "../shared/i18n";
 import { onHostMessage, post } from "../shared/vscode";
 
 interface Props {
+  sessionId: string | null;
   busy: boolean;
   disabled: boolean;
   configOptions: ConfigOption[];
   commands: AvailableCommand[];
   context?: { used: number; size: number };
+  lastTurnEndAt?: number;
+  ecoSettings?: { compactHintTokens: number; ecoContext: boolean };
   queued: number;
   insert: { text: string; mentions?: Mention[]; n: number; replace?: boolean } | null;
   onSend: (prompt: QueuedPrompt) => void;
@@ -67,6 +72,9 @@ export function Composer(p: Props) {
   const [files, setFiles] = useState<{ query: string; list: Mention[] } | null>(null);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const [ctxOn, setCtxOn] = useState({ file: true, selection: true, problems: false });
+  const [fileOverride, setFileOverride] = useState<{ key: string; on: boolean } | null>(null);
+  const sentFilesRef = useRef(new Map<string, number>());
+  const [nowTick, setNowTick] = useState(() => Date.now());
   const [images, setImages] = useState<PendingImage[]>([]);
   const [imageError, setImageError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -111,6 +119,26 @@ export function Composer(p: Props) {
 
   useEffect(() => { ta.current?.focus(); }, []);
   useEffect(() => { if (p.openPrompts) { setLibrary(true); setLibQuery(""); } }, [p.openPrompts]);
+  useEffect(() => {
+    sentFilesRef.current.clear();
+    setFileOverride(null);
+  }, [p.sessionId]);
+
+  const warmth = cacheWarmth(p.lastTurnEndAt, p.context?.used, nowTick);
+  useEffect(() => {
+    const now0 = Date.now();
+    setNowTick(now0);
+    if (!p.lastTurnEndAt || p.busy) return;
+    const initial = cacheWarmth(p.lastTurnEndAt, p.context?.used, now0);
+    if (!initial || initial.state === "cold") return;
+    const h = setInterval(() => {
+      const now = Date.now();
+      setNowTick(now);
+      const next = cacheWarmth(p.lastTurnEndAt, p.context?.used, now);
+      if (!next || next.state === "cold") clearInterval(h);
+    }, 15_000);
+    return () => clearInterval(h);
+  }, [p.lastTurnEndAt, p.context?.used, p.busy]);
 
   // ---- Slash-Menü (am Anfang ODER mitten im Text nach Leerzeichen): Befehle, am Anfang auch Argumente ----
   const allSlash = useMemo(() => buildSlashItems(p.commands, p.prompts), [p.commands, p.prompts]);
@@ -207,6 +235,10 @@ export function Composer(p: Props) {
 
   // ---- Kontext-Leiste & Bilder ----
   const ctx = p.editorContext;
+  const ecoEnabled = p.ecoSettings?.ecoContext ?? true;
+  const fileKey = ctx ? `${ctx.path}:${ctx.version ?? ""}` : "";
+  const alreadyShared = !!(ecoEnabled && ctx && ctx.version !== undefined && sentFilesRef.current.get(ctx.path) === ctx.version);
+  const fileAttached = fileOverride?.key === fileKey ? fileOverride.on : (ctxOn.file && !alreadyShared);
   const errors = ctx?.problems.filter((x) => x.severity === "error").length ?? 0;
   const warnings = (ctx?.problems.length ?? 0) - errors;
   const ctxName = ctx ? ctx.rel.slice(ctx.rel.lastIndexOf("/") + 1) : "";
@@ -250,7 +282,12 @@ export function Composer(p: Props) {
     }
     const extras: PromptExtras = {};
     const attachments: string[] = [];
-    if (ctx && ctxOn.file) { extras.file = true; attachments.push(ctxName); }
+    if (ctx && fileAttached) {
+      extras.file = true;
+      attachments.push(ctxName);
+      if (ctx.version !== undefined) sentFilesRef.current.set(ctx.path, ctx.version);
+      setFileOverride(null);
+    }
     if (ctx?.selection && ctxOn.selection) { extras.selection = true; attachments.push(`${ctxName} · ${selLabel}`); }
     if (ctx?.problems.length && ctxOn.problems) { extras.problems = true; attachments.push(probLabel); }
     if (images.length) extras.images = images.map(({ mimeType, data, name }) => ({ mimeType, data, name }));
@@ -265,7 +302,7 @@ export function Composer(p: Props) {
   function handoff() {
     const v = text.trim();
     const extras: PromptExtras = {};
-    if (ctx && ctxOn.file) extras.file = true;
+    if (ctx && (ctxOn.file || fileAttached)) extras.file = true;
     if (ctx?.selection && ctxOn.selection) extras.selection = true;
     if (ctx?.problems.length && ctxOn.problems) extras.problems = true;
     p.onHandoff({ text: v, mentions: mentions.filter((m) => v.includes(`@${m.rel}`)), extras });
@@ -313,6 +350,15 @@ export function Composer(p: Props) {
   const mode = opt("mode");
   const thought = opt("thought_level");
   const ctxPct = p.context && p.context.size ? Math.round((p.context.used / p.context.size) * 100) : undefined;
+  const compactHintTokens = p.ecoSettings?.compactHintTokens ?? DEFAULT_COMPACT_HINT_TOKENS;
+  const compactCheck = shouldSuggestCompact(p.context, compactHintTokens);
+  const compactSuggested = compactCheck.suggest;
+  const coldLarge = warmth?.state === "cold" && (p.context?.used ?? 0) >= CACHE_COLD_COMPACT_TOKENS;
+  const showCompactWarn = !p.busy && (compactSuggested || coldLarge);
+  const fmtCountdown = (ms: number) => {
+    const s = Math.max(0, Math.ceil(ms / 1000));
+    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+  };
   const modeClass = mode ? `mode-${mode.currentValue.replace(/[^\w-]/g, "")}` : "";
   const libList = p.prompts.filter((x) => !libQuery || `${x.name} ${x.text}`.toLowerCase().includes(libQuery.toLowerCase()));
 
@@ -321,10 +367,16 @@ export function Composer(p: Props) {
       onDragOver={(e) => { if ([...e.dataTransfer.items].some((i) => i.type.startsWith("image/"))) { e.preventDefault(); setDragging(true); } }}
       onDragLeave={() => setDragging(false)}
       onDrop={onDrop}>
-      {ctxPct !== undefined && ctxPct >= 75 && !p.busy && (
+      {showCompactWarn && p.context && (
         <div className="ctx-meter-warn" role="status">
           <Icon name="warn" size={12} />
-          <span>{t("Context is {0}% full", ctxPct)}</span>
+          <span>
+            {ctxPct !== undefined && ctxPct >= 75
+              ? t("Context is {0}% full", ctxPct)
+              : coldLarge && !compactSuggested
+                ? t("Cache expired at {0} tokens – compacting saves quota", formatTokens(p.context.used))
+                : t("Context is at {0} tokens – compacting saves quota", formatTokens(p.context.used))}
+          </span>
           <span className="cb-spacer" />
           <button type="button" className="lv-btn secondary" disabled={p.disabled} onClick={() => p.onSend({ text: "/compact", attachments: [] })}>
             {t("Compact (/compact)")}
@@ -337,9 +389,16 @@ export function Composer(p: Props) {
       {(ctx || images.length > 0) && (
         <div className="ctx-bar">
           {ctx && (
-            <button className={`ctx-chip ${ctxOn.file ? "on" : ""}`} title={`${ctx.rel}\n${t("Click to include or leave out")}`}
-              onClick={() => setCtxOn({ ...ctxOn, file: !ctxOn.file })}>
+            <button
+              className={`ctx-chip ${fileAttached ? "on" : ""} ${alreadyShared && !fileAttached ? "eco-shared" : ""}`}
+              title={`${ctx.rel}\n${alreadyShared && !fileAttached ? t("Already shared unchanged in this chat – click to attach again") : t("Click to include or leave out")}`}
+              onClick={() => {
+                const next = !fileAttached;
+                setFileOverride({ key: fileKey, on: next });
+                if (!alreadyShared) setCtxOn({ ...ctxOn, file: next });
+              }}>
               <Icon name="file" size={11} /> {ctxName}
+              {alreadyShared && !fileAttached && <span className="ctx-eco-tag">{t("shared")}</span>}
             </button>
           )}
           {ctx?.selection && (
@@ -460,8 +519,21 @@ export function Composer(p: Props) {
           onClick={p.onFork} disabled={p.busy || p.disabled}><Icon name="branch" /></button>
         <span className="cb-spacer" />
         {p.queued > 0 && <span className="lv-pill">{p.queued} {t("queued")}</span>}
+        {warmth && !p.busy && (
+          <span
+            className={`cb-cache ${warmth.state}`}
+            title={
+              warmth.state === "warm"
+                ? t("Prompt cache is likely warm (~{0} left). Follow-ups now reuse cached tokens.", fmtCountdown(warmth.remainingMs))
+                : warmth.state === "cooling"
+                  ? t("Prompt cache is about to expire (~{0} left).", fmtCountdown(warmth.remainingMs))
+                  : t("Idle over 5 minutes – the next turn will likely rebuild the prompt cache. Consider /compact on long chats.")
+            }>
+            {warmth.state === "cold" ? `❄ ${t("Cache cold")}` : `⚡ ${t("Cache")} ${fmtCountdown(warmth.remainingMs)}`}
+          </span>
+        )}
         {ctxPct !== undefined && (
-          <button type="button" className={`cb-ctx ${ctxPct >= 80 ? "warn" : ""}`} disabled={p.busy || p.disabled}
+          <button type="button" className={`cb-ctx ${compactSuggested || ctxPct >= 80 ? "warn" : ""}`} disabled={p.busy || p.disabled}
             title={`${t("Context")}: ${p.context!.used.toLocaleString()} / ${p.context!.size.toLocaleString()}\n${t("Click to compact the conversation (/compact)")}`}
             onClick={() => p.onSend({ text: "/compact", attachments: [] })}>
             <span className="cb-ctx-ring" style={{ ["--p" as string]: `${Math.min(100, ctxPct)}` }} />{ctxPct}%

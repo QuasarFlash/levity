@@ -573,6 +573,17 @@
           "type": "boolean",
           "default": false,
           "markdownDescription": "%cfg.notificationSound%"
+        },
+        "levity.compactHintTokens": {
+          "type": "number",
+          "default": 120000,
+          "minimum": 0,
+          "markdownDescription": "%cfg.compactHintTokens%"
+        },
+        "levity.ecoContext": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "%cfg.ecoContext%"
         }
       }
     },

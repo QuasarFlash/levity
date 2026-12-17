@@ -85,5 +85,7 @@
   "cfg.answerBudgetAction": "What Levity does when a single answer reaches `levity.answerBudget` (> 0).",
   "cfg.answerBudgetAction.autoStop": "Stop the active turn automatically when the per-answer budget is reached (default).",
   "cfg.answerBudgetAction.warn": "Warn only without stopping the turn automatically.",
-  "cfg.dailyQuotaLimit": "Optional daily self-imposed limit in percent of a weekly quota (`0` = off). When reached, Levity pauses before sending new prompts so you can override or hand off to Gemini."
+  "cfg.dailyQuotaLimit": "Optional daily self-imposed limit in percent of a weekly quota (`0` = off). When reached, Levity pauses before sending new prompts so you can override or hand off to Gemini.",
+  "cfg.compactHintTokens": "Suggest running `/compact` or starting a new session once the chat context reaches this many tokens (`0` = percentage fallback only). Helps keep prompt cache and quota costs low on 1M-token windows.",
+  "cfg.ecoContext": "Avoid re-sending the active editor file when it was already shared unchanged in the same chat session. Click the file chip to re-attach it manually anytime."
 }
