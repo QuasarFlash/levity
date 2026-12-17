@@ -139,10 +139,16 @@ interface ModelRates {
   output: number;
 }
 
+// Listenpreise der Gemini API in $ pro 1 M Tokens (Stand Dezember 2026, ai.google.dev/pricing).
+// Cache-Lesen rechnen wir mit 10 % des Eingabepreises – lieber etwas zu hoch als zu niedrig.
+const RATES_CARBON: ModelRates = { input: 4.0, cacheRead: 0.4, output: 20.0 };
+const RATES_NEON: ModelRates = { input: 3.0, cacheRead: 0.3, output: 15.0 };
+const RATES_HYDROGEN: ModelRates = { input: 1.5, cacheRead: 0.15, output: 7.5 };
 const RATES_FLASH_LITE: ModelRates = { input: 0.1, cacheRead: 0.025, output: 0.4 };
 const RATES_FLASH: ModelRates = { input: 0.3, cacheRead: 0.075, output: 2.5 };
 const RATES_PRO: ModelRates = { input: 1.25, cacheRead: 0.31, output: 10.0 };
-const RATES_DEFAULT: ModelRates = { input: 0.5, cacheRead: 0.125, output: 3.0 };
+/** Unbekanntes Modell: wie Neon (das Standardmodell der Reserve) statt zu billig. */
+const RATES_DEFAULT: ModelRates = RATES_NEON;
 
 const nonNeg = (value: number | undefined): number =>
   typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0;
@@ -196,19 +202,23 @@ export function localDateKey(ms = Date.now()): string {
 
 function ratesForModel(model: string | undefined): ModelRates {
   if (!model) return RATES_DEFAULT;
+  if (/carbon/i.test(model)) return RATES_CARBON;
+  if (/neon/i.test(model)) return RATES_NEON;
+  if (/hydrogen/i.test(model)) return RATES_HYDROGEN;
   if (/flash[-_ ]?lite/i.test(model)) return RATES_FLASH_LITE;
   if (/flash/i.test(model)) return RATES_FLASH;
-  if (/(pro|neon)/i.test(model)) return RATES_PRO;
+  if (/pro/i.test(model)) return RATES_PRO;
   return RATES_DEFAULT;
 }
 
 /** Estimates approximate Gemini Reserve API cost in USD from token counts. */
 export function estimateReserveUsd(
   model: string | undefined,
-  tokens: { input: number; output: number; cacheRead?: number },
+  tokens: { input: number; output: number; cacheRead?: number; thought?: number },
 ): number {
   const input = nonNeg(tokens.input);
-  const output = nonNeg(tokens.output);
+  // Denk-Tokens rechnet Google als Ausgabe ab
+  const output = nonNeg(tokens.output) + nonNeg(tokens.thought);
   const cacheRead = nonNeg(tokens.cacheRead);
   const uncachedInput = Math.max(0, input - cacheRead);
   const rate = ratesForModel(model);

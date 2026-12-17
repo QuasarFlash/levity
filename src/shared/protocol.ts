@@ -608,12 +608,23 @@ export interface ReserveInfo {
   state: ReserveState;
   /** Chats, die gerade in der Reserve laufen. */
   chats: number;
-  /** Grund einer Pause. */
-  paused?: "error" | "key" | "limit";
+  /** Grund einer Pause (credit = Google meldet leeres Prepaid-Guthaben, limit = Stoppgrenze erreicht). */
+  paused?: "error" | "key" | "limit" | "credit";
   pausedUntil?: string;
-  /** Grobe Token-Zählung dieses Monats und die eingestellte Grenze (0 = aus). */
+  /** Geschätzte Kosten: seit dem eingetragenen Guthaben, sonst in diesem Monat. */
+  budget: ReserveBudgetView;
+}
+
+/** Anzeige des Reserve-Zählers (alle Beträge in $, geschätzt). */
+export interface ReserveBudgetView {
+  /** Guthaben laut AI Studio, vom Nutzer eingetragen. */
+  balanceUsd?: number;
+  setAt?: string;
+  /** Ab hier pausiert Levity die Reserve. */
+  stopUsd?: number;
+  spentUsd: number;
   tokens: number;
-  limit: number;
+  cachedTokens: number;
 }
 
 // ---------- Werkzeuge: MCP-Server, Plugins, Zeitpläne ----------
@@ -738,7 +749,8 @@ export type SidebarToHost =
   | { type: "cancelLogin" }
   | { type: "loginTerminal" }
   | { type: "logout"; switchAccount?: boolean }
-  | { type: "reserve"; action: "setup" | "remove" }
+  | { type: "reserve"; action: "setup" | "remove" | "balance" | "billing" }
+  | { type: "reserveStop"; usd: number }
   /** Ausweichen bei leerem Kontingent einstellen; preferred "" = automatisch. */
   | { type: "setFallback"; mode?: FallbackSetting; preferred?: string }
   | { type: "openUrl"; url: string }

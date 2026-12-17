@@ -4,17 +4,26 @@ import * as os from "node:os";
 import * as path from "node:path";
 import type { AcpConnection } from "../agy/acpConnection";
 import { checkGeminiKey } from "../agy/keyCheck";
-import { GeminiReserve, ReserveAbort } from "../features/geminiReserve";
+import {
+  copySessionFilesWithRetry, GeminiReserve, isReserveSessionNewer, RESERVE_CREDIT_PAUSE_MS, ReserveAbort, syncNewerReserveSessions,
+} from "../features/geminiReserve";
 import type { FallbackReserve } from "../features/quotaFallback";
 import { tr } from "../l10n";
+import { estimateReserveUsd } from "../shared/analytics";
 import type { ConfigOption, ReserveInfo, ReserveState } from "../shared/protocol";
-import { addTokens, isKeyRejected, mergeReserveConfig, ReserveJournal, tokensThisMonth, type MonthlyTokens } from "../shared/reserve";
+import {
+  addSpend, budgetReached, isCreditExhausted, isKeyRejected, mergeReserveConfig, normalizeBudget, parseUsd, ReserveJournal,
+  setBalance, setStop, type ReserveBudget,
+} from "../shared/reserve";
 import type { ChatPanel } from "../views/chatPanel";
 
 const RESERVE_KEY_SECRET = "levity.geminiReserveKey";
-const RESERVE_TOKENS_KEY = "levity.geminiReserveTokens";
+const RESERVE_BUDGET_KEY = "levity.geminiReserveBudget";
 const RESERVE_HANDOVER_KEY = "levity.geminiReserveHandovers";
+const RESERVE_PENDING_SYNC_KEY = "levity.geminiReservePendingSync";
 const AI_STUDIO_URL = "https://aistudio.google.com/apikey";
+/** Startseite von AI Studio: Dort steht das Prepaid-Guthaben unter „Billing“. */
+const AI_STUDIO_HOME = "https://aistudio.google.com/";
 
 const modelOptOf = (opts: ConfigOption[]) => opts.find((o) => o.id === "model" || o.category === "model");
 const optOf = (opts: ConfigOption[], id: string) => opts.find((o) => o.id === id || o.category === id);
@@ -40,6 +49,8 @@ export interface ReserveCoordinatorDeps {
   workspaceCwd(): string | undefined;
   sessionCwd(sessionId: string): string;
   mainConnection(): Promise<AcpConnection>;
+  stopMainForSync(): Promise<boolean>;
+  reloadOtherMainPanels(excludeSessionId?: string): Promise<void>;
   wishFor(panel: ChatPanel): { model?: string; thought?: string } | undefined;
   copyWish(from: ChatPanel, to: ChatPanel): void;
   onClientRequest(method: string, params: unknown): Promise<unknown>;
@@ -53,7 +64,10 @@ export interface ReserveCoordinatorDeps {
 }
 
 export class ReserveCoordinator implements vscode.Disposable {
+  private readonly realHome = os.homedir();
+  private readonly reserveHome: string;
   private readonly reserve: GeminiReserve;
+  private readonly syncPromise: Promise<void>;
   private reserveKeySet = false;
   /** Chats, die gerade in der Reserve laufen (mit der Modellliste des Abos und einem Protokoll für die Übergabe). */
   private reservePanels = new Map<ChatPanel, { aboConfig: ConfigOption[]; journal: ReserveJournal }>();
@@ -63,14 +77,17 @@ export class ReserveCoordinator implements vscode.Disposable {
   private mainOpened = new Set<string>();
   /** Sitzungen, deren Wiedergabe beim Umzug nicht noch einmal im Chat erscheinen soll. */
   private muted = new Set<string>();
+  /** Serialisiert Rück-Synchronisationen, damit kein gleichzeitiger Neustart von main/reserve konkurriert. */
+  private syncChain: Promise<unknown> = Promise.resolve();
   private readonly secretSub: vscode.Disposable;
   private disposed = false;
 
   constructor(private readonly deps: ReserveCoordinatorDeps) {
+    this.reserveHome = path.join(deps.context.globalStorageUri.fsPath, "gemini-reserve-home");
     this.reserve = new GeminiReserve({
       agy: () => deps.currentAgy(),
-      realHome: os.homedir(),
-      reserveHome: path.join(deps.context.globalStorageUri.fsPath, "gemini-reserve-home"),
+      realHome: this.realHome,
+      reserveHome: this.reserveHome,
       cwd: () => deps.workspaceCwd(),
       key: () => Promise.resolve(deps.context.secrets.get(RESERVE_KEY_SECRET)),
       clientVersion: String(deps.context.extension.packageJSON.version ?? "0.0.0"),
@@ -79,6 +96,7 @@ export class ReserveCoordinator implements vscode.Disposable {
       onExit: () => this.onReserveExit(),
       log: (line) => deps.output.debug(line),
     });
+    this.syncPromise = this.runStartupSync();
     void Promise.resolve(deps.context.secrets.get(RESERVE_KEY_SECRET)).then((k) => {
       if (this.disposed) return;
       this.reserveKeySet = !!k;
@@ -110,8 +128,119 @@ export class ReserveCoordinator implements vscode.Disposable {
 
   get running(): boolean { return !!this.reserve.current; }
   isInReserve(panel: ChatPanel): boolean { return this.reservePanels.has(panel); }
+  isSessionInReserve(sessionId: string): boolean {
+    for (const p of this.reservePanels.keys()) {
+      if (p.sessionId === sessionId) return true;
+    }
+    return false;
+  }
   isMuted(sessionId: string): boolean { return this.muted.has(sessionId); }
+  muteSession(sessionId: string, on: boolean): void { if (on) this.muted.add(sessionId); else this.muted.delete(sessionId); }
   supportsModel(value: string): boolean { return (this.reserve.models ?? []).includes(value); }
+
+  /** Wartet, bis beim Start neuere Reserve-Sitzungen ins echte HOME zurückkopiert wurden (vor dem Start von agy). */
+  ensureSynced(): Promise<void> { return this.syncPromise; }
+
+  /**
+   * Synchronisiert eine einzelne Reserve-Sitzung vor dem Öffnen im Abo-Prozess zurück ins echte HOME,
+   * falls die Reserve neuer ist (z. B. nach Tab-Schließen und erneutem Öffnen im selben VS-Code-Fenster).
+   */
+  syncSessionBeforeOpen(sessionId: string): Promise<boolean> {
+    const run = async (): Promise<boolean> => {
+      await this.syncPromise;
+      if (this.isSessionInReserve(sessionId)) return false;
+      return this.doSyncSessionBack(sessionId);
+    };
+    const p = this.syncChain.then(run, run);
+    this.syncChain = p.catch(() => undefined);
+    return p;
+  }
+
+  private async doSyncSessionBack(sessionId: string): Promise<boolean> {
+    if (!isReserveSessionNewer(sessionId, this.reserveHome, this.realHome)) return false;
+    // Reserve-SQLite sauber schließen, damit .db-wal in .db geschrieben wird
+    if (this.reserve.hasSession(sessionId) || this.reserve.hasTouched(sessionId)) {
+      if (!this.reserve.hasBusy) await this.reserve.stopAndWait(2_000);
+      else await this.reserve.release(sessionId, false);
+    }
+    let stoppedMain = false;
+    if (this.mainOpened.has(sessionId)) {
+      if (!(await this.deps.stopMainForSync())) return false;
+      stoppedMain = true;
+    }
+    try {
+      await copySessionFilesWithRetry(sessionId, this.reserveHome, this.realHome);
+      await this.clearPendingSync(sessionId);
+      await this.forgetHandover(sessionId);
+      this.deps.output.info(`[reserve] synced session ${sessionId} back to main history`);
+      if (stoppedMain) void this.deps.reloadOtherMainPanels(sessionId);
+      return true;
+    } catch (e) {
+      this.deps.output.warn(`[reserve] could not sync session ${sessionId} back: ${this.reserve.redact(errorText(e))}`);
+      return false;
+    }
+  }
+
+  /** Versucht nach dem Beenden beider agy-Prozesse (z. B. beim Fensterschließen) sofort zurückzukopieren. */
+  async syncAfterStop(): Promise<void> {
+    const pending = this.deps.context.globalState.get<string[]>(RESERVE_PENDING_SYNC_KEY, []);
+    const log = (l: string) => this.deps.output.debug(l);
+    const synced = new Set<string>();
+    let failed: string[] = [];
+    let pendingArg: Iterable<string> = pending;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const res = syncNewerReserveSessions(this.reserveHome, this.realHome, { pendingIds: pendingArg, log });
+      for (const id of res.synced) synced.add(id);
+      failed = res.failed;
+      if (!failed.length) break;
+      pendingArg = failed;
+      await new Promise((r) => setTimeout(r, 150));
+    }
+    for (const id of synced) await this.forgetHandover(id);
+    if (synced.size || pending.length !== failed.length) {
+      await this.deps.context.globalState.update(RESERVE_PENDING_SYNC_KEY, failed);
+    }
+    if (synced.size) {
+      this.deps.output.info(`[reserve] synced ${synced.size} session(s) back to main history on shutdown`);
+    }
+  }
+
+  private async runStartupSync(): Promise<void> {
+    const pending = this.deps.context.globalState.get<string[]>(RESERVE_PENDING_SYNC_KEY, []);
+    const log = (l: string) => this.deps.output.debug(l);
+    const synced = new Set<string>();
+    let failed: string[] = [];
+    // Beim Reload auf Windows kann der vorherige agy-Prozess Dateisperren mit leichter Verzögerung freigeben
+    let pendingArg: Iterable<string> = pending;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const res = syncNewerReserveSessions(this.reserveHome, this.realHome, { pendingIds: pendingArg, log });
+      for (const id of res.synced) synced.add(id);
+      failed = res.failed;
+      if (!failed.length) break;
+      pendingArg = failed;
+      await new Promise((r) => setTimeout(r, 300));
+    }
+    for (const id of synced) await this.forgetHandover(id);
+    if (synced.size || pending.length !== failed.length) {
+      await this.deps.context.globalState.update(RESERVE_PENDING_SYNC_KEY, failed);
+    }
+    if (synced.size) {
+      this.deps.output.info(`[reserve] restored ${synced.size} reserve session(s) to main history`);
+    }
+  }
+
+  private async markPendingSync(sessionId: string): Promise<void> {
+    const prev = this.deps.context.globalState.get<string[]>(RESERVE_PENDING_SYNC_KEY, []);
+    if (prev.includes(sessionId)) return;
+    const next = [...prev, sessionId].slice(-30);
+    await this.deps.context.globalState.update(RESERVE_PENDING_SYNC_KEY, next);
+  }
+
+  private async clearPendingSync(sessionId: string): Promise<void> {
+    const prev = this.deps.context.globalState.get<string[]>(RESERVE_PENDING_SYNC_KEY, []);
+    if (!prev.includes(sessionId)) return;
+    await this.deps.context.globalState.update(RESERVE_PENDING_SYNC_KEY, prev.filter((id) => id !== sessionId));
+  }
 
   clearMainOpened(): void { this.mainOpened.clear(); }
   recordMainOpened(sessionId: string): void { this.mainOpened.add(sessionId); }
@@ -164,7 +293,10 @@ export class ReserveCoordinator implements vscode.Disposable {
   }
 
   recordPrompt(panel: ChatPanel, text: string): void {
-    this.reservePanels.get(panel)?.journal.user(text);
+    const rs = this.reservePanels.get(panel);
+    if (!rs) return;
+    rs.journal.user(text);
+    if (panel.sessionId) void this.markPendingSync(panel.sessionId);
   }
 
   setBusy(panel: ChatPanel, busy: boolean): void {
@@ -208,6 +340,7 @@ export class ReserveCoordinator implements vscode.Disposable {
     const res = await conn.request<any>("session/load", { sessionId: id, cwd: this.deps.sessionCwd(origin.sessionId ?? id), mcpServers: [] }, 120_000);
     this.reserve.adopt(id);
     this.reservePanels.set(panel, { aboConfig: rs.aboConfig, journal: rs.journal.clone() });
+    void this.markPendingSync(id);
     panel.attachSession(id, mergeReserveConfig(rs.aboConfig, res?.configOptions ?? []));
     this.deps.copyWish(origin, panel);
     panel.post({ type: "replayDone" });
@@ -281,11 +414,10 @@ export class ReserveCoordinator implements vscode.Disposable {
     this.deps.pushFallbackAll();
   }
 
-  /** Reserve gerade nutzbar? (eingerichtet, agy da, keine Pause, Monatsgrenze nicht erreicht) */
+  /** Reserve gerade nutzbar? (eingerichtet, agy da, keine Pause, Stoppgrenze nicht erreicht) */
   ready(): boolean {
     if (!this.reserveKeySet || !this.deps.currentAgy() || this.reserve.paused()) return false;
-    const limit = this.limit();
-    return !limit || this.tokens() < limit;
+    return !budgetReached(this.budget());
   }
 
   state(): ReserveState {
@@ -294,38 +426,94 @@ export class ReserveCoordinator implements vscode.Disposable {
   }
 
   info(): ReserveInfo {
-    const limit = this.limit();
-    const tokens = this.tokens();
+    const budget = this.budget();
     const pause = this.reserve.paused();
-    const paused = pause ?? (limit && tokens >= limit ? "limit" : undefined);
+    const paused = pause ?? (budgetReached(budget) ? "limit" : undefined);
     return {
-      state: this.state(), chats: this.reservePanels.size, tokens, limit, paused,
+      state: this.state(), chats: this.reservePanels.size, paused, budget,
       pausedUntil: pause ? new Date(this.reserve.pausedUntilMs).toISOString() : undefined,
     };
   }
 
-  countTokens(usage: { totalTokens?: number; inputTokens?: number; outputTokens?: number } | undefined): void {
-    const n = usage?.totalTokens ?? ((usage?.inputTokens ?? 0) + (usage?.outputTokens ?? 0));
-    if (!n) return;
-    const limit = this.limit();
-    const before = this.tokens();
-    void this.deps.context.globalState.update(
-      RESERVE_TOKENS_KEY,
-      addTokens(this.deps.context.globalState.get<MonthlyTokens>(RESERVE_TOKENS_KEY), n),
-    );
-    if (limit && before < limit && before + n >= limit) {
-      void vscode.window.showWarningMessage(tr("The Gemini reserve reached this month's token limit ({0}). Levity stops using it until next month or until you raise levity.geminiReserve.monthlyTokenLimit.", limit.toLocaleString()));
+  /** Kosten einer Antwort in der Reserve schätzen und aufaddieren (Preise: shared/analytics.ts). */
+  countTurn(
+    usage: { totalTokens?: number; inputTokens?: number; outputTokens?: number; cachedReadTokens?: number; thoughtTokens?: number } | undefined,
+    model: string | undefined,
+  ): void {
+    const input = usage?.inputTokens ?? 0;
+    const output = usage?.outputTokens ?? 0;
+    const cacheRead = usage?.cachedReadTokens ?? 0;
+    const thought = usage?.thoughtTokens ?? 0;
+    const tokens = usage?.totalTokens ?? (input + output + thought);
+    if (!tokens) return;
+    const before = this.budget();
+    const next = addSpend(before, { usd: estimateReserveUsd(model, { input, output, cacheRead, thought }), tokens, cachedTokens: cacheRead });
+    void this.deps.context.globalState.update(RESERVE_BUDGET_KEY, next);
+    if (!budgetReached(before) && budgetReached(next)) {
+      void vscode.window.showWarningMessage(
+        tr("The Gemini reserve reached your stop limit (about ${0} of ${1}). Levity stops using it until you enter a new balance or move the limit in the sidebar.",
+          (next.stopUsd ?? 0).toFixed(2), (next.balanceUsd ?? 0).toFixed(2)),
+      );
+      this.deps.pushFallbackAll();
     }
     this.deps.onChange();
+  }
+
+  /** Guthaben laut AI Studio eintragen: Der Zähler beginnt bei null. */
+  async enterBalance(): Promise<void> {
+    const current = this.budget();
+    const v = await vscode.window.showInputBox({
+      title: tr("Gemini reserve: balance"),
+      prompt: tr("Your current prepaid balance in AI Studio (Billing), in US dollars. Levity can't read it itself – Google offers no way to do that with an API key. 0 removes the balance."),
+      placeHolder: "10.00",
+      value: current.balanceUsd !== undefined ? Math.max(0, current.balanceUsd - current.spentUsd).toFixed(2) : undefined,
+      ignoreFocusOut: true,
+      validateInput: (s) => (parseUsd(s) === undefined ? tr("Enter an amount such as 10 or 12.50.") : undefined),
+    });
+    if (v === undefined) return;
+    const usd = parseUsd(v);
+    if (usd === undefined) return;
+    await this.deps.context.globalState.update(RESERVE_BUDGET_KEY, setBalance(current, usd));
+    if (this.reserve.paused() === "credit" && usd > 0) this.reserve.resume();
+    this.deps.onChange();
+    this.deps.pushFallbackAll();
+  }
+
+  /** Stoppgrenze vom Regler in der Seitenleiste. */
+  async setStopUsd(usd: number): Promise<void> {
+    const before = this.budget();
+    await this.deps.context.globalState.update(RESERVE_BUDGET_KEY, setStop(before, usd));
+    this.deps.onChange();
+    this.deps.pushFallbackAll();
+  }
+
+  openBilling(): void {
+    void vscode.env.openExternal(vscode.Uri.parse(AI_STUDIO_HOME));
+  }
+
+  private budget(): ReserveBudget {
+    return normalizeBudget(this.deps.context.globalState.get<Partial<ReserveBudget>>(RESERVE_BUDGET_KEY));
   }
 
   /** Fehler in der Reserve: pausieren (abgelehnter Schlüssel → Hinweis in der Seitenleiste). Nie den Google-Login antasten. */
   failed(message: string): void {
     const rejected = isKeyRejected(message);
-    this.reserve.pause(rejected ? "key" : "error");
+    const credit = !rejected && isCreditExhausted(message);
+    if (credit) this.reserve.pause("credit", RESERVE_CREDIT_PAUSE_MS);
+    else this.reserve.pause(rejected ? "key" : "error");
     this.deps.output.warn(`[reserve] paused after error: ${this.reserve.redact(message).slice(0, 300)}`);
+    if (credit) void this.creditEmpty();
     this.deps.onChange();
     this.deps.pushFallbackAll();
+  }
+
+  private async creditEmpty(): Promise<void> {
+    const open = tr("Open AI Studio");
+    const enter = tr("Enter balance");
+    const pick = await vscode.window.showWarningMessage(
+      tr("Google reports that the prepaid balance of your Gemini API key is used up. Levity pauses the reserve until you enter a new balance."), open, enter);
+    if (pick === open) this.openBilling();
+    else if (pick === enter) await this.enterBalance();
   }
 
   redact(text: string): string {
@@ -337,11 +525,20 @@ export class ReserveCoordinator implements vscode.Disposable {
     this.pendingHandover.delete(panel);
     if (!rs) return false;
     if (panel.sessionId) {
-      if (panel.busy) this.reserve.current?.notify("session/cancel", { sessionId: panel.sessionId });
+      const id = panel.sessionId;
+      if (panel.busy) this.reserve.current?.notify("session/cancel", { sessionId: id });
       this.reservePanels.delete(panel);
-      const known = this.mainOpened.has(panel.sessionId);
-      if (known) void this.storeHandover(panel.sessionId, rs.journal);
-      void this.reserve.release(panel.sessionId, !known);
+      const known = this.mainOpened.has(id);
+      if (known) {
+        void this.markPendingSync(id);
+        void this.storeHandover(id, rs.journal);
+      }
+      const run = async () => {
+        if (!this.reserve.hasBusy) await this.reserve.stopAndWait(2_000);
+        else await this.reserve.release(id, false);
+        await this.doSyncSessionBack(id);
+      };
+      this.syncChain = this.syncChain.then(run, run).catch(() => undefined);
     } else {
       this.reservePanels.delete(panel);
     }
@@ -358,22 +555,31 @@ export class ReserveCoordinator implements vscode.Disposable {
     this.reserve.stop();
   }
 
+  /** Geordnetes Herunterfahren (aus async deactivate): Handover + Pending-Sync sichern und Reserve sauber schließen. */
+  async shutdown(): Promise<void> {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.secretSub.dispose();
+    const saves: Promise<void>[] = [];
+    for (const [p, rs] of this.reservePanels) {
+      if (!p.sessionId) continue;
+      saves.push(this.markPendingSync(p.sessionId));
+      if (this.mainOpened.has(p.sessionId)) saves.push(this.storeHandover(p.sessionId, rs.journal));
+    }
+    await Promise.allSettled(saves);
+    await this.reserve.stopAndWait(2_000);
+  }
+
   dispose(): void {
+    if (this.disposed) return;
     this.disposed = true;
     this.secretSub.dispose();
     for (const [p, rs] of this.reservePanels) {
-      if (p.sessionId && this.mainOpened.has(p.sessionId)) void this.storeHandover(p.sessionId, rs.journal);
+      if (!p.sessionId) continue;
+      void this.markPendingSync(p.sessionId);
+      if (this.mainOpened.has(p.sessionId)) void this.storeHandover(p.sessionId, rs.journal);
     }
     this.reserve.stop();
-  }
-
-  private limit(): number {
-    const v = vscode.workspace.getConfiguration("levity").get<number>("geminiReserve.monthlyTokenLimit", 2_000_000);
-    return typeof v === "number" && v > 0 ? v : 0;
-  }
-
-  private tokens(): number {
-    return tokensThisMonth(this.deps.context.globalState.get<MonthlyTokens>(RESERVE_TOKENS_KEY));
   }
 
   /** Abo → Reserve. Modus zuerst, sonst Abbruch (Chat bleibt im Abo-Prozess). */
@@ -383,6 +589,7 @@ export class ReserveCoordinator implements vscode.Disposable {
     const aboConfig = panel.configOptions;
     const mode = optOf(aboConfig, "mode")?.currentValue;
     const wish = this.deps.wishFor(panel);
+    await this.syncChain;
     this.muted.add(id);
     try {
       const main = await this.deps.mainConnection();
@@ -412,13 +619,21 @@ export class ReserveCoordinator implements vscode.Disposable {
     }
   }
 
-  /** Reserve → Abo. Der Abo-Prozess bekommt eine Übergabe-Notiz, wenn er den Verlauf der Reserve nicht laden kann. */
+  /** Reserve → Abo. Versucht den vollständigen Verlauf zurückzukopieren (Neustart von main, wenn dort nichts läuft); sonst Übergabe-Notiz. */
   private async leave(panel: ChatPanel): Promise<boolean> {
     const rs = this.reservePanels.get(panel);
     const id = panel.sessionId;
     if (!rs || !id) return false;
+    await this.syncChain;
     this.muted.add(id);
+    let stoppedMain = false;
     try {
+      // Reserve sauber beenden, wenn dort kein anderer Chat arbeitet (SQLite flusht WAL → .db)
+      if (!this.reserve.hasBusy) await this.reserve.stopAndWait(2_000);
+      // Abo-Prozess kurz neu starten, wenn er die Datei offen hält und dort gerade nichts arbeitet
+      if (this.mainOpened.has(id)) {
+        stoppedMain = await this.deps.stopMainForSync();
+      }
       const main = await this.deps.mainConnection();
       const mainKnows = this.mainOpened.has(id);
       const { configOptions, copiedBack } = await this.reserve.leave({
@@ -428,7 +643,12 @@ export class ReserveCoordinator implements vscode.Disposable {
       this.mainOpened.add(id);
       panel.onUpdate({ sessionUpdate: "config_option_update", configOptions });
       const note = copiedBack ? undefined : rs.journal.handover();
+      if (copiedBack) {
+        void this.clearPendingSync(id);
+        void this.forgetHandover(id);
+      }
       if (note) this.pendingHandover.set(panel, note);
+      if (stoppedMain) void this.deps.reloadOtherMainPanels(id);
       this.deps.output.info(`[reserve] chat ${id} is back on the plan${copiedBack ? " (history copied back)" : ""}`);
       this.deps.onChange();
       return true;

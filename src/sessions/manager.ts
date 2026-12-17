@@ -116,6 +116,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
   private lastTurnMeta = new Map<string, { atMs: number; model?: string }>();
   private countedSubagentSessions = new Set<string>();
   private supportPromptShownThisRun = false;
+  private isDisposed = false;
 
   constructor(
     private readonly context: vscode.ExtensionContext,
@@ -195,6 +196,8 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
       workspaceCwd: () => this.workspaceCwd,
       sessionCwd: (id) => this.sessionCwd(id),
       mainConnection: () => this.connection(),
+      stopMainForSync: () => this.stopMainForSync(),
+      reloadOtherMainPanels: (exclude) => this.reloadOtherMainPanels(exclude),
       wishFor: (panel) => this.fallback.wish(panel),
       copyWish: (from, to) => this.fallback.copyWish(from, to),
       onClientRequest: (method, params) => this.onClientRequest(method, params),
@@ -474,7 +477,65 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
     ReplayPanel.show(this.context.extensionUri, data, { type: "theme", ...this.accent() });
   }
 
+  /** Beendet den Abo-Prozess geordnet, damit Windows Dateisperren auf Sitzungs-DBs freigibt (nur wenn kein Abo-Chat arbeitet). */
+  private async stopMainForSync(): Promise<boolean> {
+    if ([...this.panels].some((p) => p.busy && !this.reserveCoord.isInReserve(p))) return false;
+    const main = this.conn;
+    this.conn = undefined;
+    this.reserveCoord.clearMainOpened();
+    if (!main) return true;
+    const exited = main.running
+      ? new Promise<void>((r) => { main.once("exit", () => r()); setTimeout(r, 1_500); })
+      : Promise.resolve();
+    main.dispose();
+    await exited;
+    return true;
+  }
+
+  /** Lädt nach einem kurzen Neustart des Abo-Prozesses andere offene Abo-Tabs lautlos wieder an (ohne doppelte Wiedergabe). */
+  private async reloadOtherMainPanels(excludeSessionId?: string): Promise<void> {
+    const candidates = [...this.panels].filter((p) =>
+      p.sessionId && !p.isClosed && p.sessionId !== excludeSessionId
+      && !this.reserveCoord.isInReserve(p) && !this.reserveCoord.hasMainOpened(p.sessionId));
+    if (!candidates.length) return;
+    let conn: AcpConnection;
+    try { conn = await this.connection(); } catch { return; }
+    for (const p of candidates) {
+      const id = p.sessionId;
+      if (!id || p.isClosed || this.reserveCoord.isInReserve(p) || this.reserveCoord.hasMainOpened(id)) continue;
+      this.reserveCoord.muteSession(id, true);
+      try {
+        const res = await conn.request<any>("session/load", { sessionId: id, cwd: this.sessionCwd(id), mcpServers: [] }, 60_000);
+        this.reserveCoord.recordMainOpened(id);
+        if (res?.configOptions) p.onUpdate({ sessionUpdate: "config_option_update", configOptions: res.configOptions });
+      } catch (err) {
+        this.output.warn(`[reserve] reload main panel ${id}: ${errorText(err)}`);
+      } finally {
+        this.reserveCoord.muteSession(id, false);
+      }
+    }
+  }
+
+  /** Geordnetes Herunterfahren (aus async deactivate): Reserve + Abo sauber beenden und neuere Reserve-Verläufe zurückkopieren. */
+  async shutdown(): Promise<void> {
+    if (this.isDisposed) return;
+    await this.reserveCoord.shutdown();
+    const main = this.conn;
+    this.conn = undefined;
+    if (main) {
+      const exited = main.running
+        ? new Promise<void>((r) => { main.once("exit", () => r()); setTimeout(r, 1_500); })
+        : Promise.resolve();
+      main.dispose();
+      await exited;
+    }
+    await this.reserveCoord.syncAfterStop();
+    this.dispose();
+  }
+
   dispose(): void {
+    if (this.isDisposed) return;
+    this.isDisposed = true;
     this.diff.dispose();
     this.editorCtx.dispose();
     if (this.usageTimer) clearInterval(this.usageTimer);
@@ -519,6 +580,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
   resolveAgy(force = false): Promise<AgyLocation | undefined> { return this.setupAuth.resolveAgy(force); }
 
   private async connection(): Promise<AcpConnection> {
+    await this.reserveCoord.ensureSynced();
     const agy = await this.resolveAgy();
     if (!agy) throw new Error(this.setupAuth.agyError);
     if (!this.conn) {
@@ -908,6 +970,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
     const panel = this.addPanel(title || tr("Session"), true);
     this.bySession.set(sessionId, panel);
     try {
+      await this.reserveCoord.syncSessionBeforeOpen(sessionId);
       const conn = await this.connection();
       const remote = this.remoteSessions.find((s) => s.sessionId === sessionId);
       const res = await conn.request<any>("session/load", {
@@ -1036,7 +1099,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
           turnExecuted = true;
           const result = await c.request<any>("session/prompt", { sessionId, prompt });
           if (handover) { this.reserveCoord.consumeHandover(panel); void this.reserveCoord.forgetHandover(sessionId); }
-          if (inReserve) this.reserveCoord.countTokens(result?.usage);
+          if (inReserve) this.reserveCoord.countTurn(result?.usage, modelOptOf(panel.configOptions)?.currentValue);
           return { result, errorText: result?.stopReason === "cancelled" ? undefined : panel.activity.errorText, started: panel.activity.started };
         } catch (error) {
           return { error, started: panel.activity.started };
@@ -1104,7 +1167,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
           const total = turnUsage?.totalTokens ?? ((input + output) || receipt?.totalTokens || 0);
           const quotaDeltas = (receipt?.buckets ?? []).map((b) => ({ group: b.group, window: b.window, used: b.used }));
           const agents = (receipt?.agents ?? []).filter((a) => a.id !== "_others").map((a) => ({ role: a.role, main: a.main, model: a.model, tokens: a.tokens }));
-          const estimatedUsd = fromReserve ? estimateReserveUsd(turnModel, { input, output, cacheRead }) : undefined;
+          const estimatedUsd = fromReserve ? estimateReserveUsd(turnModel, { input, output, cacheRead, thought }) : undefined;
           this.recordAnalytics({
             v: 1,
             type: "turn",
@@ -1235,6 +1298,9 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
 
   setupGeminiReserve(): Promise<void> { return this.reserveCoord.setup(); }
   removeGeminiReserve(): Promise<void> { return this.reserveCoord.remove(); }
+  enterReserveBalance(): Promise<void> { return this.reserveCoord.enterBalance(); }
+  setReserveStop(usd: number): Promise<void> { return this.reserveCoord.setStopUsd(usd); }
+  openReserveBilling(): void { this.reserveCoord.openBilling(); }
 
   disposed(panel: ChatPanel): void {
     this.panels.delete(panel);

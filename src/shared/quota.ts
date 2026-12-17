@@ -59,5 +59,6 @@ export function checkModelQuota(model: ConfigOption | undefined, groups: UsageGr
 }
 
 export function isQuotaError(message: string | undefined): boolean {
-  return !!message && /RESOURCE_EXHAUSTED|quota|\b429\b|rate limit|weekly limit/i.test(message);
+  // „usage limit“: so meldet agy das 5-Stunden-Limit der Claude/GPT-Gruppe („5-hour third-party usage limit reached“)
+  return !!message && /RESOURCE_EXHAUSTED|quota|\b429\b|rate limit|weekly limit|usage limit/i.test(message);
 }

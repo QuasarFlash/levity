@@ -98,7 +98,13 @@ export class SidebarProvider implements vscode.WebviewViewProvider, vscode.Dispo
       case "cancelLogin": this.manager.cancelLogin(); break;
       case "loginTerminal": await this.manager.loginInTerminal(); break;
       case "logout": await this.manager.logout(m.switchAccount); break;
-      case "reserve": await (m.action === "setup" ? this.manager.setupGeminiReserve() : this.manager.removeGeminiReserve()); break;
+      case "reserve":
+        if (m.action === "setup") await this.manager.setupGeminiReserve();
+        else if (m.action === "remove") await this.manager.removeGeminiReserve();
+        else if (m.action === "balance") await this.manager.enterReserveBalance();
+        else if (m.action === "billing") this.manager.openReserveBilling();
+        break;
+      case "reserveStop": if (typeof m.usd === "number" && Number.isFinite(m.usd)) await this.manager.setReserveStop(m.usd); break;
       case "setFallback": await this.manager.setFallback(m.mode, m.preferred); break;
       case "openUrl": if (isSafeExternalUrl(m.url)) await vscode.env.openExternal(vscode.Uri.parse(m.url)); break;
       case "cancelSetupJob": this.manager.cancelSetupJob(); break;

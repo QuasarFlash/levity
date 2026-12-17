@@ -491,12 +491,6 @@
           "default": "integrated",
           "markdownDescription": "%cfg.gemini.openIn%"
         },
-        "levity.geminiReserve.monthlyTokenLimit": {
-          "type": "number",
-          "default": 2000000,
-          "minimum": 0,
-          "markdownDescription": "%cfg.geminiReserve.monthlyTokenLimit%"
-        },
         "levity.answerBudget": {
           "type": "number",
           "default": 0,

@@ -68,29 +68,48 @@ function makeSaving(overrides: Partial<SavingsAnalyticsEvent> = {}): SavingsAnal
   };
 }
 
-test("estimateReserveUsd: pricing tiers ordering, cacheRead discount, zero tokens, unknown fallback", () => {
+test("estimateReserveUsd: pricing tiers ordering, Gemini 4 rates, thought tokens, cacheRead discount, unknown fallback", () => {
   const tokens = { input: 1_000_000, output: 100_000, cacheRead: 0 };
   const flashLite = estimateReserveUsd("gemini-2.5-flash-lite", tokens);
   const flash = estimateReserveUsd("gemini-3.8-flash", tokens);
   const pro = estimateReserveUsd("gemini-2.5-pro", tokens);
+  const hydrogen = estimateReserveUsd("gemini-4-hydrogen", tokens);
   const neon = estimateReserveUsd("gemini-4-neon", tokens);
+  const carbon = estimateReserveUsd("gemini-4-carbon", tokens);
   const unknown = estimateReserveUsd("custom-mystery-model", tokens);
 
   assert.ok(flashLite < flash, `expected flash-lite (${flashLite}) < flash (${flash})`);
   assert.ok(flash < pro, `expected flash (${flash}) < pro (${pro})`);
-  assert.equal(pro, neon);
+  assert.ok(pro <= hydrogen, `expected pro (${pro}) <= hydrogen (${hydrogen})`);
+  assert.ok(hydrogen < neon, `expected hydrogen (${hydrogen}) < neon (${neon})`);
+  assert.ok(neon < carbon, `expected neon (${neon}) < carbon (${carbon})`);
+  assert.equal(unknown, neon, "unknown model defaults to Neon (conservative reserve default)");
+  assert.equal(estimateReserveUsd(undefined, tokens), neon);
 
   // Exact tier checks:
   // flash-lite: 1M * 0.10 + 0.1M * 0.40 = 0.14
   assert.equal(flashLite, 0.14);
   // flash: 1M * 0.30 + 0.1M * 2.50 = 0.55
   assert.equal(flash, 0.55);
-  // pro/neon: 1M * 1.25 + 0.1M * 10.00 = 2.25
+  // pro: 1M * 1.25 + 0.1M * 10.00 = 2.25
   assert.equal(pro, 2.25);
-  // unknown fallback: 1M * 0.50 + 0.1M * 3.00 = 0.80
-  assert.equal(unknown, 0.8);
-  assert.equal(estimateReserveUsd(undefined, tokens), 0.8);
+  // hydrogen: 1M * 1.50 + 0.1M * 7.50 = 2.25
+  assert.equal(hydrogen, 2.25);
+  // neon: 1M * 3.00 + 0.1M * 15.00 = 4.50
+  assert.equal(neon, 4.5);
+  // carbon: 1M * 4.00 + 0.1M * 20.00 = 6.00
+  assert.equal(carbon, 6.0);
   assert.equal(estimateReserveUsd("gemini_flash_lite", tokens), 0.14);
+
+  // Thought tokens are billed at output rate
+  const withThought = estimateReserveUsd("gemini-4-neon", {
+    input: 1_000_000,
+    output: 100_000,
+    thought: 100_000,
+    cacheRead: 0,
+  });
+  // 1M * 3.00 + 0.2M * 15.00 = 6.00
+  assert.equal(withThought, 6.0);
 
   // Discounted cacheRead reduces cost compared to uncached input
   const cached = estimateReserveUsd("gemini-3.8-flash", {
@@ -101,6 +120,15 @@ test("estimateReserveUsd: pricing tiers ordering, cacheRead discount, zero token
   // uncached = 200k * 0.30/1M = 0.06; cache = 800k * 0.075/1M = 0.06; output = 0.25 => 0.37
   assert.equal(cached, 0.37);
   assert.ok(cached < flash);
+
+  // Neon cacheRead uses 10% input rate ($0.30/1M)
+  const neonCached = estimateReserveUsd("gemini-4-neon", {
+    input: 1_000_000,
+    output: 100_000,
+    cacheRead: 800_000,
+  });
+  // uncached = 200k * 3.00 = 0.60; cache = 800k * 0.30 = 0.24; output = 1.50 => 2.34
+  assert.equal(neonCached, 2.34);
 
   // Zero tokens -> 0
   assert.equal(estimateReserveUsd("gemini-4-neon", { input: 0, output: 0, cacheRead: 0 }), 0);

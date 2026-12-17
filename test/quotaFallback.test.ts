@@ -161,6 +161,12 @@ test("TurnActivity: agy's quota notice (\"⚠ Individual quota reached\") counts
   a.observe({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: notice } });
   assert.match(String(a.errorText), /Individual quota reached/);
   assert.equal(a.started, true);
+  // Claude/GPT-Gruppe: agy nennt es „usage limit“
+  a.reset();
+  a.observe({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "\n⚠ 5-hour third-party usage limit reached. Switch to Gemini models or wait for your limit to reset. Resets in 4h42m48s.\n" } });
+  assert.match(String(a.errorText), /^5-hour third-party usage limit reached/);
+  assert.ok(isQuotaError(a.errorText));
+  assert.equal(a.started, false);
   // eine Antwort, die nur über Kontingente spricht, ist kein Fehler
   for (const text of ["⚠ Note: check your quota settings before deploying.", "The API returned 429 earlier.\nAll good now.", "⚠ Individual quota reached.\nBut here is the rest of my answer."]) {
     a.reset();

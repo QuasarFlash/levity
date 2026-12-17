@@ -9,10 +9,13 @@ import type { StudioFocus } from "./shared/protocol";
 import { AnalyticsPanel } from "./views/analyticsPanel";
 import { initL10n, tr } from "./l10n";
 
+let activeManager: SessionManager | undefined;
+
 export function activate(context: vscode.ExtensionContext): void {
   initL10n(context.extensionPath);
   const output = vscode.window.createOutputChannel("Levity", { log: true });
   const manager = new SessionManager(context, output);
+  activeManager = manager;
   manager.openAnalyticsPage = () => AnalyticsPanel.show(context.extensionUri, {
     store: manager.analytics,
     firewallStatus: () => manager.firewallStatus(),
@@ -107,4 +110,8 @@ function withPanel(manager: SessionManager, fn: (panel: ChatPanel) => unknown): 
   void vscode.window.showInformationMessage(tr("Open a Levity chat first."));
 }
 
-export function deactivate(): void { /* Ressourcen hängen an context.subscriptions */ }
+export async function deactivate(): Promise<void> {
+  const m = activeManager;
+  activeManager = undefined;
+  if (m) await m.shutdown();
+}

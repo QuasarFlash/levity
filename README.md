@@ -159,9 +159,9 @@ No. Levity has no server and collects no telemetry. Your prompts go only to agy.
   repeat your message but tells agy to check the files and continue. `levity.fallbackModel` sets a preferred model.
 - **Gemini reserve – details** (`Levity: Set up Gemini reserve`): the reserve is a second, unchanged `agy acp`
   process. The chat's mode is restored first and checked – if the reserve doesn't offer it (e.g. `auto`), the chat
-  stays on your plan. A rough monthly token count (`levity.geminiReserve.monthlyTokenLimit`) stops the reserve early;
-  it is not a cost cap. The sidebar shows the reserve's state under the account; `Levity: Remove Gemini reserve`
-  deletes the key.
+  stays on your plan. Enter your prepaid AI Studio balance in the sidebar to track estimated spend on a progress bar
+  with a draggable stop-limit slider (defaults to 90%). The sidebar shows the reserve's state under the account;
+  `Levity: Remove Gemini reserve` deletes the key.
 - **Ask Gemini via the clipboard – details** ("To Gemini", `Levity: Ask Gemini (via clipboard)`, or the editor context
   menu): Levity builds a package locally – question, selection, open file, `@` files, their direct imports, problems,
   git diff, a short project map and `AGENTS.md` / `GEMINI.md` / README – and shows it first: level (*Question only*,
@@ -262,7 +262,6 @@ opened (e.g. a branch created in the reserve) are copied back into `~/.gemini/an
 | `levity.answerBudget` | `0` | Warn when one answer uses more than this % of a weekly quota (0 = off) |
 | `levity.quotaFallback` | `auto` | When a model's quota is used up: `auto` continues on another model of your plan, `sameModel` keeps Gemini on Gemini (Gemini reserve first, if set up), `off` asks first as before |
 | `levity.fallbackModel` | – | Preferred model to continue with (ID such as `claude-sonnet-5-5`, or its name); empty = first model with quota |
-| `levity.geminiReserve.monthlyTokenLimit` | `2000000` | Rough monthly count of tokens the Gemini reserve may use before Levity stops using it (0 = no limit). A token count, not a cost cap |
 | `levity.sidebar.hiddenQuotaGroups` | `[]` | Hide quota groups in the sidebar and status bar by part of their name, e.g. `["claude", "gpt"]`. Model switching is not affected |
 | `levity.gemini.maxTokens` | `15000` | Size limit of a "To Gemini" package at level *Normal* (tokens estimated as characters / 4). Shortened in this order: project map, imports, diff, project knowledge, open file; never the question or the selection. *Large* only warns |
 | `levity.gemini.openIn` | `integrated` | Where "Copy & open Gemini" opens the Gemini web app: VS Code's built-in browser beside the editor, or `external` (your normal browser) |

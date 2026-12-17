@@ -53,7 +53,6 @@
   "cfg.quotaFallback.sameModel": "Gemini sigue en Gemini: primero la reserva de Gemini (si está configurada); si no, otro modelo de tu plan.",
   "cfg.quotaFallback.off": "No cambiar: preguntar antes, como hasta ahora.",
   "cfg.fallbackModel": "Modelo preferido para continuar cuando el modelo seleccionado se queda sin cuota (ID como `claude-sonnet-5-5` o su nombre). Vacío: el primer modelo con cuota.",
-  "cfg.geminiReserve.monthlyTokenLimit": "Recuento mensual aproximado de los tokens que usa la **reserva de Gemini** (tu propia clave de API). Al alcanzarlo, Levity deja de usar la reserva hasta el próximo mes. `0` = sin límite. Es un recuento de tokens, no un límite de costes: establece un límite de gasto en AI Studio.",
   "cfg.watchdog": "Vigilar los subagentes y avisar cuando uno repite el mismo paso, no avanza durante 10 minutos o consume tokens muy rápido.",
   "cfg.highlightAgentChanges": "Marcar en el margen del editor las líneas que cambió agy (hasta que modifiques el archivo).",
   "cfg.fixWithAgy": "Ofrecer **Corregir con agy** en el menú de la bombilla de errores y advertencias.",

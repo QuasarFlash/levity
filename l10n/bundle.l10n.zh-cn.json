@@ -223,7 +223,7 @@
   "Your plan has quota again – back from the Gemini reserve to {0}.": "你的订阅已恢复配额——从 Gemini 备用额度切回 {0}。",
   "Part of this chat ran in the Gemini reserve. Levity passes a summary of it to agy with your next message.": "此聊天的一部分在 Gemini 备用额度中运行。Levity 会在你的下一条消息中向 agy 提供其摘要。",
   "{0} is not available in the Gemini reserve – Levity switches to it as soon as your plan has quota again.": "{0} 在 Gemini 备用额度中不可用——订阅恢复配额后 Levity 会切换到它。",
-  "The Gemini reserve reached this month's token limit ({0}). Levity stops using it until next month or until you raise levity.geminiReserve.monthlyTokenLimit.": "Gemini 备用额度已达到本月的 Token 上限（{0}）。在下个月或你提高 levity.geminiReserve.monthlyTokenLimit 之前，Levity 不再使用它。",
+  "The Gemini reserve reached your stop limit (about ${0} of ${1}). Levity stops using it until you enter a new balance or move the limit in the sidebar.": "Gemini 备用额度已达到你的停止上限（约 ${0} / ${1}）。在你输入新余额或在侧边栏调整上限之前，Levity 将暂停使用它。",
   "The Gemini reserve has no \"{0}\" mode, so this chat stays on your plan. Choose another mode to continue in the reserve.": "Gemini 备用额度没有“{0}”模式，因此此聊天留在你的订阅中。选择其他模式即可在备用额度中继续。",
   "When every quota of your plan is used up, Levity continues the chat in a second agy process that signs in with your own Gemini API key. As soon as your plan has quota again, the chat switches back.": "当你订阅的所有配额都用完时，Levity 会在第二个 agy 进程中继续聊天，该进程使用你自己的 Gemini API 密钥登录。订阅恢复配额后，聊天会自动切回。",
   "• Costs: requests are billed to your own Google Cloud project and can cost money.": "• 费用：请求计入你自己的 Google Cloud 项目，可能产生费用。",
@@ -321,5 +321,10 @@
   "Could not load comparison session.": "无法加载用于对比的会话。",
   "The file contains both compared sessions' prompts, agent answers and tool activity. Paths inside the workspace and your home folder are shortened. Check the content before you share it.": "该文件包含两个对比会话的提示词、代理回答和工具活动。工作区和个人文件夹内的路径会被缩短。分享前请检查内容。",
   "Continuation prompt copied to clipboard": "继续提示词已复制到剪贴板",
-  "Comparison benchmark copied to clipboard": "对比基准已复制到剪贴板"
+  "Comparison benchmark copied to clipboard": "对比基准已复制到剪贴板",
+  "Gemini reserve: balance": "Gemini 备用额度：余额",
+  "Your current prepaid balance in AI Studio (Billing), in US dollars. Levity can't read it itself – Google offers no way to do that with an API key. 0 removes the balance.": "你在 AI Studio（结算）中的当前预付余额（美元）。Levity 无法自行读取——Google 未提供通过 API 密钥查询余额的接口。输入 0 可移除余额。",
+  "Enter an amount such as 10 or 12.50.": "请输入金额，例如 10 或 12.50。",
+  "Enter balance": "输入余额",
+  "Google reports that the prepaid balance of your Gemini API key is used up. Levity pauses the reserve until you enter a new balance.": "Google 提示你的 Gemini API 密钥预付余额已用完。在你输入新余额之前，Levity 将暂停使用备用额度。"
 }

@@ -22,7 +22,9 @@ import { isValidSessionId } from "../util/security";
 /** Nach einem Fehler der Reserve so lange pausieren. */
 export const RESERVE_PAUSE_MS = 10 * 60_000;
 
-export type ReservePause = "error" | "key";
+export type ReservePause = "error" | "key" | "credit";
+/** Leeres Prepaid-Guthaben: Pause, bis der Nutzer neues Guthaben einträgt (oder nach einer Woche). */
+export const RESERVE_CREDIT_PAUSE_MS = 7 * 24 * 60 * 60_000;
 
 export class ReserveAbort extends Error {
   constructor(message: string, readonly reason: "mode" | "busy" | "key" | "open" | "start") { super(message); }
@@ -52,7 +54,11 @@ const agyDir = (home: string) => path.join(home, ".gemini", "antigravity-cli");
 const optById = (opts: ConfigOption[] | undefined, id: string) => (opts ?? []).find((o) => o.id === id || o.category === id);
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-/** Kopiert die Dateien EINER Sitzung (conversations/<id>.db*, implicit/<id>.pb, brain/<id>/) zwischen zwei HOME-Ordnern. */
+/**
+ * Kopiert die Dateien EINER Sitzung (conversations/<id>.db*, implicit/<id>.pb, brain/<id>/) zwischen zwei HOME-Ordnern.
+ * Übernimmt dabei die Änderungszeit der Quelle, kopiert kein flüchtiges `.db-shm` (SQLite baut es beim Öffnen aus `.db-wal`
+ * sauber neu) und entfernt im Ziel verwaiste SQLite-Begleitdateien (.db-wal/.db-shm), damit kein altes WAL angewendet wird.
+ */
 export function copySessionFiles(id: string, fromHome: string, toHome: string): string[] {
   if (!isValidSessionId(id)) throw new Error(`invalid session id`);
   const from = agyDir(fromHome), to = agyDir(toHome);
@@ -60,11 +66,32 @@ export function copySessionFiles(id: string, fromHome: string, toHome: string): 
   for (const sub of ["conversations", "implicit"]) {
     const dir = path.join(from, sub);
     if (!fs.existsSync(dir)) continue;
-    for (const f of fs.readdirSync(dir)) {
-      if (f !== id && !f.startsWith(`${id}.`)) continue;
-      fs.mkdirSync(path.join(to, sub), { recursive: true });
-      fs.copyFileSync(path.join(dir, f), path.join(to, sub, f));
+    const files = fs.readdirSync(dir).filter((f) => {
+      if (f !== id && !f.startsWith(`${id}.`)) return false;
+      // .db-shm ist ein flüchtiger mmap-Index (unter Windows oft gesperrt); SQLite erzeugt ihn beim Öffnen neu
+      if (sub === "conversations" && f === `${id}.db-shm`) return false;
+      return true;
+    });
+    if (!files.length) continue;
+    const targetDir = path.join(to, sub);
+    fs.mkdirSync(targetDir, { recursive: true });
+    for (const f of files) {
+      const src = path.join(dir, f);
+      const dst = path.join(targetDir, f);
+      fs.copyFileSync(src, dst);
+      try {
+        const st = fs.statSync(src);
+        fs.utimesSync(dst, st.atime, st.mtime);
+      } catch { /* egal */ }
       copied.push(`${sub}/${f}`);
+    }
+    if (sub === "conversations") {
+      const keep = new Set(files);
+      for (const stale of [`${id}.db-wal`, `${id}.db-shm`]) {
+        if (keep.has(stale)) continue;
+        const p = path.join(targetDir, stale);
+        if (fs.existsSync(p)) fs.rmSync(p, { force: true });
+      }
     }
   }
   const brain = path.join(from, "brain", id);
@@ -73,6 +100,96 @@ export function copySessionFiles(id: string, fromHome: string, toHome: string): 
     copied.push(`brain/${id}/`);
   }
   return copied;
+}
+
+/** Neueste Schreibzeit (ms) der Sitzungs-DB (.db / .db-wal, ohne .db-shm, das SQLite schon beim Lesen anfasst). */
+export function conversationMtimeMs(id: string, home: string): number {
+  if (!isValidSessionId(id)) return 0;
+  const dir = path.join(agyDir(home), "conversations");
+  let max = 0;
+  for (const name of [`${id}.db`, `${id}.db-wal`]) {
+    try {
+      const st = fs.statSync(path.join(dir, name));
+      if (st.mtimeMs > max) max = st.mtimeMs;
+    } catch { /* nicht vorhanden */ }
+  }
+  return max;
+}
+
+/** true, wenn die Reserve eine neuere Sitzungs-DB besitzt als das echte HOME (oder sie im echten HOME fehlt). */
+export function isReserveSessionNewer(id: string, reserveHome: string, realHome: string): boolean {
+  const resMtime = conversationMtimeMs(id, reserveHome);
+  if (!resMtime) return false;
+  const realMtime = conversationMtimeMs(id, realHome);
+  return realMtime === 0 || resMtime > realMtime + 50;
+}
+
+/** Kopiert Sitzungsdateien mit kurzen Wiederholungen (Windows gibt SQLite-Handles nach Prozessende leicht verzögert frei). */
+export async function copySessionFilesWithRetry(
+  id: string,
+  fromHome: string,
+  toHome: string,
+  attempts = 4,
+  delayMs = 150,
+): Promise<string[]> {
+  let lastErr: unknown;
+  for (let i = 0; i < Math.max(1, attempts); i++) {
+    try {
+      return copySessionFiles(id, fromHome, toHome);
+    } catch (e) {
+      lastErr = e;
+      if (i + 1 < attempts) await new Promise((r) => setTimeout(r, delayMs));
+    }
+  }
+  throw lastErr;
+}
+
+export interface ReserveSyncResult {
+  synced: string[];
+  skipped: string[];
+  failed: string[];
+}
+
+/**
+ * Kopiert Reserve-Sitzungen, deren Verlauf neuer ist als im echten HOME (oder dort noch fehlt),
+ * vor dem Start des Abo-Prozesses zurück ins echte HOME.
+ */
+export function syncNewerReserveSessions(
+  reserveHome: string,
+  realHome: string,
+  opts?: { pendingIds?: Iterable<string>; log?: (line: string) => void },
+): ReserveSyncResult {
+  const result: ReserveSyncResult = { synced: [], skipped: [], failed: [] };
+  const ids = new Set<string>();
+  for (const id of opts?.pendingIds ?? []) {
+    if (isValidSessionId(id)) ids.add(id);
+  }
+  const convDir = path.join(agyDir(reserveHome), "conversations");
+  if (fs.existsSync(convDir)) {
+    try {
+      for (const f of fs.readdirSync(convDir)) {
+        if (!f.endsWith(".db")) continue;
+        const id = f.slice(0, -3);
+        if (isValidSessionId(id)) ids.add(id);
+      }
+    } catch (e) {
+      opts?.log?.(`[reserve] could not scan reserve conversations: ${errMsg(e)}`);
+    }
+  }
+  for (const id of ids) {
+    if (!isReserveSessionNewer(id, reserveHome, realHome)) {
+      result.skipped.push(id);
+      continue;
+    }
+    try {
+      copySessionFiles(id, reserveHome, realHome);
+      result.synced.push(id);
+    } catch (e) {
+      opts?.log?.(`[reserve] startup sync failed for ${id}: ${errMsg(e)}`);
+      result.failed.push(id);
+    }
+  }
+  return result;
 }
 
 /**
@@ -182,6 +299,8 @@ export class GeminiReserve {
   get pausedUntilMs(): number { return this.pausedUntil; }
 
   hasSession(id: string): boolean { return this.open.has(id); }
+  hasTouched(id: string): boolean { return this.touched.has(id); }
+  get hasBusy(): boolean { return this.busy.size > 0; }
   setBusy(id: string, busy: boolean): void { if (busy) this.busy.add(id); else this.busy.delete(id); }
 
   /** Laufen in der Reserve noch Unteragenten dieser Sitzung? Dann nicht freiwillig zurückwechseln. */
@@ -319,7 +438,12 @@ export class GeminiReserve {
     try { await r.main.request("session/close", { sessionId: r.sessionId }, 15_000); }
     catch (e) { this.log(`[reserve] session/close in main process: ${errMsg(e)}`); }
     try {
-      copySessionFiles(r.sessionId, this.deps.realHome, this.deps.reserveHome);
+      // Nie eine neuere Reserve-Sitzung mit einem veralteten Stand aus dem echten HOME überschreiben
+      if (isReserveSessionNewer(r.sessionId, this.deps.reserveHome, this.deps.realHome)) {
+        this.log(`[reserve] keeping newer reserve copy of ${r.sessionId}`);
+      } else {
+        copySessionFiles(r.sessionId, this.deps.realHome, this.deps.reserveHome);
+      }
       return await this.openHere(conn, r);
     } catch (e) {
       // Zurück: in der Reserve schließen, im Abo wieder öffnen, Modus dort prüfen
@@ -348,8 +472,8 @@ export class GeminiReserve {
     this.open.delete(r.sessionId);
     let copiedBack = false;
     if (!r.mainKnows) {
-      // Der Abo-Prozess hat diese Sitzung nie geöffnet → vollständigen Verlauf zurückkopieren
-      try { copySessionFiles(r.sessionId, this.deps.reserveHome, this.deps.realHome); copiedBack = true; }
+      // Der Abo-Prozess hat diese Sitzung nicht offen → vollständigen Verlauf zurückkopieren
+      try { await copySessionFilesWithRetry(r.sessionId, this.deps.reserveHome, this.deps.realHome); copiedBack = true; }
       catch (e) { this.log(`[reserve] copy back failed: ${errMsg(e)}`); }
     }
     const configOptions = await this.reopenMain(r.main, r.sessionId, r.cwd, r.mode);
@@ -395,6 +519,21 @@ export class GeminiReserve {
     this.touched.clear();
     this.busy.clear();
     if (c) { c.dispose(); this.guard.check(); }
+  }
+
+  /** Reserve-Prozess geordnet schließen (session/close + Exit abwarten), damit SQLite flusht und Handles freigibt. */
+  async stopAndWait(timeoutMs = 2_000): Promise<void> {
+    const c = this.conn;
+    if (!c) return;
+    const ids = [...this.open];
+    if (ids.length && c.initialized) {
+      await Promise.allSettled(ids.map((sessionId) => c.request("session/close", { sessionId }, 1_000)));
+    }
+    const exited = c.running
+      ? new Promise<void>((r) => { c.once("exit", () => r()); setTimeout(r, timeoutMs); })
+      : Promise.resolve();
+    this.stop();
+    await exited;
   }
 
   /** Reserve entfernen: Prozess beenden und das eigene HOME (Sitzungskopien) löschen. */

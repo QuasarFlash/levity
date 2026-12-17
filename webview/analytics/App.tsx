@@ -127,10 +127,10 @@ function tipContent(
       const usd = Number(tip.params.usd ?? 0).toFixed(2);
       return {
         title: t("Estimated Gemini Reserve usage reached ${0}", usd),
-        detail: t("Review your monthly Reserve token limit or offload quick questions via Gemini clipboard handoff."),
+        detail: t("Adjust your Reserve stop limit in the sidebar or offload quick questions via Gemini clipboard handoff."),
         ctaLabel: t("Open settings"),
         icon: "gear",
-        action: () => send({ type: "openSettings", query: "levity.geminiReserve" }),
+        action: () => send({ type: "openSettings", query: "levity.quotaFallback" }),
       };
     }
   }

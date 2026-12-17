@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { HostToSidebar, SessionListItem, SetupInfo, SidebarState, SidebarToHost, StudioFocus, StudioSummary, ToolsState, UsageBucket } from "../../src/shared/protocol";
 import { onHostMessage, post, getState, setState } from "../shared/vscode";
-import { formatReset, relativeTime, setLocale, t } from "../shared/i18n";
+import { formatReset, getLocale, relativeTime, setLocale, t } from "../shared/i18n";
 import { pathKey } from "../../src/shared/paths";
 import { Icon } from "../shared/Icon";
 import { TeamRunDialog, type RunnableTeam } from "../shared/TeamRun";
@@ -528,28 +528,159 @@ function Remote({ r }: { r: NonNullable<SidebarState["remote"]> }) {
   );
 }
 
-/** Gemini-Reserve: eigener API-Schlüssel, wenn das ganze Abo leer ist. */
+/** Gemini-Reserve: eigener API-Schlüssel, wenn das ganze Abo leer ist – mit Guthaben-Balken und Stopp-Regler. */
 function Reserve({ r }: { r: NonNullable<SidebarState["account"]["reserve"]> }) {
-  const fmt = (n: number) => n >= 1_000_000 ? `${(n / 1_000_000).toFixed(n >= 10_000_000 ? 0 : 1)} M` : n >= 1_000 ? `${Math.round(n / 1_000)} k` : String(n);
-  const usage = r.limit ? t("{0} of {1} tokens this month (rough count)").replace("{0}", fmt(r.tokens)).replace("{1}", fmt(r.limit))
-    : t("{0} tokens this month (rough count)").replace("{0}", fmt(r.tokens));
-  const sub = r.state === "none" ? t("Keep going with your own Gemini API key when every quota is used up")
-    : r.paused === "key" ? t("Google rejected the API key – set it up again")
-    : r.paused === "limit" ? t("Monthly token limit reached")
-    : r.paused === "error" ? `${t("Paused after an error until")} ${r.pausedUntil ? formatReset(r.pausedUntil) : ""}`
-    : r.chats ? `${t("Active in {0} chats").replace("{0}", String(r.chats))} · ${usage}`
-    : `${t("Ready")} · ${usage}`;
-  const on = r.state === "ready";
-  return (
-    <div className={`sb-remote ${on && r.chats ? "on" : ""}`} title={t("Used when your plan's quota is used up – see \"When a quota runs out\". Billed to your own Google Cloud project; set a spending limit in AI Studio.")}>
-      <span className="sb-remote-icon"><Icon name="bolt" size={12} /></span>
-      <div className="sb-who-text">
-        <span className="sb-remote-name">{t("Gemini reserve")}{on && r.chats > 0 && <span className="lv-dot ok" />}</span>
-        <span className={`sb-who-sub ${r.paused === "key" ? "sb-err" : ""}`}>{sub}</span>
+  const b = r.budget;
+  const bal = b.balanceUsd && b.balanceUsd > 0 ? b.balanceUsd : undefined;
+  const defaultStop = bal !== undefined ? (b.stopUsd ?? Math.round(bal * 0.9 * 100) / 100) : 0;
+  const [dragStop, setDragStop] = useState<number | null>(null);
+  const pendingStop = useRef<number | null>(null);
+
+  useEffect(() => {
+    setDragStop(null);
+    pendingStop.current = null;
+  }, [bal]);
+
+  const commitStop = () => {
+    if (pendingStop.current === null) return;
+    const next = pendingStop.current;
+    pendingStop.current = null;
+    setDragStop(null);
+    if (Math.abs(next - defaultStop) >= 0.005) send({ type: "reserveStop", usd: next });
+  };
+
+  useEffect(() => {
+    if (dragStop === null) return;
+    window.addEventListener("pointerup", commitStop);
+    return () => window.removeEventListener("pointerup", commitStop);
+  });
+
+  if (r.state === "none") {
+    return (
+      <div className="sb-remote" title={t("Used when your plan's quota is used up – see \"When a quota runs out\". Billed to your own Google Cloud project; set a spending limit in AI Studio.")}>
+        <span className="sb-remote-icon"><Icon name="bolt" size={12} /></span>
+        <div className="sb-who-text">
+          <span className="sb-remote-name">{t("Gemini reserve")}</span>
+          <span className="sb-who-sub">{t("Keep going with your own Gemini API key when every quota is used up")}</span>
+        </div>
+        <button type="button" className="lv-btn secondary" onClick={() => send({ type: "reserve", action: "setup" })}>{t("Set up")}</button>
       </div>
-      {r.state === "none" || r.paused === "key"
-        ? <button type="button" className="lv-btn secondary" onClick={() => send({ type: "reserve", action: "setup" })}>{t("Set up")}</button>
-        : <button type="button" className="lv-btn" title={t("Remove the Gemini reserve and its API key")} onClick={() => send({ type: "reserve", action: "remove" })}>{t("Remove")}</button>}
+    );
+  }
+
+  const fmtTok = (n: number) => n >= 1_000_000 ? `${(n / 1_000_000).toFixed(n >= 10_000_000 ? 0 : 1)} M` : n >= 1_000 ? `${Math.round(n / 1_000)} k` : String(n);
+  const fmtUsd = (n: number) => `$${n.toFixed(2)}`;
+  const on = r.state === "ready";
+  const stopVal = dragStop ?? defaultStop;
+  const spent = b.spentUsd;
+  const left = bal !== undefined ? Math.max(0, bal - spent) : 0;
+  const spentPct = bal ? Math.min(100, (spent / bal) * 100) : 0;
+  const stopPct = bal ? Math.min(100, Math.max(0, (stopVal / bal) * 100)) : 0;
+  const step = bal !== undefined ? (bal >= 50 ? 0.5 : bal >= 5 ? 0.1 : 0.05) : 0.1;
+  const barTone = r.paused === "limit" || r.paused === "credit" || (bal !== undefined && (spent >= bal || spent >= stopVal))
+    ? "empty"
+    : bal !== undefined && stopVal > 0 && spent >= stopVal * 0.85
+      ? "warn"
+      : "";
+  const iconTone = r.paused === "key" || r.paused === "credit" ? "err"
+    : r.paused === "limit" || r.paused === "error" ? "warn"
+    : on && r.chats > 0 ? "on"
+    : "";
+  const setDate = b.setAt ? new Date(b.setAt).toLocaleDateString(getLocale(), { day: "numeric", month: "short" }) : "";
+  const cachePct = b.tokens > 0 && b.cachedTokens > 0 ? Math.min(100, Math.round((b.cachedTokens / b.tokens) * 100)) : 0;
+  const tokenNote = b.tokens > 0
+    ? (cachePct > 0
+      ? t("estimated · {0} tokens, {1}% from cache", fmtTok(b.tokens), cachePct)
+      : t("estimated · {0} tokens", fmtTok(b.tokens)))
+    : t("estimated");
+  const statusLine = r.paused === "key" ? null
+    : r.paused === "credit" ? null
+    : r.paused === "limit" ? t("Stop limit reached – drag higher or enter a new balance")
+    : r.paused === "error" ? `${t("Paused after an error until")} ${r.pausedUntil ? formatReset(r.pausedUntil) : ""}`.trim()
+    : r.chats > 0 ? t("Active in {0} chats", r.chats)
+    : t("Ready");
+
+  return (
+    <div className={`sb-res ${iconTone}`} title={t("Used when your plan's quota is used up – see \"When a quota runs out\". Billed to your own Google Cloud project; set a spending limit in AI Studio.")}>
+      <div className="sb-res-head">
+        <span className="sb-remote-icon"><Icon name="bolt" size={12} /></span>
+        <div className="sb-who-text">
+          <span className="sb-remote-name">
+            {t("Gemini reserve")}
+            {on && r.chats > 0 && <span className="lv-dot ok" />}
+          </span>
+          {statusLine && <span className={`sb-who-sub ${r.paused ? "sb-res-warn" : ""}`}>{statusLine}</span>}
+        </div>
+        <div className="sb-res-actions">
+          <button type="button" className="lv-btn sb-icon" title={t("Open AI Studio billing")} aria-label={t("Open AI Studio billing")}
+            onClick={() => send({ type: "reserve", action: "billing" })}><Icon name="external" size={12} /></button>
+          <button type="button" className="lv-btn sb-icon" title={t("Enter or update prepaid balance")} aria-label={t("Enter or update prepaid balance")}
+            onClick={() => send({ type: "reserve", action: "balance" })}><Icon name="edit" size={12} /></button>
+          <button type="button" className="lv-btn sb-icon danger" title={t("Remove the Gemini reserve and its API key")} aria-label={t("Remove the Gemini reserve and its API key")}
+            onClick={() => send({ type: "reserve", action: "remove" })}><Icon name="trash" size={12} /></button>
+        </div>
+      </div>
+
+      {r.paused === "key" && (
+        <div className="sb-res-alert">
+          <span className="sb-err">{t("Google rejected the API key – set it up again")}</span>
+          <button type="button" className="lv-btn secondary" onClick={() => send({ type: "reserve", action: "setup" })}>{t("Set up")}</button>
+        </div>
+      )}
+
+      {r.paused === "credit" && (
+        <div className="sb-res-alert">
+          <span className="sb-err">{t("Prepaid balance used up – top up in AI Studio")}</span>
+          <div className="sb-res-alert-btns">
+            <button type="button" className="lv-btn secondary" onClick={() => send({ type: "reserve", action: "billing" })}>{t("Open AI Studio")}</button>
+            <button type="button" className="lv-btn" onClick={() => send({ type: "reserve", action: "balance" })}>{t("Enter balance")}</button>
+          </div>
+        </div>
+      )}
+
+      {bal !== undefined ? (
+        <div className="sb-res-budget">
+          <div className="sb-res-bal">
+            <span>{setDate ? t("Balance per AI Studio: {0} ({1})", fmtUsd(bal), setDate) : t("Balance per AI Studio: {0}", fmtUsd(bal))}</span>
+          </div>
+          <div className={`sb-res-bar-wrap ${barTone} ${dragStop !== null ? "dragging" : ""}`} title={t("Drag to set the stop limit (currently {0})", fmtUsd(stopVal))}>
+            <div className="sb-res-track">
+              <div className="sb-res-fill" style={{ width: `${spentPct}%` }} />
+            </div>
+            <span className="sb-res-stop-mark" style={{ left: `${stopPct}%` }} aria-hidden="true" />
+            <input
+              type="range"
+              className="sb-res-slider"
+              min={0}
+              max={bal}
+              step={step}
+              value={Math.min(bal, Math.max(0, stopVal))}
+              aria-label={t("Stop limit in US dollars")}
+              aria-valuetext={t("Stop at {0}", fmtUsd(stopVal))}
+              onChange={(e) => {
+                const v = Math.round(Number(e.target.value) * 100) / 100;
+                pendingStop.current = v;
+                setDragStop(v);
+              }}
+              onKeyUp={commitStop}
+              onBlur={commitStop}
+            />
+          </div>
+          <div className="sb-res-nums">
+            <span>{t("~{0} spent · ~{1} left", fmtUsd(spent), fmtUsd(left))}</span>
+            <span className={`sb-res-stop ${dragStop !== null || r.paused === "limit" ? "hl" : ""}`}>{t("Stop at {0}", fmtUsd(stopVal))}</span>
+          </div>
+          <div className="sb-res-note">{tokenNote}</div>
+        </div>
+      ) : r.paused !== "key" && r.paused !== "credit" && (
+        <div className="sb-res-empty">
+          <div className="sb-res-empty-text">
+            <span className="sb-res-month">{t("~{0} this month", fmtUsd(spent))}</span>
+            <span className="sb-res-note">{tokenNote}</span>
+          </div>
+          <button type="button" className="lv-btn secondary" onClick={() => send({ type: "reserve", action: "balance" })}>{t("Enter balance")}</button>
+        </div>
+      )}
     </div>
   );
 }

@@ -137,11 +137,12 @@ export class QuotaLocks {
 const ERROR_TEXT = /^\s*⚠?\s*agent executor error\b/i;
 /**
  * Leeres Kontingent meldet agy (1.5.x) über ACP als letzte Antwortzeile mit stopReason end_turn, z. B.
- * „⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 78h6m38s.“
+ * „⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 78h6m38s.“ oder
+ * „⚠ 5-hour third-party usage limit reached. Switch to Gemini models or wait for your limit to reset. Resets in 4h42m48s.“
  * – allein oder angehängt, wenn das Kontingent mitten in der Arbeit ausgeht. Nur eine ⚠-Schlusszeile mit
  * eindeutigem Wortlaut zählt, damit eine Antwort, die bloß über Kontingente spricht, kein Fehler wird.
  */
-const QUOTA_NOTICE = /(?:^|\n)[ \t]*⚠[ \t]*([^\n]*(?:quota (?:reached|exceeded|exhausted)|RESOURCE_EXHAUSTED|\b429\b|rate limit(?:ed| reached| exceeded)?)[^\n]*)\s*$/i;
+const QUOTA_NOTICE = /(?:^|\n)[ \t]*⚠[ \t]*([^\n]*(?:(?:quota|usage limit) (?:reached|exceeded|exhausted)|RESOURCE_EXHAUSTED|\b429\b|rate limit(?:ed| reached| exceeded)?)[^\n]*)\s*$/i;
 
 export class TurnActivity {
   private text = "";

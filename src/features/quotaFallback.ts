@@ -5,7 +5,7 @@
 import type { ConfigOption, UsageGroup } from "../shared/protocol";
 import { groupForModel, isQuotaError } from "../shared/quota";
 import { QuotaLocks, RESERVE_POT, route, type FallbackSetting, type Route } from "../shared/fallback";
-import { isKeyRejected } from "../shared/reserve";
+import { isCreditExhausted, isKeyRejected } from "../shared/reserve";
 
 export interface FallbackTarget { configOptions: ConfigOption[] }
 
@@ -210,7 +210,7 @@ export class QuotaFallback {
       if (!msg) return a;
       let reason: string | undefined;
       if (inReserve) {
-        if (!isQuotaError(msg) && !isKeyRejected(msg)) return a;
+        if (!isQuotaError(msg) && !isKeyRejected(msg) && !isCreditExhausted(msg)) return a;
         this.deps.reserve!.failed(target, msg);
         tried.add(RESERVE_POT);
       } else {

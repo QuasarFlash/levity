@@ -223,7 +223,7 @@
   "Your plan has quota again – back from the Gemini reserve to {0}.": "Tu plan vuelve a tener cuota: de vuelta de la reserva de Gemini a {0}.",
   "Part of this chat ran in the Gemini reserve. Levity passes a summary of it to agy with your next message.": "Parte de este chat se ejecutó en la reserva de Gemini. Levity pasa un resumen a agy con tu próximo mensaje.",
   "{0} is not available in the Gemini reserve – Levity switches to it as soon as your plan has quota again.": "{0} no está disponible en la reserva de Gemini: Levity cambiará a él en cuanto tu plan vuelva a tener cuota.",
-  "The Gemini reserve reached this month's token limit ({0}). Levity stops using it until next month or until you raise levity.geminiReserve.monthlyTokenLimit.": "La reserva de Gemini alcanzó el límite de tokens de este mes ({0}). Levity deja de usarla hasta el próximo mes o hasta que aumentes levity.geminiReserve.monthlyTokenLimit.",
+  "The Gemini reserve reached your stop limit (about ${0} of ${1}). Levity stops using it until you enter a new balance or move the limit in the sidebar.": "La reserva de Gemini alcanzó tu límite de parada (unos {0} $ de {1} $). Levity deja de usarla hasta que introduzcas un nuevo saldo o muevas el límite en la barra lateral.",
   "The Gemini reserve has no \"{0}\" mode, so this chat stays on your plan. Choose another mode to continue in the reserve.": "La reserva de Gemini no tiene el modo \"{0}\", así que este chat se queda en tu plan. Elige otro modo para continuar en la reserva.",
   "When every quota of your plan is used up, Levity continues the chat in a second agy process that signs in with your own Gemini API key. As soon as your plan has quota again, the chat switches back.": "Cuando se agota toda la cuota de tu plan, Levity continúa el chat en un segundo proceso de agy que inicia sesión con tu propia clave de API de Gemini. En cuanto tu plan vuelve a tener cuota, el chat regresa.",
   "• Costs: requests are billed to your own Google Cloud project and can cost money.": "• Costes: las solicitudes se facturan a tu propio proyecto de Google Cloud y pueden costar dinero.",
@@ -321,5 +321,10 @@
   "Could not load comparison session.": "No se pudo cargar la sesión para comparar.",
   "The file contains both compared sessions' prompts, agent answers and tool activity. Paths inside the workspace and your home folder are shortened. Check the content before you share it.": "El archivo contiene los prompts, las respuestas de los agentes y la actividad de herramientas de ambas sesiones comparadas. Las rutas dentro del espacio de trabajo y de tu carpeta personal se acortan. Revisa el contenido antes de compartirlo.",
   "Continuation prompt copied to clipboard": "Prompt de continuación copiado al portapapeles",
-  "Comparison benchmark copied to clipboard": "Comparativa copiada al portapapeles"
+  "Comparison benchmark copied to clipboard": "Comparativa copiada al portapapeles",
+  "Gemini reserve: balance": "Reserva de Gemini: saldo",
+  "Your current prepaid balance in AI Studio (Billing), in US dollars. Levity can't read it itself – Google offers no way to do that with an API key. 0 removes the balance.": "Tu saldo prepago actual en AI Studio (Facturación), en dólares estadounidenses. Levity no puede leerlo por sí solo: Google no ofrece forma de hacerlo con una clave de API. 0 elimina el saldo.",
+  "Enter an amount such as 10 or 12.50.": "Introduce un importe como 10 o 12.50.",
+  "Enter balance": "Introducir saldo",
+  "Google reports that the prepaid balance of your Gemini API key is used up. Levity pauses the reserve until you enter a new balance.": "Google informa que el saldo prepago de tu clave de API de Gemini se ha agotado. Levity pausa la reserva hasta que introduzcas un nuevo saldo."
 }

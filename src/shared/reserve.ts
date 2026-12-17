@@ -77,6 +77,102 @@ export function tokensThisMonth(v: MonthlyTokens | undefined, now = new Date()):
   return v?.month === monthKey(now) ? v.tokens : 0;
 }
 
+// ---------- Guthaben (geschätzte Kosten in Dollar) ----------
+
+/** Standard-Stoppgrenze: 90 % des eingetragenen Guthabens (Puffer, weil Levity nur schätzt). */
+export const DEFAULT_STOP_RATIO = 0.9;
+
+/**
+ * Gespeicherter Zähler der Reserve. Mit eingetragenem Guthaben zählt er seit `setAt`,
+ * ohne Guthaben je Kalendermonat. Google bietet keinen Weg, das echte Prepaid-Guthaben
+ * per API-Schlüssel zu lesen – darum trägt der Nutzer den Wert aus AI Studio ein.
+ */
+export interface ReserveBudget {
+  balanceUsd?: number;
+  setAt?: string;
+  stopUsd?: number;
+  month: string;
+  spentUsd: number;
+  tokens: number;
+  cachedTokens: number;
+}
+
+const fin = (n: unknown): number => (typeof n === "number" && Number.isFinite(n) && n > 0 ? n : 0);
+const cents = (n: number) => Math.round(n * 10_000) / 10_000;
+
+/** Liest einen gespeicherten Zähler robust ein (fehlende/kaputte Felder → leer). */
+export function normalizeBudget(v: Partial<ReserveBudget> | undefined, now = new Date()): ReserveBudget {
+  const balance = fin(v?.balanceUsd);
+  const out: ReserveBudget = {
+    month: typeof v?.month === "string" ? v.month : monthKey(now),
+    spentUsd: fin(v?.spentUsd),
+    tokens: Math.round(fin(v?.tokens)),
+    cachedTokens: Math.round(fin(v?.cachedTokens)),
+  };
+  if (balance) {
+    out.balanceUsd = balance;
+    out.setAt = typeof v?.setAt === "string" ? v.setAt : now.toISOString();
+    const rawStop = typeof v?.stopUsd === "number" && Number.isFinite(v.stopUsd) && v.stopUsd >= 0 ? v.stopUsd : undefined;
+    out.stopUsd = rawStop !== undefined ? Math.min(rawStop, balance) : cents(balance * DEFAULT_STOP_RATIO);
+  } else if (out.month !== monthKey(now)) {
+    // Ohne Guthaben: Monatszählung, neuer Monat → von vorn
+    return { month: monthKey(now), spentUsd: 0, tokens: 0, cachedTokens: 0 };
+  }
+  return out;
+}
+
+/** Kosten einer Antwort aufaddieren. */
+export function addSpend(
+  prev: Partial<ReserveBudget> | undefined,
+  turn: { usd: number; tokens: number; cachedTokens?: number },
+  now = new Date(),
+): ReserveBudget {
+  const b = normalizeBudget(prev, now);
+  return {
+    ...b,
+    spentUsd: cents(b.spentUsd + fin(turn.usd)),
+    tokens: b.tokens + Math.round(fin(turn.tokens)),
+    cachedTokens: b.cachedTokens + Math.round(fin(turn.cachedTokens)),
+  };
+}
+
+/** Neues Guthaben laut AI Studio: Zähler beginnt bei null, die Stoppgrenze behält ihren Anteil. */
+export function setBalance(prev: Partial<ReserveBudget> | undefined, balanceUsd: number, now = new Date()): ReserveBudget {
+  const old = normalizeBudget(prev, now);
+  const balance = fin(balanceUsd);
+  if (!balance) return { month: monthKey(now), spentUsd: 0, tokens: 0, cachedTokens: 0 };
+  const ratio = old.balanceUsd && old.stopUsd ? Math.min(1, old.stopUsd / old.balanceUsd) : DEFAULT_STOP_RATIO;
+  return {
+    balanceUsd: cents(balance), setAt: now.toISOString(), stopUsd: cents(balance * ratio),
+    month: monthKey(now), spentUsd: 0, tokens: 0, cachedTokens: 0,
+  };
+}
+
+/** Stoppgrenze verschieben (zwischen 0 und dem Guthaben). Ohne Guthaben ohne Wirkung. */
+export function setStop(prev: Partial<ReserveBudget> | undefined, stopUsd: number, now = new Date()): ReserveBudget {
+  const b = normalizeBudget(prev, now);
+  if (!b.balanceUsd || !Number.isFinite(stopUsd)) return b;
+  return { ...b, stopUsd: cents(Math.min(b.balanceUsd, Math.max(0, stopUsd))) };
+}
+
+/** Stoppgrenze erreicht? (nur mit eingetragenem Guthaben) */
+export function budgetReached(b: ReserveBudget): boolean {
+  return !!b.balanceUsd && b.stopUsd !== undefined && b.spentUsd >= b.stopUsd;
+}
+
+/** Betrag aus einer Eingabe wie „10“, „12,50“, „$12.50“ oder „12.50 $“ (≥ 0, höchstens 100 000). */
+export function parseUsd(input: string): number | undefined {
+  const s = input.trim().replace(/^\$\s*|\s*(?:\$|usd)$/gi, "").replace(",", ".");
+  if (!/^\d{1,6}(?:\.\d{0,2})?$/.test(s)) return undefined;
+  const n = Number(s);
+  return Number.isFinite(n) && n >= 0 && n <= 100_000 ? n : undefined;
+}
+
+/** Meldet Google, dass das Prepaid-Guthaben leer ist? (HTTP 402) */
+export function isCreditExhausted(message: string | undefined): boolean {
+  return !!message && /\b402\b|Payment Required|insufficient (?:credits?|balance|funds)|(?:credit|prepay(?:ment)?|prepaid|billing) balance|credits?[_ ]exhausted|out of credits?/i.test(message);
+}
+
 /** Ergebnis der einmaligen Schlüsselprüfung (GET …/v1beta/models). */
 export type KeyVerdict = "ok" | "rejected" | "unverified";
 export function keyVerdict(status: number | undefined): KeyVerdict {

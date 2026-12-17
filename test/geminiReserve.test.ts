@@ -9,12 +9,16 @@ import os from "node:os";
 import path from "node:path";
 import { AcpConnection } from "../src/agy/acpConnection";
 import { checkGeminiKey, GEMINI_MODELS_URL } from "../src/agy/keyCheck";
-import { copySessionFiles, GeminiReserve, ReserveAbort, SettingsGuard } from "../src/features/geminiReserve";
+import {
+  conversationMtimeMs, copySessionFiles, GeminiReserve, isReserveSessionNewer, RESERVE_CREDIT_PAUSE_MS, ReserveAbort,
+  SettingsGuard, syncNewerReserveSessions,
+} from "../src/features/geminiReserve";
 import { QuotaFallback, type Attempt, type FallbackHint, type FallbackTarget } from "../src/features/quotaFallback";
 import { CONTINUE_PROMPT, TurnActivity, type FallbackSetting } from "../src/shared/fallback";
 import {
-  addTokens, closestLevel, isKeyRejected, keyVerdict, mergeReserveConfig, monthKey, pickReserveModel, redactSecret,
-  ReserveJournal, tokensThisMonth, type MonthlyTokens,
+  addSpend, addTokens, budgetReached, closestLevel, DEFAULT_STOP_RATIO, isCreditExhausted, isKeyRejected, keyVerdict,
+  mergeReserveConfig, monthKey, normalizeBudget, parseUsd, pickReserveModel, redactSecret, ReserveJournal, setBalance,
+  setStop, tokensThisMonth, type MonthlyTokens,
 } from "../src/shared/reserve";
 import type { ConfigOption, UsageGroup } from "../src/shared/protocol";
 
@@ -85,6 +89,85 @@ test("monthly token count: rough, per month, resets with a new month", () => {
   assert.deepEqual(addTokens(v, 5, jan), { month: "2027-01", tokens: 5 });
 });
 
+test("ReserveBudget: prepaid balance, 90% default stop, slider adjustment, month rollover and 402 detection", () => {
+  const dec = new Date(2026, 11, 17, 12, 0), jan = new Date(2027, 0, 2, 12, 0);
+
+  // Without balance: tracks monthly spend and resets in new month
+  let b = addSpend(undefined, { usd: 1.25, tokens: 100_000, cachedTokens: 70_000 }, dec);
+  assert.equal(b.balanceUsd, undefined);
+  assert.equal(b.spentUsd, 1.25);
+  assert.equal(b.tokens, 100_000);
+  assert.equal(b.cachedTokens, 70_000);
+  assert.equal(budgetReached(b), false);
+  const rolled = normalizeBudget(b, jan);
+  assert.equal(rolled.spentUsd, 0);
+  assert.equal(rolled.tokens, 0);
+
+  // Setting balance resets spent to 0 and sets default 90% stop
+  b = setBalance(b, 10, dec);
+  assert.equal(b.balanceUsd, 10);
+  assert.equal(b.stopUsd, 10 * DEFAULT_STOP_RATIO);
+  assert.equal(b.spentUsd, 0);
+  assert.equal(budgetReached(b), false);
+
+  // Spending up to and past stop triggers budgetReached
+  b = addSpend(b, { usd: 5.5, tokens: 500_000, cachedTokens: 400_000 }, dec);
+  assert.equal(budgetReached(b), false);
+  // With balance set, new calendar month does NOT erase prepaid balance tracking
+  assert.equal(normalizeBudget(b, jan).spentUsd, 5.5);
+
+  b = addSpend(b, { usd: 3.5, tokens: 300_000, cachedTokens: 200_000 }, dec);
+  assert.equal(b.spentUsd, 9);
+  assert.equal(budgetReached(b), true);
+
+  // Dragging stop limit higher unblocks; explicit 0 stop stays 0 through normalizeBudget
+  b = setStop(b, 9.8, dec);
+  assert.equal(b.stopUsd, 9.8);
+  assert.equal(budgetReached(b), false);
+  const zeroStop = normalizeBudget(setStop(b, 0, dec), dec);
+  assert.equal(zeroStop.stopUsd, 0);
+  assert.equal(budgetReached(zeroStop), true);
+
+  // New balance preserves prior stop ratio (9.8 / 10 = 98%)
+  const refilled = setBalance(b, 20, jan);
+  assert.equal(refilled.balanceUsd, 20);
+  assert.equal(refilled.stopUsd, 19.6);
+  assert.equal(refilled.spentUsd, 0);
+
+  // Entering 0 removes balance tracking
+  const cleared = setBalance(refilled, 0, jan);
+  assert.equal(cleared.balanceUsd, undefined);
+  assert.equal(cleared.stopUsd, undefined);
+
+  // parseUsd handles dot, comma, $ prefix, 0, and rejects junk
+  assert.equal(parseUsd("10"), 10);
+  assert.equal(parseUsd("$12.50"), 12.5);
+  assert.equal(parseUsd("12,50 $"), 12.5);
+  assert.equal(parseUsd("0"), 0);
+  assert.equal(parseUsd("-5"), undefined);
+  assert.equal(parseUsd("abc"), undefined);
+  assert.equal(parseUsd(""), undefined);
+
+  // isCreditExhausted matches HTTP 402 / Payment Required / insufficient credits, not 429
+  assert.ok(isCreditExhausted("Error 402: Payment Required"));
+  assert.ok(isCreditExhausted("Your account has insufficient credits for this request"));
+  assert.ok(isCreditExhausted("PREPAID_CREDITS_EXHAUSTED: billing balance empty"));
+  assert.ok(!isCreditExhausted("RESOURCE_EXHAUSTED (429)"));
+  assert.ok(!isCreditExhausted(undefined));
+
+  // GeminiReserve credit pause lasts RESERVE_CREDIT_PAUSE_MS and clears on resume()
+  const r = new GeminiReserve({
+    agy: () => undefined, realHome: "", reserveHome: "", cwd: () => undefined, key: async () => undefined,
+    clientVersion: "test", onClientRequest: async () => null, onNotification: () => undefined, onExit: () => undefined, log: () => undefined,
+  });
+  const beforePause = Date.now();
+  r.pause("credit", RESERVE_CREDIT_PAUSE_MS);
+  assert.equal(r.paused(), "credit");
+  assert.ok(r.pausedUntilMs >= beforePause + RESERVE_CREDIT_PAUSE_MS - 1000);
+  r.resume();
+  assert.equal(r.paused(), undefined);
+});
+
 test("ReserveJournal: handover names turns, tools and files, is capped, and clones independently", () => {
   const j = new ReserveJournal();
   assert.equal(j.handover(), undefined);
@@ -131,13 +214,81 @@ test("copySessionFiles: only this session's files; invalid ids refused", () => {
   const id = "0b5c7c3e-6a51-4c1e-9a7e-2f1d3c4b5a69", other = "11111111-2222-3333-4444-555555555555";
   const conv = path.join(a, ".gemini", "antigravity-cli", "conversations");
   fs.mkdirSync(conv, { recursive: true });
-  for (const f of [`${id}.db`, `${id}.db-wal`, `${other}.db`]) fs.writeFileSync(path.join(conv, f), f);
+  for (const f of [`${id}.db`, `${id}.db-wal`, `${id}.db-shm`, `${other}.db`]) fs.writeFileSync(path.join(conv, f), f);
   fs.mkdirSync(path.join(a, ".gemini", "antigravity-cli", "brain", id), { recursive: true });
   fs.writeFileSync(path.join(a, ".gemini", "antigravity-cli", "brain", id, "task.md"), "t");
   const copied = copySessionFiles(id, a, b);
+  // .db-shm wird nie mitkopiert (SQLite baut es aus .db-wal neu)
   assert.deepEqual(copied.sort(), [`brain/${id}/`, `conversations/${id}.db`, `conversations/${id}.db-wal`]);
+  assert.ok(!fs.existsSync(path.join(b, ".gemini", "antigravity-cli", "conversations", `${id}.db-shm`)));
   assert.ok(!fs.existsSync(path.join(b, ".gemini", "antigravity-cli", "conversations", `${other}.db`)));
   assert.throws(() => copySessionFiles("../../etc", a, b), /invalid session id/);
+  // Stale WAL/SHM im Ziel entfernen, wenn die Quelle sauber gecheckpointet (nur .db) ist
+  const convA = path.join(a, ".gemini", "antigravity-cli", "conversations");
+  const convB = path.join(b, ".gemini", "antigravity-cli", "conversations");
+  fs.rmSync(path.join(convA, `${id}.db-wal`));
+  fs.writeFileSync(path.join(convB, `${id}.db-shm`), "old-shm");
+  copySessionFiles(id, a, b);
+  assert.ok(!fs.existsSync(path.join(convB, `${id}.db-wal`)));
+  assert.ok(!fs.existsSync(path.join(convB, `${id}.db-shm`)));
+});
+
+test("syncNewerReserveSessions: restores newer reserve DBs, preserves newer main DBs, ignores shm-only touches", () => {
+  const realHome = mkTmp("lv-sync-real-"), reserveHome = mkTmp("lv-sync-res-");
+  const realConv = path.join(realHome, ".gemini", "antigravity-cli", "conversations");
+  const resConv = path.join(reserveHome, ".gemini", "antigravity-cli", "conversations");
+  fs.mkdirSync(realConv, { recursive: true });
+  fs.mkdirSync(resConv, { recursive: true });
+
+  const setMtime = (file: string, ms: number) => { const t = new Date(ms); fs.utimesSync(file, t, t); };
+  const base = Date.now() - 60_000;
+
+  // 1) Reserve-DB ist neuer → muss zurückkopiert werden (inkl. .db-wal)
+  const newerId = "aaaaaaaa-1111-4111-8111-111111111111";
+  fs.writeFileSync(path.join(realConv, `${newerId}.db`), "old-main");
+  setMtime(path.join(realConv, `${newerId}.db`), base);
+  fs.writeFileSync(path.join(resConv, `${newerId}.db`), "new-reserve");
+  fs.writeFileSync(path.join(resConv, `${newerId}.db-wal`), "new-wal");
+  setMtime(path.join(resConv, `${newerId}.db`), base + 5_000);
+  setMtime(path.join(resConv, `${newerId}.db-wal`), base + 10_000);
+
+  // 2) Echtes HOME ist neuer (z. B. nach Weiterarbeit im Abo) → darf NICHT überschrieben werden
+  const mainNewerId = "bbbbbbbb-2222-4222-8222-222222222222";
+  fs.writeFileSync(path.join(realConv, `${mainNewerId}.db`), "newer-main");
+  setMtime(path.join(realConv, `${mainNewerId}.db`), base + 20_000);
+  fs.writeFileSync(path.join(resConv, `${mainNewerId}.db`), "older-reserve");
+  setMtime(path.join(resConv, `${mainNewerId}.db`), base + 5_000);
+
+  // 3) Nur .db-shm angefasst, .db unverändert → darf NICHT als neuer gelten
+  const shmOnlyId = "cccccccc-3333-4333-8333-333333333333";
+  fs.writeFileSync(path.join(realConv, `${shmOnlyId}.db`), "same-main");
+  setMtime(path.join(realConv, `${shmOnlyId}.db`), base);
+  fs.writeFileSync(path.join(resConv, `${shmOnlyId}.db`), "same-res");
+  fs.writeFileSync(path.join(resConv, `${shmOnlyId}.db-shm`), "shm-touch");
+  setMtime(path.join(resConv, `${shmOnlyId}.db`), base);
+  setMtime(path.join(resConv, `${shmOnlyId}.db-shm`), base + 30_000);
+  assert.equal(conversationMtimeMs(shmOnlyId, reserveHome), conversationMtimeMs(shmOnlyId, realHome));
+
+  // 4) Sitzung existiert nur in der Reserve (z. B. Fork) → muss ins echte HOME kopiert werden
+  const forkOnlyId = "dddddddd-4444-4444-8444-444444444444";
+  fs.writeFileSync(path.join(resConv, `${forkOnlyId}.db`), "fork-only");
+  setMtime(path.join(resConv, `${forkOnlyId}.db`), base + 2_000);
+
+  const first = syncNewerReserveSessions(reserveHome, realHome);
+  assert.deepEqual(first.synced.sort(), [newerId, forkOnlyId].sort());
+  assert.deepEqual(first.skipped.sort(), [mainNewerId, shmOnlyId].sort());
+  assert.deepEqual(first.failed, []);
+  assert.equal(fs.readFileSync(path.join(realConv, `${newerId}.db`), "utf8"), "new-reserve");
+  assert.equal(fs.readFileSync(path.join(realConv, `${newerId}.db-wal`), "utf8"), "new-wal");
+  assert.equal(fs.readFileSync(path.join(realConv, `${mainNewerId}.db`), "utf8"), "newer-main");
+  assert.equal(fs.readFileSync(path.join(realConv, `${shmOnlyId}.db`), "utf8"), "same-main");
+  assert.equal(fs.readFileSync(path.join(realConv, `${forkOnlyId}.db`), "utf8"), "fork-only");
+
+  // Zweiter Durchlauf: nichts mehr neuer → alles übersprungen (idempotent)
+  const second = syncNewerReserveSessions(reserveHome, realHome);
+  assert.deepEqual(second.synced, []);
+  assert.equal(second.skipped.length, 4);
+  assert.deepEqual(second.failed, []);
 });
 
 test("SettingsGuard: restores only modelProvider, never touches unreadable JSON", () => {
@@ -574,4 +725,47 @@ test("reserve: the reserve home gets modelProvider gemini; remove() deletes it",
   await h.reserve.remove();
   assert.equal(h.reserve.running, false);
   assert.ok(!fs.existsSync(h.reserveHome) || fs.readdirSync(h.reserveHome).length === 0);
+});
+
+test("reserve: enter() never overwrites a newer reserve DB with a stale main DB", async () => {
+  const h = await harness({ usage: usage(0, 0), control: { empty: ["gemini", "claude"] } });
+  // 1) Nachricht in der Reserve schreiben
+  await h.send("reserve-only-message");
+  assert.equal(h.inReserve, true);
+  // 2) Reserve-Prozess stoppen und so tun, als ob der Chat erneut in die Reserve wechselt,
+  //    während realHome noch auf dem älteren Stand (ohne reserve-only-message) liegt
+  await h.reserve.stopAndWait(2_000);
+  const resDb = path.join(h.reserveHome, ".gemini", "antigravity-cli", "conversations", `${h.sessionId}.db`);
+  const realDb = path.join(h.realHome, ".gemini", "antigravity-cli", "conversations", `${h.sessionId}.db`);
+  const tOld = new Date(Date.now() - 10_000);
+  const tNew = new Date(Date.now());
+  fs.utimesSync(realDb, tOld, tOld);
+  fs.utimesSync(resDb, tNew, tNew);
+  assert.equal(isReserveSessionNewer(h.sessionId, h.reserveHome, h.realHome), true);
+
+  await h.reserve.enter({ sessionId: h.sessionId, cwd: path.dirname(h.realHome), main: h.main });
+  const afterDb = JSON.parse(fs.readFileSync(resDb, "utf8"));
+  assert.ok(
+    afterDb.history.some((x: any) => x.text === "reserve-only-message"),
+    "newer reserve history must survive re-entering the reserve",
+  );
+});
+
+test("reserve: leave() with mainKnows=false copies full reserve history back to realHome", async () => {
+  const h = await harness({ usage: usage(0, 0), control: { empty: ["gemini", "claude"] } });
+  await h.send("written-in-reserve");
+  assert.equal(h.inReserve, true);
+  await h.reserve.stopAndWait(2_000);
+  const { copiedBack } = await h.reserve.leave({
+    sessionId: h.sessionId,
+    cwd: path.dirname(h.realHome),
+    main: h.main,
+    mainKnows: false,
+  });
+  assert.equal(copiedBack, true);
+  const realDb = JSON.parse(fs.readFileSync(path.join(h.realHome, ".gemini", "antigravity-cli", "conversations", `${h.sessionId}.db`), "utf8"));
+  assert.ok(
+    realDb.history.some((x: any) => x.text === "written-in-reserve"),
+    "realHome DB must contain the full reserve turn after copy-back",
+  );
 });

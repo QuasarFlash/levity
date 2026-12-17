@@ -57,6 +57,7 @@ const paths: Record<string, React.ReactNode> = {
   sparkles: <><path d="M8 2l1.2 3.3L12.5 6.5 9.2 7.7 8 11 6.8 7.7 3.5 6.5l3.3-1.2z" /><path d="M12.5 10.5l.6 1.4 1.4.6-1.4.6-.6 1.4-.6-1.4-1.4-.6 1.4-.6z" /></>,
   chart: <path d="M3 13V8.5M8 13V4M13 13V6.5M2 13h12" />,
   shield: <path d="M8 2L3 4.2v3.6c0 3 2.1 5.3 5 6.2 2.9-.9 5-3.2 5-6.2V4.2L8 2z" />,
+  external: <><path d="M9.5 2.5h4v4M13.5 2.5L7.5 8.5" /><path d="M12.5 9v3.5a1 1 0 0 1-1 1h-8a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1H7" /></>,
 };
 
 export function Icon({ name, spin, size = 14 }: { name: string; spin?: boolean; size?: number }) {
