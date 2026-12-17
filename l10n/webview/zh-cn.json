@@ -804,5 +804,7 @@
   "Idle > 5 min": "空闲 > 5 分钟",
   "Model switch": "切换模型",
   "Upstream / context": "上游 / 上下文变化",
-  "Pauses over 5 minutes or switching models mid-chat invalidate ephemeral prompt caches. Use /compact on long chats before resuming.": "暂停超过 5 分钟或中途切换模型通常会使临时提示词缓存失效。长对话继续前建议先使用 /compact。"
+  "Pauses over 5 minutes or switching models mid-chat invalidate ephemeral prompt caches. Use /compact on long chats before resuming.": "暂停超过 5 分钟或中途切换模型通常会使临时提示词缓存失效。长对话继续前建议先使用 /compact。",
+  "Compacted": "已压缩",
+  "Conversation compacted – the smaller context size will appear on your next message.": "对话已压缩——更小的上下文大小将在下一条消息后更新。"
 }

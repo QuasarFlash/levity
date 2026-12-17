@@ -42,7 +42,7 @@ import { QuotaQueue } from "../features/quotaQueue";
 import { QuotaFallback, type FallbackHint } from "../features/quotaFallback";
 import { AnalyticsStore } from "../features/analyticsStore";
 import { estimateReserveUsd, localDateKey, type AnalyticsEvent } from "../shared/analytics";
-import { computeTurnCache, DEFAULT_COMPACT_HINT_TOKENS } from "../shared/cacheHealth";
+import { computeTurnCache, DEFAULT_COMPACT_HINT_TOKENS, isCompactCommand } from "../shared/cacheHealth";
 import { dailyWeeklyQuotaUsedPct, normalizeBudgetAction, normalizeWatchdogAction, normalizeWatchdogSensitivity, shouldAutoStopBudget, shouldAutoStopWatchdog, watchdogThresholds } from "../shared/firewall";
 import { CONTINUE_PROMPT, fallbackSetting } from "../shared/fallback";
 
@@ -1090,10 +1090,14 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
         const output = turnUsage?.outputTokens ?? 0;
         const cacheRead = turnUsage?.cachedReadTokens ?? 0;
         const thought = turnUsage?.thoughtTokens ?? 0;
+        const isCompact = isCompactCommand(text);
         const cacheStats = turnExecuted && (input + cacheRead > 0)
           ? computeTurnCache({ input, cacheRead }, prevMeta, { atMs: nowMs, model: turnModel })
           : undefined;
-        if (turnExecuted) this.lastTurnMeta.set(sessionId, { atMs: nowMs, model: turnModel });
+        if (turnExecuted) {
+          if (isCompact && ok && turnStopReason !== "cancelled") this.lastTurnMeta.delete(sessionId);
+          else this.lastTurnMeta.set(sessionId, { atMs: nowMs, model: turnModel });
+        }
         const recordTurn = (receipt: TurnReceipt | undefined) => {
           if (!turnExecuted) return;
           const total = turnUsage?.totalTokens ?? ((input + output) || receipt?.totalTokens || 0);

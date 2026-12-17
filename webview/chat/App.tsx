@@ -716,6 +716,8 @@ export function App() {
           commands={state.commands}
           context={state.context}
           lastTurnEndAt={state.lastTurnEndAt}
+          compacted={state.compacted}
+          compactCount={state.compactCount}
           ecoSettings={state.ecoSettings}
           queued={state.queue.length}
           insert={insert}

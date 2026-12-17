@@ -91,3 +91,10 @@ export function shouldSuggestCompact(
   }
   return { suggest: false, pct };
 }
+
+/**
+ * Returns true if the user prompt invokes the `/compact` slash command.
+ */
+export function isCompactCommand(text: string): boolean {
+  return /^\s*\/compact(?:\s|$)/i.test(text);
+}

@@ -1,6 +1,7 @@
 // Übersetzt den Strom aus ACP-Updates in eine Zeitleiste für die Chat-Ansicht.
 import type { AgentNode, AgentSupport, AvailableCommand, ChangeSet, ConfigOption, EditorContext, HandoffAnswerView, HandoffOpenResult, HandoffPreview, HostToChat, Mention, PermissionOption, PromptExtras, PromptUsage, QuotaWait, SavedPrompt, SessionUpdate, SwarmState, ToolCall, TurnReceipt, UsageGroup, WatchAlert } from "../../src/shared/protocol";
 import { unpackAgentPayload } from "../../src/shared/agentPayload";
+import { isCompactCommand } from "../../src/shared/cacheHealth";
 
 export type Item =
   | { kind: "user"; id: string; text: string; queued?: boolean; attachments?: string[]; images?: string[] }
@@ -55,6 +56,9 @@ export interface ChatState {
   dailyGuard?: { usedPct: number; limitPct: number };
   lastTurnEndAt?: number;
   ecoSettings?: { compactHintTokens: number; ecoContext: boolean };
+  compactingTurn?: boolean;
+  compacted?: boolean;
+  compactCount?: number;
 }
 
 /** Eine abzuschickende Nachricht samt Anhängen (auch für die Warteschlange). */
@@ -102,7 +106,15 @@ export function reducer(state: ChatState, action: Action): ChatState {
   const now = Date.now();
   switch (action.type) {
     case "localPrompt":
-      return { ...state, dispatching: true, lastTurnError: false, goalSince: /^\s*\/goal\b/.test(action.text) ? now : state.goalSince, items: [...closeThought(state.items, now), { kind: "user", id: nid(), text: action.text, attachments: action.attachments, images: action.images }] };
+      return {
+        ...state,
+        dispatching: true,
+        lastTurnError: false,
+        compactingTurn: isCompactCommand(action.text),
+        compacted: false,
+        goalSince: /^\s*\/goal\b/.test(action.text) ? now : state.goalSince,
+        items: [...closeThought(state.items, now), { kind: "user", id: nid(), text: action.text, attachments: action.attachments, images: action.images }],
+      };
     case "enqueue":
       return { ...state, queue: [...state.queue, { ...action.prompt, id: action.prompt.id ?? `q${++seq}` }] };
     case "dequeue":
@@ -147,11 +159,11 @@ function hostReducer(state: ChatState, msg: HostToChat, now: number): ChatState 
         replaying: msg.init.resumed,
       };
     case "session":
-      return { ...state, sessionId: msg.sessionId, lastTurnError: false, configOptions: msg.configOptions.length ? msg.configOptions : state.configOptions };
+      return { ...state, sessionId: msg.sessionId, lastTurnError: false, compactingTurn: false, compacted: false, configOptions: msg.configOptions.length ? msg.configOptions : state.configOptions };
     case "replayDone":
       return { ...state, replaying: false, lastTurnError: false, items: closeThought(state.items, now) };
     case "turnStart":
-      return { ...state, busy: true, dispatching: false, turnStartedAt: now, lastActivityAt: now, lastTurnError: false };
+      return { ...state, busy: true, dispatching: false, compacted: false, turnStartedAt: now, lastActivityAt: now, lastTurnError: false };
     case "turnEnd": {
       let items = closeThought(state.items, now);
       items = items.map((it) => it.kind === "tool" && !it.endedAt ? { ...it, endedAt: now } : it);
@@ -159,6 +171,7 @@ function hostReducer(state: ChatState, msg: HostToChat, now: number): ChatState 
       if (msg.usage && (msg.usage.totalTokens || msg.usage.inputTokens || msg.usage.outputTokens)) {
         items = [...items, { kind: "usage", id: nid(), usage: msg.usage, ms: state.turnStartedAt ? now - state.turnStartedAt : undefined }];
       }
+      const didCompact = !!state.compactingTurn && msg.stopReason !== "error" && msg.stopReason !== "cancelled";
       return {
         ...state,
         busy: false,
@@ -167,7 +180,11 @@ function hostReducer(state: ChatState, msg: HostToChat, now: number): ChatState 
         turnStartedAt: undefined,
         lastActivityAt: undefined,
         lastTurnError: msg.stopReason === "error",
-        lastTurnEndAt: msg.stopReason === "error" ? state.lastTurnEndAt : now,
+        context: didCompact ? undefined : state.context,
+        lastTurnEndAt: didCompact ? undefined : (msg.stopReason === "error" ? state.lastTurnEndAt : now),
+        compactingTurn: false,
+        compacted: didCompact,
+        compactCount: didCompact ? (state.compactCount ?? 0) + 1 : state.compactCount,
         items,
         lastUsage: msg.usage ?? state.lastUsage,
       };
@@ -175,7 +192,7 @@ function hostReducer(state: ChatState, msg: HostToChat, now: number): ChatState 
     case "hint":
       return { ...state, items: [...state.items, { kind: "notice", id: nid(), tone: "info", text: msg.message, hint: true }] };
     case "error":
-      return { ...state, dispatching: false, items: [...closeThought(state.items, now), { kind: "notice", id: nid(), tone: "error", text: msg.message }] };
+      return { ...state, dispatching: false, compactingTurn: false, items: [...closeThought(state.items, now), { kind: "notice", id: nid(), tone: "error", text: msg.message }] };
     case "permission":
       return {
         ...state,
@@ -312,7 +329,7 @@ function applyUpdate(state: ChatState, u: SessionUpdate, now: number): ChatState
       return { ...state, items: [...closeThought(items, now), { kind: "plan", id: nid(), entries }] };
     }
     case "usage_update":
-      return { ...state, context: { used: Number(u.used ?? 0), size: Number(u.size ?? 0) } };
+      return { ...state, context: { used: Number(u.used ?? 0), size: Number(u.size ?? 0) }, compacted: state.compactingTurn ? state.compacted : false };
     case "available_commands_update":
       return { ...state, commands: Array.isArray(u.availableCommands) ? (u.availableCommands as AvailableCommand[]) : [] };
     case "config_option_update":

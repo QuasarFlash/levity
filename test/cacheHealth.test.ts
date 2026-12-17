@@ -5,10 +5,12 @@ import {
   cacheWarmth,
   computeTurnCache,
   DEFAULT_COMPACT_HINT_TOKENS,
+  isCompactCommand,
   shouldSuggestCompact,
 } from "../src/shared/cacheHealth";
 import { extractRecentChatContext } from "../src/shared/contextText";
 import { aggregateAnalytics, type TurnAnalyticsEvent } from "../src/shared/analytics";
+import { initialState, reducer } from "../webview/chat/state";
 
 test("computeTurnCache: hitRate, first turn, idle_gap, model_switch, upstream", () => {
   const t0 = Date.UTC(2026, 11, 17, 10, 0, 0);
@@ -139,4 +141,57 @@ test("aggregateAnalytics: cacheHealth diagnoses idleGap, modelSwitch, and upstre
   assert.equal(summary.cacheHealth.evaluatedTurns, 4);
   assert.equal(summary.cacheHealth.misses, 3);
   assert.deepEqual(summary.cacheHealth.missesByReason, { idleGap: 1, modelSwitch: 1, upstream: 1 });
+});
+
+test("isCompactCommand: detects /compact prompts cleanly", () => {
+  assert.equal(isCompactCommand("/compact"), true);
+  assert.equal(isCompactCommand("  /compact  "), true);
+  assert.equal(isCompactCommand("/COMPACT keep architecture notes"), true);
+  assert.equal(isCompactCommand("/compactor"), false);
+  assert.equal(isCompactCommand("please run /compact"), false);
+  assert.equal(isCompactCommand(""), false);
+});
+
+test("chat state reducer: /compact clears stale pre-compaction context & warmth until next turn", () => {
+  let s = initialState;
+  // Session reaches 172k tokens
+  s = reducer(s, { type: "host", msg: { type: "update", update: { sessionUpdate: "usage_update", used: 172_000, size: 1_000_000 } } });
+  s = reducer(s, { type: "host", msg: { type: "turnEnd", stopReason: "end_turn" } });
+  assert.equal(shouldSuggestCompact(s.context).suggest, true);
+  assert.ok(s.lastTurnEndAt);
+
+  // User runs /compact; agy emits stale 174k usage_update from the checkpoint summarization call
+  s = reducer(s, { type: "localPrompt", text: "/compact" });
+  s = reducer(s, { type: "host", msg: { type: "turnStart" } });
+  s = reducer(s, { type: "host", msg: { type: "update", update: { sessionUpdate: "usage_update", used: 174_000, size: 1_000_000 } } });
+  s = reducer(s, { type: "host", msg: { type: "turnEnd", stopReason: "end_turn" } });
+
+  assert.equal(s.context, undefined);
+  assert.equal(s.lastTurnEndAt, undefined);
+  assert.equal(s.compacted, true);
+  assert.equal(s.compactCount, 1);
+  assert.equal(shouldSuggestCompact(s.context).suggest, false);
+
+  // Next real turn reports actual shrunken context (21k)
+  s = reducer(s, { type: "localPrompt", text: "Continue" });
+  s = reducer(s, { type: "host", msg: { type: "turnStart" } });
+  s = reducer(s, { type: "host", msg: { type: "update", update: { sessionUpdate: "usage_update", used: 21_000, size: 1_000_000 } } });
+  s = reducer(s, { type: "host", msg: { type: "turnEnd", stopReason: "end_turn" } });
+
+  assert.equal(s.compacted, false);
+  assert.deepEqual(s.context, { used: 21_000, size: 1_000_000 });
+  assert.ok(s.lastTurnEndAt);
+  assert.equal(shouldSuggestCompact(s.context).suggest, false);
+});
+
+test("chat state reducer: failed or cancelled /compact preserves previous context", () => {
+  let s = initialState;
+  s = reducer(s, { type: "host", msg: { type: "update", update: { sessionUpdate: "usage_update", used: 150_000, size: 1_000_000 } } });
+  s = reducer(s, { type: "localPrompt", text: "/compact" });
+  s = reducer(s, { type: "host", msg: { type: "turnStart" } });
+  s = reducer(s, { type: "host", msg: { type: "turnEnd", stopReason: "error" } });
+
+  assert.deepEqual(s.context, { used: 150_000, size: 1_000_000 });
+  assert.equal(s.compacted, false);
+  assert.equal(s.compactCount ?? 0, 0);
 });

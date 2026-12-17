@@ -18,6 +18,8 @@ interface Props {
   commands: AvailableCommand[];
   context?: { used: number; size: number };
   lastTurnEndAt?: number;
+  compacted?: boolean;
+  compactCount?: number;
   ecoSettings?: { compactHintTokens: number; ecoContext: boolean };
   queued: number;
   insert: { text: string; mentions?: Mention[]; n: number; replace?: boolean } | null;
@@ -74,6 +76,7 @@ export function Composer(p: Props) {
   const [ctxOn, setCtxOn] = useState({ file: true, selection: true, problems: false });
   const [fileOverride, setFileOverride] = useState<{ key: string; on: boolean } | null>(null);
   const sentFilesRef = useRef(new Map<string, number>());
+  const [compactDismissedAt, setCompactDismissedAt] = useState<number | null>(null);
   const [nowTick, setNowTick] = useState(() => Date.now());
   const [images, setImages] = useState<PendingImage[]>([]);
   const [imageError, setImageError] = useState<string | null>(null);
@@ -122,7 +125,8 @@ export function Composer(p: Props) {
   useEffect(() => {
     sentFilesRef.current.clear();
     setFileOverride(null);
-  }, [p.sessionId]);
+    setCompactDismissedAt(null);
+  }, [p.sessionId, p.compactCount]);
 
   const warmth = cacheWarmth(p.lastTurnEndAt, p.context?.used, nowTick);
   useEffect(() => {
@@ -354,7 +358,8 @@ export function Composer(p: Props) {
   const compactCheck = shouldSuggestCompact(p.context, compactHintTokens);
   const compactSuggested = compactCheck.suggest;
   const coldLarge = warmth?.state === "cold" && (p.context?.used ?? 0) >= CACHE_COLD_COMPACT_TOKENS;
-  const showCompactWarn = !p.busy && (compactSuggested || coldLarge);
+  const warnDismissed = compactDismissedAt !== null && (p.context?.used ?? 0) < compactDismissedAt + 30_000;
+  const showCompactWarn = !p.busy && !warnDismissed && (compactSuggested || coldLarge);
   const fmtCountdown = (ms: number) => {
     const s = Math.max(0, Math.ceil(ms / 1000));
     return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
@@ -383,6 +388,9 @@ export function Composer(p: Props) {
           </button>
           <button type="button" className="lv-btn" onClick={() => post<ChatToHost>({ type: "runCommand", command: "levity.newSession" })}>
             {t("New session")}
+          </button>
+          <button type="button" className="lv-btn cb-icon" title={t("Close")} aria-label={t("Close")} onClick={() => setCompactDismissedAt(p.context!.used)}>
+            <Icon name="x" size={11} />
           </button>
         </div>
       )}
@@ -530,6 +538,11 @@ export function Composer(p: Props) {
                   : t("Idle over 5 minutes – the next turn will likely rebuild the prompt cache. Consider /compact on long chats.")
             }>
             {warmth.state === "cold" ? `❄ ${t("Cache cold")}` : `⚡ ${t("Cache")} ${fmtCountdown(warmth.remainingMs)}`}
+          </span>
+        )}
+        {p.compacted && !p.context && !p.busy && (
+          <span className="cb-compacted" title={t("Conversation compacted – the smaller context size will appear on your next message.")}>
+            <Icon name="check" size={11} /> {t("Compacted")}
           </span>
         )}
         {ctxPct !== undefined && (

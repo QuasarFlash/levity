@@ -749,6 +749,13 @@ button.sub-head:focus-visible { outline: 2px solid var(--lv-accent); outline-off
   background: color-mix(in srgb, var(--lv-warn, #cca700) 12%, transparent);
 }
 .cb-cache.cold { opacity: .78; }
+.cb-compacted {
+  display: inline-flex; align-items: center; gap: 3px;
+  font-size: 10.5px; padding: 2px 7px; border-radius: 999px; white-space: nowrap;
+  color: var(--lv-ok, var(--vscode-testing-iconPassed, #3fb950));
+  border: 1px solid color-mix(in srgb, var(--lv-ok, #3fb950) 35%, transparent);
+  background: color-mix(in srgb, var(--lv-ok, #3fb950) 8%, transparent);
+}
 
 .ctx-chip.eco-shared { opacity: .68; border-style: dashed; }
 .ctx-eco-tag { font-size: 9.5px; opacity: .85; margin-left: 2px; }
