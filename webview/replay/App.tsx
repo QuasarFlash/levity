@@ -259,8 +259,10 @@ function Replay({
       for (const s of a.steps) track(s.at);
     }
     for (const m of data.messages) track(m.at);
-    const startMs = Number.isFinite(ms(data.start)) ? ms(data.start) : (minTs ?? 0);
-    const endMs = Number.isFinite(ms(data.end)) ? ms(data.end) : (maxTs ?? startMs);
+    let startMs = Number.isFinite(ms(data.start)) ? ms(data.start) : (minTs ?? 0);
+    let endMs = Number.isFinite(ms(data.end)) ? ms(data.end) : (maxTs ?? startMs);
+    if (minTs !== null) startMs = Math.min(startMs, minTs);
+    if (maxTs !== null) endMs = Math.max(endMs, maxTs);
     const span = Math.max(0, endMs - startMs);
     return { t0: startMs, realDur: span, dur: Math.max(1000, span) };
   }, [data]);
@@ -406,14 +408,15 @@ function Replay({
 
   const cycleAnomaly = (list: ReplayAnomaly[]) => {
     if (list.length === 0) return;
-    let next = list.find((a) => a.atMs > now);
-    if (!next && picked) {
+    if (picked) {
       const curIdx = list.findIndex((a) => a.agentId === picked.agent.id && picked.agent.steps[a.stepIndex] === picked.step);
-      if (curIdx >= 0 && curIdx + 1 < list.length && list[curIdx + 1].atMs === now) {
-        next = list[curIdx + 1];
+      if (curIdx >= 0 && list[curIdx].atMs === now && list[curIdx + 1]?.atMs === now) {
+        jumpToAnomaly(list[curIdx + 1]);
+        return;
       }
     }
-    jumpToAnomaly(next ?? list[0]);
+    const next = list.find((a) => a.atMs > now) ?? list[0];
+    jumpToAnomaly(next);
   };
 
   const switchMode = (next: "replay" | "compare") => {
@@ -627,7 +630,7 @@ function Replay({
                   width={width}
                   height={CURVE_H}
                   className="rp-curve-svg"
-                  role="img"
+                  role="group"
                   aria-label={t("Token & cache timeline")}
                   onClick={(e) => {
                     const rect = e.currentTarget.getBoundingClientRect();
@@ -687,7 +690,7 @@ function Replay({
                 width={width}
                 height={22 + rows.length * ROW_H}
                 className="rp-svg"
-                role="img"
+                role="group"
                 aria-label={t("Replay timeline")}
               >
                 {axis.map((v) => {
