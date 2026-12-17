@@ -323,6 +323,11 @@
           "command": "levity.openReplay",
           "when": "activeWebviewPanelId == 'levity.chat'",
           "group": "navigation@3"
+        },
+        {
+          "command": "levity.openAnalytics",
+          "when": "activeWebviewPanelId == 'levity.chat'",
+          "group": "navigation@4"
         }
       ],
       "commandPalette": [

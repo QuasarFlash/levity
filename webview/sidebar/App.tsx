@@ -152,9 +152,6 @@ function Quota({ state, open, onToggle, expanded, onToggleExpanded }: {
           {remoteOn && <span className="sb-q-remote" title={t("Remote Control is on")}><Icon name="phone" size={11} /></span>}
           <span className={`sb-chev ${showDetails ? "open" : ""}`}><Icon name="chev-right" size={12} /></span>
         </button>
-        <button type="button" className="lv-btn sb-icon sb-q-analytics" title={t("Usage analytics")} aria-label={t("Usage analytics")} onClick={() => send({ type: "openAnalytics" })}>
-          <Icon name="chart" size={12} />
-        </button>
         <button type="button" className="lv-btn sb-icon sb-q-refresh" title={t("Refresh")} aria-label={t("Refresh")} onClick={() => send({ type: "refresh" })}>
           <Icon name="refresh" size={12} spin={state.loading} />
         </button>
@@ -196,6 +193,12 @@ function Quota({ state, open, onToggle, expanded, onToggleExpanded }: {
           )}
         </div>
       )}
+
+      <button type="button" className="sb-q-analytics-bar" onClick={() => send({ type: "openAnalytics" })}>
+        <Icon name="chart" size={12} />
+        <span className="sb-q-analytics-label">{t("Usage analytics & firewall")}</span>
+        <Icon name="arrow-right" size={11} />
+      </button>
     </section>
   );
 }

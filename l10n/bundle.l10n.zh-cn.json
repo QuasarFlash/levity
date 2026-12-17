@@ -316,5 +316,6 @@
   "Exported analytics to {0}.": "已将分析数据导出至 {0}。",
   "Clear": "清除",
   "Clear all local usage analytics?": "要清除所有本地用量分析数据吗？",
-  "This deletes your local usage history file. It cannot be undone.": "这会删除你的本地用量历史文件，且无法撤销。"
+  "This deletes your local usage history file. It cannot be undone.": "这会删除你的本地用量历史文件，且无法撤销。",
+  "Open Usage Analytics": "打开用量分析"
 }

@@ -491,6 +491,8 @@ body { background: var(--lv-bg); overflow: hidden; }
 .rb-used { background: var(--lv-warn, #d29922); }
 .rb-share { background: color-mix(in srgb, var(--lv-brand-2) 80%, transparent); border-radius: 3px; }
 .rb-share.main { background: var(--lv-brand); }
+.receipt-foot { display: flex; justify-content: flex-end; padding-top: 6px; border-top: 1px solid var(--lv-border); }
+.receipt-analytics { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; }
 
 .watch-card { margin: 4px 0 12px; padding: 10px 12px; border-radius: var(--lv-radius); display: flex; flex-direction: column; gap: 6px;
   border: 1px solid color-mix(in srgb, var(--lv-warn, #d29922) 45%, transparent); background: color-mix(in srgb, var(--lv-warn, #d29922) 8%, transparent); }

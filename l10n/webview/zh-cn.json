@@ -779,5 +779,6 @@
   "Daily activity": "每日活动",
   "Chart metric": "图表指标",
   "Weekly Quota %": "每周配额 %",
-  "No daily activity in this range yet.": "此时间范围内尚无每日活动。"
+  "No daily activity in this range yet.": "此时间范围内尚无每日活动。",
+  "Usage analytics & firewall": "用量分析与防火墙"
 }

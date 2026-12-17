@@ -316,5 +316,6 @@
   "Exported analytics to {0}.": "Analyse exportiert nach {0}.",
   "Clear": "Löschen",
   "Clear all local usage analytics?": "Alle lokalen Nutzungsanalysen löschen?",
-  "This deletes your local usage history file. It cannot be undone.": "Dies löscht Ihre lokale Nutzungsverlaufsdatei. Dies kann nicht rückgängig gemacht werden."
+  "This deletes your local usage history file. It cannot be undone.": "Dies löscht Ihre lokale Nutzungsverlaufsdatei. Dies kann nicht rückgängig gemacht werden.",
+  "Open Usage Analytics": "Nutzungsanalyse öffnen"
 }

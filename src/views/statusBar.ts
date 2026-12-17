@@ -48,6 +48,7 @@ export function createStatusBar(manager: SessionManager): vscode.Disposable {
 
 function tooltip(groups: UsageGroup[]): vscode.MarkdownString {
   const md = new vscode.MarkdownString(undefined, true);
+  md.isTrusted = { enabledCommands: ["levity.openAnalytics"] };
   md.appendMarkdown(`**Levity** – ${tr("used quota")}\n\n`);
   for (const g of groups) {
     const active = g.buckets.filter((b) => !b.disabled);
@@ -63,5 +64,6 @@ function tooltip(groups: UsageGroup[]): vscode.MarkdownString {
     }
     md.appendMarkdown("\n");
   }
+  md.appendMarkdown(`---\n\n[$(graph) ${tr("Open Usage Analytics")}](command:levity.openAnalytics)`);
   return md;
 }

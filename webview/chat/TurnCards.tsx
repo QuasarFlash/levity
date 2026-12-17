@@ -54,6 +54,11 @@ export function ReceiptCard({ receipt }: { receipt: TurnReceipt }) {
               </div>
             ))}
           </div>}
+          <div className="receipt-foot">
+            <button type="button" className="sb-link receipt-analytics" onClick={() => send({ type: "runCommand", command: "levity.openAnalytics" })}>
+              <Icon name="chart" size={11} /> {t("Usage analytics & firewall")}
+            </button>
+          </div>
         </div>
       )}
     </div>
@@ -92,6 +97,7 @@ export function WatchCard({ alert, onDismiss }: { alert: WatchAlert; onDismiss: 
         </button>
         {!stopped && <button type="button" className="lv-btn secondary" onClick={() => send({ type: "cancel" })}><Icon name="stop" size={11} /> {t("Stop answer")}</button>}
         <button type="button" className="lv-btn" onClick={() => send({ type: "openAgentMap" })}><Icon name="agents" size={11} /> {t("Open agent map")}</button>
+        {stopped && <button type="button" className="lv-btn" onClick={() => send({ type: "runCommand", command: "levity.openAnalytics" })}><Icon name="chart" size={11} /> {t("Usage analytics")}</button>}
       </div>
     </div>
   );
@@ -110,10 +116,13 @@ export function BudgetCard({ used, budget, busy, autoStopped }: { used: number; 
           ? t("Levity stopped this turn after it used {0} % of a weekly quota (budget: {1} %).", used.toFixed(1), String(budget))
           : t("This answer has used {0} % of a weekly quota – your budget is {1} %.", used.toFixed(1), String(budget))}
       </div>
-      {busy && !autoStopped && <div className="watch-actions">
-        <button type="button" className="lv-btn primary" onClick={() => send({ type: "cancel" })}><Icon name="stop" size={11} /> {t("Stop answer")}</button>
-        <span className="lv-muted">{t("or let it continue")}</span>
-      </div>}
+      <div className="watch-actions">
+        {busy && !autoStopped && <>
+          <button type="button" className="lv-btn primary" onClick={() => send({ type: "cancel" })}><Icon name="stop" size={11} /> {t("Stop answer")}</button>
+          <span className="lv-muted">{t("or let it continue")}</span>
+        </>}
+        <button type="button" className="lv-btn" onClick={() => send({ type: "runCommand", command: "levity.openAnalytics" })}><Icon name="chart" size={11} /> {t("Usage analytics")}</button>
+      </div>
     </div>
   );
 }

@@ -416,6 +416,9 @@ export function App() {
                     <button type="button" className="lv-btn secondary hero-chip" onClick={() => send({ type: "openStudio", focus: { tab: "teams" } })}>
                       <Icon name="agents" size={12} /> {t("Run a team preset…")}
                     </button>
+                    <button type="button" className="lv-btn secondary hero-chip" onClick={() => send({ type: "runCommand", command: "levity.openAnalytics" })}>
+                      <Icon name="chart" size={12} /> {t("Usage analytics")}
+                    </button>
                   </div>
                   <div className="hero-shortcuts lv-muted">
                     <span><code>@</code> {t("file")}</span>

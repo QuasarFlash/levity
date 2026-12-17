@@ -779,5 +779,6 @@
   "Daily activity": "Tägliche Aktivität",
   "Chart metric": "Diagramm-Metrik",
   "Weekly Quota %": "Wochenkontingent %",
-  "No daily activity in this range yet.": "Noch keine tägliche Aktivität in diesem Zeitraum."
+  "No daily activity in this range yet.": "Noch keine tägliche Aktivität in diesem Zeitraum.",
+  "Usage analytics & firewall": "Nutzungsanalyse & Firewall"
 }
