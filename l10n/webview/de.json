@@ -825,5 +825,6 @@
   "No agents match this filter.": "Keine Agenten passen zu diesem Filter.",
   "Show all": "Alle anzeigen",
   "Wave {0}": "Welle {0}",
-  "{0} parallel": "{0} parallel"
+  "{0} parallel": "{0} parallel",
+  "Compare runs": "Läufe vergleichen"
 }

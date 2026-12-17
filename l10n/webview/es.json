@@ -825,5 +825,6 @@
   "No agents match this filter.": "Ningún agente coincide con este filtro.",
   "Show all": "Mostrar todos",
   "Wave {0}": "Oleada {0}",
-  "{0} parallel": "{0} en paralelo"
+  "{0} parallel": "{0} en paralelo",
+  "Compare runs": "Comparar ejecuciones"
 }

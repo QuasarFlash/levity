@@ -41,7 +41,7 @@ import { TurnMeter } from "../features/turnMeter";
 import { QuotaQueue } from "../features/quotaQueue";
 import { QuotaFallback, type FallbackHint } from "../features/quotaFallback";
 import { AnalyticsStore } from "../features/analyticsStore";
-import { estimateReserveUsd, localDateKey, type AnalyticsEvent } from "../shared/analytics";
+import { estimateReserveUsd, localDateKey, sessionAnalyticsMeta, type AnalyticsEvent } from "../shared/analytics";
 import { computeTurnCache, DEFAULT_COMPACT_HINT_TOKENS, isCompactCommand } from "../shared/cacheHealth";
 import { dailyWeeklyQuotaUsedPct, normalizeBudgetAction, normalizeWatchdogAction, normalizeWatchdogSensitivity, shouldAutoStopBudget, shouldAutoStopWatchdog, watchdogThresholds } from "../shared/firewall";
 import { CONTINUE_PROMPT, fallbackSetting } from "../shared/fallback";
@@ -50,14 +50,15 @@ const modelOptOf = (opts: ConfigOption[]) => opts.find((o) => o.id === "model" |
 import { Watchdog } from "../agents/watchdog";
 import { AgentMarks, fixPrompt } from "../editor/agentMarks";
 import type { RecordedChange } from "../editor/changes";
-import { buildReplay } from "../agents/replay";
+import { buildReplay, collectReplaySessions, resolveWorkspaceFile } from "../agents/replay";
+import { isValidSessionId } from "../util/security";
 import { ReplayPanel } from "../views/replayPanel";
 import { AnalyticsPanel } from "../views/analyticsPanel";
 import { loadStudioTeams, StudioPanel } from "../views/studioPanel";
 import { listStudioAgents, teamPrompt } from "../agents/studio";
 import { effectiveTeams } from "../agents/teams";
 import { searchSessionsAsync, type SearchHit } from "./search";
-import type { FirewallStatus, PromptUsage, StudioFocus, StudioSummary, TeamLiveInfo, TeamPreset, TurnReceipt, WatchAlert } from "../shared/protocol";
+import type { FirewallStatus, PromptUsage, ReplayData, ReplaySessionChoice, StudioFocus, StudioSummary, TeamLiveInfo, TeamPreset, TurnReceipt, WatchAlert } from "../shared/protocol";
 import { matchTeamRun, withIds } from "../shared/team";
 import { tr, uiLanguage } from "../l10n";
 
@@ -1383,21 +1384,109 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
     await this.replaySession(panel.sessionId, panel.title);
   }
 
-  async replaySession(sessionId: string, title: string): Promise<void> {
-    if (!this.brain.exists(sessionId)) {
+  private buildReplayData(
+    sessionId: string,
+    title?: string,
+    events?: readonly AnalyticsEvent[],
+    workspace = this.workspaceCwd,
+  ): ReplayData | undefined {
+    if (!isValidSessionId(sessionId) || !this.brain.exists(sessionId)) return undefined;
+    const resolvedTitle =
+      this.customTitle(sessionId)
+      ?? (title?.trim() || undefined)
+      ?? this.bySession.get(sessionId)?.title
+      ?? this.remoteSessions.find((s) => s.sessionId === sessionId)?.title
+      ?? sessionId.slice(0, 8);
+    const analyticsEvents = events ?? this.analytics.readAll();
+    const analytics = sessionAnalyticsMeta(analyticsEvents, sessionId);
+    return buildReplay(this.brain.root, sessionId, {
+      title: resolvedTitle,
+      workspace,
+      locale: uiLanguage(),
+      version: this.version,
+      analytics,
+    });
+  }
+
+  private listReplaySessions(): ReplaySessionChoice[] {
+    const customTitles = this.context.globalState.get<Record<string, string>>(TITLES_KEY, {});
+    const known = [
+      ...[...this.bySession.entries()].map(([sessionId, panel]) => ({
+        sessionId,
+        title: panel.title,
+      })),
+      ...this.remoteSessions.map((s) => ({
+        sessionId: s.sessionId,
+        title: s.title,
+        updatedAt: s.updatedAt,
+      })),
+    ];
+    return collectReplaySessions(this.brain.root, known, {
+      deletedIds: this.deletedSessions,
+      customTitles,
+      limit: 50,
+    });
+  }
+
+  async replaySession(sessionId: string, title: string, initialMode: "replay" | "compare" = "replay"): Promise<void> {
+    if (!isValidSessionId(sessionId) || !this.brain.exists(sessionId)) {
       void vscode.window.showInformationMessage(tr("agy has no recorded activity for this session yet."));
       return;
     }
     try {
-      const data = buildReplay(this.brain.root, sessionId, {
-        title: this.customTitle(sessionId) ?? title, workspace: this.workspaceCwd, locale: uiLanguage(), version: this.version,
-      });
-      ReplayPanel.show(this.context.extensionUri, data, { type: "theme", ...this.accent() }, () => {
-        this.maybeOfferSupport(undefined, "replay");
+      const workspace = this.workspaceCwd;
+      const events = this.analytics.readAll();
+      const data = this.buildReplayData(sessionId, title, events, workspace);
+      if (!data) {
+        void vscode.window.showInformationMessage(tr("agy has no recorded activity for this session yet."));
+        return;
+      }
+      const sessions = this.listReplaySessions();
+      let compare: ReplayData | undefined;
+      if (initialMode === "compare") {
+        const other = sessions.find((s) => s.sessionId !== sessionId);
+        if (other) {
+          try {
+            compare = this.buildReplayData(other.sessionId, other.title, events, workspace);
+          } catch (err) {
+            this.output.warn(`[replay] preload compare ${other.sessionId}: ${errorText(err)}`);
+          }
+        }
+      }
+      ReplayPanel.show(this.context.extensionUri, data, { type: "theme", ...this.accent() }, {
+        sessions,
+        compare,
+        initialMode,
+        loadSession: (otherId) => this.buildReplayData(otherId, undefined, undefined, workspace),
+        openFile: async (relPath) => {
+          const resolved = resolveWorkspaceFile(workspace ?? this.workspaceCwd, relPath)
+            ?? (this.workspaceCwd && this.workspaceCwd !== workspace ? resolveWorkspaceFile(this.workspaceCwd, relPath) : undefined);
+          if (!resolved) {
+            void vscode.window.showWarningMessage(tr("Could not open {0}", relPath));
+            return;
+          }
+          const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(resolved));
+          await vscode.window.showTextDocument(doc, { viewColumn: vscode.ViewColumn.Beside, preview: true });
+        },
+        forkWithPrompt: (prompt, replayTitle) => this.forkFromReplay(prompt, replayTitle),
+        onExported: () => {
+          this.maybeOfferSupport(undefined, "replay");
+        },
       });
     } catch (e) {
       void vscode.window.showErrorMessage(tr("Could not read the session: {0}", errorText(e)));
     }
+  }
+
+  async compareSession(sessionId: string, title: string): Promise<void> {
+    await this.replaySession(sessionId, title, "compare");
+  }
+
+  async forkFromReplay(prompt: string, title: string): Promise<void> {
+    if (!prompt.trim()) return;
+    if (title.trim()) this.output.debug(`[replay] forkFromReplay from "${title}"`);
+    const panel = await this.newSession();
+    if (!panel.isClosed) panel.insertText(prompt);
   }
 
   private studioDirty: () => void = () => {};

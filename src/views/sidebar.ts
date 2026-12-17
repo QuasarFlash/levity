@@ -125,6 +125,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider, vscode.Dispo
         break;
       }
       case "replaySession": await this.manager.replaySession(m.sessionId, m.title); break;
+      case "compareSession": await this.manager.compareSession(m.sessionId, m.title); break;
       case "openSettings": await vscode.commands.executeCommand("workbench.action.openSettings", "levity"); break;
       case "installHelp": await vscode.env.openExternal(vscode.Uri.parse(INSTALL_HELP_URL)); break;
       case "runInstall": await this.manager.runInstall(); break;

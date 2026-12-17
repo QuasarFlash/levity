@@ -745,6 +745,7 @@ export type SidebarToHost =
   | { type: "runTeam"; teamId: string; task?: string }
   | { type: "toolAdd" }
   | { type: "replaySession"; sessionId: string; title: string }
+  | { type: "compareSession"; sessionId: string; title: string }
   | { type: "openSettings" }
   | { type: "installHelp" }
   | { type: "runInstall" }

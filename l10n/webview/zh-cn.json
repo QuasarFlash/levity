@@ -825,5 +825,6 @@
   "No agents match this filter.": "没有符合筛选条件的代理。",
   "Show all": "显示全部",
   "Wave {0}": "第 {0} 批",
-  "{0} parallel": "{0} 并行"
+  "{0} parallel": "{0} 并行",
+  "Compare runs": "对比运行"
 }

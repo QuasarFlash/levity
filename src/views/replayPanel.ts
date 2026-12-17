@@ -2,11 +2,21 @@
 import * as vscode from "vscode";
 import fs from "node:fs";
 import os from "node:os";
-import type { HostToReplay, ReplayData, ReplayToHost, ThemeMessage } from "../shared/protocol";
+import type { HostToReplay, ReplayData, ReplaySessionChoice, ReplayToHost, ThemeMessage } from "../shared/protocol";
 import { replayHtml } from "../agents/replay";
 import { isSafeExternalUrl } from "../util/security";
 import { webviewHtml } from "./webviewHtml";
 import { i18nScript, tr } from "../l10n";
+
+export interface ReplayPanelOptions {
+  sessions?: ReplaySessionChoice[];
+  compare?: ReplayData;
+  initialMode?: "replay" | "compare";
+  loadSession?: (sessionId: string) => ReplayData | undefined;
+  openFile?: (relPath: string) => Promise<void> | void;
+  forkWithPrompt?: (prompt: string, title: string) => Promise<void> | void;
+  onExported?: () => void;
+}
 
 /** Dunkles Standard-Farbschema für exportierte Replays (außerhalb von VS Code gibt es keine Theme-Variablen). */
 const EXPORT_THEME = [
@@ -26,10 +36,24 @@ export class ReplayPanel {
   private closed = false;
   private readonly disposables: vscode.Disposable[] = [];
 
-  static show(extensionUri: vscode.Uri, data: ReplayData, theme: ThemeMessage, onExported?: () => void): void {
+  static show(
+    extensionUri: vscode.Uri,
+    data: ReplayData,
+    theme: ThemeMessage,
+    opts?: ReplayPanelOptions | (() => void),
+  ): void {
+    const normalized: ReplayPanelOptions = typeof opts === "function" ? { onExported: opts } : (opts ?? {});
     const existing = ReplayPanel.open.get(data.sessionId);
-    if (existing) { existing.data = data; existing.theme = theme; existing.push(theme); existing.panel.reveal(); return; }
-    ReplayPanel.open.set(data.sessionId, new ReplayPanel(extensionUri, data, theme, onExported));
+    if (existing) {
+      existing.data = data;
+      existing.theme = theme;
+      existing.opts = normalized;
+      existing.panel.title = `${tr("Replay")} · ${data.title}`;
+      existing.push(theme);
+      existing.panel.reveal();
+      return;
+    }
+    ReplayPanel.open.set(data.sessionId, new ReplayPanel(extensionUri, data, theme, normalized));
   }
 
   /** Akzentfarbe live an alle offenen Replay-Tabs senden. */
@@ -44,7 +68,7 @@ export class ReplayPanel {
     private readonly extensionUri: vscode.Uri,
     private data: ReplayData,
     private theme: ThemeMessage,
-    private readonly onExported?: () => void,
+    private opts: ReplayPanelOptions,
   ) {
     this.panel = vscode.window.createWebviewPanel("levity.replay", `${tr("Replay")} · ${data.title}`, vscode.ViewColumn.Active, {
       enableScripts: true,
@@ -72,7 +96,15 @@ export class ReplayPanel {
 
   private push(theme: ThemeMessage): void {
     if (!this.ready || this.closed) return;
-    const msgs: HostToReplay[] = [theme, { type: "replay", data: this.data, canExport: true }];
+    const replayMsg: HostToReplay = {
+      type: "replay",
+      data: this.data,
+      canExport: true,
+      ...(this.opts.sessions ? { sessions: this.opts.sessions } : {}),
+      ...(this.opts.compare ? { compare: this.opts.compare } : {}),
+      ...(this.opts.initialMode ? { initialMode: this.opts.initialMode } : {}),
+    };
+    const msgs: HostToReplay[] = [theme, replayMsg];
     for (const m of msgs) this.safePost(m);
   }
 
@@ -80,9 +112,11 @@ export class ReplayPanel {
     if (!m || typeof m !== "object" || typeof m.type !== "string") return;
     switch (m.type) {
       case "ready": this.ready = true; this.push(this.theme); break;
-      case "export":
-        if (await exportReplay(this.extensionUri, this.data)) this.onExported?.();
+      case "export": {
+        const compare = m.compare && typeof m.compare === "object" && !Array.isArray(m.compare) ? m.compare : undefined;
+        if (await exportReplay(this.extensionUri, this.data, compare)) this.opts.onExported?.();
         break;
+      }
       case "openLink":
         if (isSafeExternalUrl(m.href)) await vscode.env.openExternal(vscode.Uri.parse(m.href));
         break;
@@ -92,11 +126,42 @@ export class ReplayPanel {
           void vscode.window.setStatusBarMessage(tr("PR summary copied to clipboard"), 3000);
         }
         break;
+      case "selectCompare": {
+        if (typeof m.sessionId !== "string" || !m.sessionId.trim()) {
+          this.safePost({ type: "compareData", data: null, error: tr("Could not load comparison session.") });
+          break;
+        }
+        try {
+          const loaded = this.opts.loadSession?.(m.sessionId);
+          if (loaded) {
+            this.safePost({ type: "compareData", data: loaded });
+          } else {
+            this.safePost({ type: "compareData", data: null, error: tr("agy has no recorded activity for this session yet.") });
+          }
+        } catch (e) {
+          this.safePost({
+            type: "compareData",
+            data: null,
+            error: tr("Could not read the session: {0}", String((e as Error)?.message ?? e)),
+          });
+        }
+        break;
+      }
+      case "openFile":
+        if (typeof m.path === "string" && m.path.trim()) {
+          await this.opts.openFile?.(m.path);
+        }
+        break;
+      case "forkFromReplay":
+        if (typeof m.prompt === "string" && m.prompt.trim()) {
+          await this.opts.forkWithPrompt?.(m.prompt, typeof m.title === "string" ? m.title : this.data.title);
+        }
+        break;
     }
   }
 }
 
-export async function exportReplay(extensionUri: vscode.Uri, data: ReplayData): Promise<boolean> {
+export async function exportReplay(extensionUri: vscode.Uri, data: ReplayData, compare?: ReplayData): Promise<boolean> {
   const ok = tr("Export");
   const detail = tr("The file contains this session's prompts, agent answers and tool activity. Paths inside the workspace and your home folder are shortened. Check the content before you share it.");
   if (await vscode.window.showWarningMessage(tr("Export the replay as an HTML file?"), { modal: true, detail }, ok) !== ok) return false;
@@ -110,7 +175,7 @@ export async function exportReplay(extensionUri: vscode.Uri, data: ReplayData): 
   const dir = vscode.Uri.joinPath(extensionUri, "dist", "webview");
   const js = fs.readFileSync(vscode.Uri.joinPath(dir, "replay.js").fsPath, "utf8");
   const css = fs.readFileSync(vscode.Uri.joinPath(dir, "replay.css").fsPath, "utf8");
-  await vscode.workspace.fs.writeFile(target, new TextEncoder().encode(replayHtml(data, js, css, EXPORT_THEME, i18nScript())));
+  await vscode.workspace.fs.writeFile(target, new TextEncoder().encode(replayHtml(data, js, css, EXPORT_THEME, i18nScript(), compare)));
   const open = tr("Open in browser");
   if (await vscode.window.showInformationMessage(tr("Replay saved: {0}", target.fsPath), open) === open) {
     await vscode.env.openExternal(target);

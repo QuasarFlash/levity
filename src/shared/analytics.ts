@@ -1,6 +1,7 @@
 // Browser-safe pure analytics types, pricing estimates, aggregation, and export helpers.
 // Zero Node and zero vscode imports so both extension host and webviews can import it directly.
 import { CACHE_MIN_INPUT_TOKENS, computeTurnCache } from "./cacheHealth";
+import type { ReplayAnalyticsMeta } from "./protocol";
 
 export type AnalyticsRange = "today" | "7d" | "30d" | "all";
 
@@ -147,6 +148,42 @@ const nonNeg = (value: number | undefined): number =>
   typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0;
 
 const round4 = (value: number): number => Math.round(value * 10_000) / 10_000;
+const WEEKLY_WINDOW_RE = /week|7d/i;
+
+/** Aggregates turn count, cumulative weekly/7d quota %, reserve USD, and deduplicated models for a session. */
+export function sessionAnalyticsMeta(
+  events: readonly AnalyticsEvent[],
+  sessionId: string,
+): ReplayAnalyticsMeta | undefined {
+  if (!sessionId) return undefined;
+  let turns = 0;
+  let weeklyQuotaPct = 0;
+  let reserveUsd = 0;
+  const models = new Set<string>();
+
+  for (const event of events) {
+    if (event.type !== "turn" || event.sessionId !== sessionId) continue;
+    turns += 1;
+    for (const d of event.quotaDeltas ?? []) {
+      if (typeof d.window === "string" && WEEKLY_WINDOW_RE.test(d.window)) {
+        weeklyQuotaPct += nonNeg(d.used) * 100;
+      }
+    }
+    if (typeof event.estimatedUsd === "number" && Number.isFinite(event.estimatedUsd) && event.estimatedUsd >= 0) {
+      reserveUsd += event.estimatedUsd;
+    }
+    const model = event.model?.trim();
+    if (model) models.add(model);
+  }
+
+  if (turns === 0) return undefined;
+  return {
+    turns,
+    weeklyQuotaPct: round4(weeklyQuotaPct),
+    reserveUsd: round4(reserveUsd),
+    models: [...models],
+  };
+}
 
 /** Formats a timestamp (default now) as local YYYY-MM-DD. */
 export function localDateKey(ms = Date.now()): string {
