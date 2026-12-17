@@ -67,19 +67,28 @@ test("computeTurnCache: hitRate, first turn, idle_gap, model_switch, upstream", 
   assert.equal(small.isMiss, false);
 });
 
-test("cacheWarmth: warm, cooling, cold, and hidden below 15k context", () => {
+test("cacheWarmth: probabilistic warm (<5m), uncertain (5-10m or low last hit), cold (>=10m), hidden <15k", () => {
   const t0 = 1_000_000;
   assert.equal(cacheWarmth(undefined, 50_000, t0), null);
   assert.equal(cacheWarmth(t0, 10_000, t0 + 10_000), null);
 
-  const w = cacheWarmth(t0, 50_000, t0 + 60_000);
-  assert.deepEqual(w, { state: "warm", remainingMs: 240_000 });
+  // < 5 min with healthy or unknown last hit -> warm
+  const w1 = cacheWarmth(t0, 50_000, t0 + 4 * 60_000 + 30_000, 0.88);
+  assert.deepEqual(w1, { state: "warm", elapsedMs: 270_000, remainingMs: 330_000, lastHitRate: 0.88 });
+  const w2 = cacheWarmth(t0, 50_000, t0 + 30_000, undefined);
+  assert.deepEqual(w2, { state: "warm", elapsedMs: 30_000, remainingMs: 570_000 });
 
-  const c = cacheWarmth(t0, 50_000, t0 + 260_000);
-  assert.deepEqual(c, { state: "cooling", remainingMs: 40_000 });
+  // < 5 min but last turn missed cache (< 20%) -> uncertain (low_hit)
+  const lowHit = cacheWarmth(t0, 50_000, t0 + 30_000, 0.05);
+  assert.deepEqual(lowHit, { state: "uncertain", elapsedMs: 30_000, remainingMs: 570_000, reason: "low_hit", lastHitRate: 0.05 });
 
-  const cold = cacheWarmth(t0, 50_000, t0 + 310_000);
-  assert.deepEqual(cold, { state: "cold", remainingMs: 0 });
+  // 5-10 min -> uncertain (idle)
+  const idleUnc = cacheWarmth(t0, 50_000, t0 + 5 * 60_000, 0.9);
+  assert.deepEqual(idleUnc, { state: "uncertain", elapsedMs: 300_000, remainingMs: 300_000, reason: "idle", lastHitRate: 0.9 });
+
+  // >= 10 min -> cold (idle), regardless of lastHitRate
+  const cold = cacheWarmth(t0, 50_000, t0 + 10 * 60_000 + 5_000, 0.95);
+  assert.deepEqual(cold, { state: "cold", elapsedMs: 605_000, remainingMs: 0, reason: "idle", lastHitRate: 0.95 });
 });
 
 test("shouldSuggestCompact: triggers on 120k tokens OR 75% window, respects 0 disable", () => {

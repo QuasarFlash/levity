@@ -1,7 +1,8 @@
-// Pure prompt-cache health, warmth countdown, and compact-guard logic (browser-safe, zero Node/vscode imports).
+// Pure prompt-cache health, probabilistic warmth estimation, and compact-guard logic (browser-safe, zero Node/vscode imports).
 
 export const CACHE_TTL_MS = 5 * 60_000;
-export const CACHE_COOLING_MS = 60_000;
+export const CACHE_WARM_MS = 5 * 60_000;
+export const CACHE_COLD_MS = 10 * 60_000;
 export const CACHE_MIN_INPUT_TOKENS = 15_000;
 export const CACHE_MISS_HIT_RATE = 0.2;
 export const CACHE_COLD_COMPACT_TOKENS = 80_000;
@@ -17,9 +18,14 @@ export interface TurnCacheStats {
   missReason?: CacheMissReason;
 }
 
+export type CacheWarmthState = "warm" | "uncertain" | "cold";
+
 export interface CacheWarmth {
-  state: "warm" | "cooling" | "cold";
+  state: CacheWarmthState;
+  elapsedMs: number;
   remainingMs: number;
+  reason?: "low_hit" | "idle";
+  lastHitRate?: number;
 }
 
 /**
@@ -56,19 +62,40 @@ export function computeTurnCache(
 }
 
 /**
- * Returns live ephemeral cache warmth state for sessions with >= 15k context tokens.
+ * Returns probabilistic prompt-cache warmth state for sessions with >= 15k context tokens.
+ * Implicit prompt caching has no fixed countdown: <5m is likely warm unless the last turn had
+ * a low cache hit (<20%), 5–10m is uncertain, and >=10m is likely cold.
  */
 export function cacheWarmth(
   lastTurnEndMs: number | undefined,
   contextUsed: number | undefined,
   now = Date.now(),
+  lastHitRate?: number,
 ): CacheWarmth | null {
   if (!lastTurnEndMs || !Number.isFinite(lastTurnEndMs)) return null;
   if (!contextUsed || !Number.isFinite(contextUsed) || contextUsed < CACHE_MIN_INPUT_TOKENS) return null;
-  const elapsed = Math.max(0, now - lastTurnEndMs);
-  const remainingMs = Math.max(0, CACHE_TTL_MS - elapsed);
-  const state: CacheWarmth["state"] = remainingMs > CACHE_COOLING_MS ? "warm" : remainingMs > 0 ? "cooling" : "cold";
-  return { state, remainingMs };
+
+  const elapsedMs = Math.max(0, now - lastTurnEndMs);
+  const remainingMs = Math.max(0, CACHE_COLD_MS - elapsedMs);
+  const hasHitRate = lastHitRate !== undefined && Number.isFinite(lastHitRate);
+
+  let state: CacheWarmthState = "warm";
+  let reason: CacheWarmth["reason"];
+  if (elapsedMs >= CACHE_COLD_MS) {
+    state = "cold";
+    reason = "idle";
+  } else if (hasHitRate && lastHitRate < CACHE_MISS_HIT_RATE) {
+    state = "uncertain";
+    reason = "low_hit";
+  } else if (elapsedMs >= CACHE_WARM_MS) {
+    state = "uncertain";
+    reason = "idle";
+  }
+
+  const out: CacheWarmth = { state, elapsedMs, remainingMs };
+  if (reason) out.reason = reason;
+  if (hasHitRate) out.lastHitRate = lastHitRate;
+  return out;
 }
 
 /**

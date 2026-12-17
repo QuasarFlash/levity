@@ -344,6 +344,7 @@ export function App() {
   })();
 
   const userPrompts = state.items.filter((i): i is Extract<typeof i, { kind: "user" }> => i.kind === "user" && !parseRestartPrompt(i.text));
+  const lastTurnCacheHitRate = state.items.findLast((i): i is Extract<typeof i, { kind: "receipt" }> => i.kind === "receipt")?.receipt.cache?.hitRate;
 
   const empty = state.items.every((i) => i.kind === "notice" && i.hint);
   const pinnedItem = state.items.findLast((i): i is Extract<typeof i, { kind: "user" }> => i.kind === "user" && !parseRestartPrompt(i.text));
@@ -716,6 +717,7 @@ export function App() {
           commands={state.commands}
           context={state.context}
           lastTurnEndAt={state.lastTurnEndAt}
+          lastTurnCacheHitRate={lastTurnCacheHitRate}
           compacted={state.compacted}
           compactCount={state.compactCount}
           ecoSettings={state.ecoSettings}

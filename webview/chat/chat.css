@@ -745,7 +745,7 @@ button.sub-head:focus-visible { outline: 2px solid var(--lv-accent); outline-off
   border-color: color-mix(in srgb, var(--lv-ok, #3fb950) 35%, transparent);
   background: color-mix(in srgb, var(--lv-ok, #3fb950) 8%, transparent);
 }
-.cb-cache.cooling {
+.cb-cache.uncertain {
   color: var(--lv-warn, var(--vscode-editorWarning-foreground, #cca700));
   border-color: color-mix(in srgb, var(--lv-warn, #cca700) 45%, transparent);
   background: color-mix(in srgb, var(--lv-warn, #cca700) 12%, transparent);
