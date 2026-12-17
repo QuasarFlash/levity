@@ -86,7 +86,7 @@ export function App() {
     const next = state.queue[0];
     dispatch({ type: "dequeue" });
     dispatchOrHold(next);
-  }, [state.busy, state.dispatching, state.queue.length, state.sessionId, state.lastStopReason]);
+  }, [state.busy, state.dispatching, quotaHold, dailyHold, state.queue.length, state.sessionId, state.lastStopReason]);
 
   // Vom Host angestoßene Nachrichten (Team starten, „Mit agy beheben“, Kontingent zurück) wie eine Eingabe abschicken
   useEffect(() => {
@@ -156,7 +156,7 @@ export function App() {
 
   function onSend(p: QueuedPrompt) {
     stick.current = true;
-    if (state.busy || state.dispatching) { dispatch({ type: "enqueue", prompt: p }); return; }
+    if (state.busy || state.dispatching || quotaHold || dailyHold) { dispatch({ type: "enqueue", prompt: p }); return; }
     dispatchOrHold(p);
   }
 
