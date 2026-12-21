@@ -90,6 +90,12 @@
         "icon": "$(add)"
       },
       {
+        "command": "levity.newClaudeSession",
+        "title": "%cmd.newClaudeSession%",
+        "category": "Levity",
+        "icon": "$(hubot)"
+      },
+      {
         "command": "levity.refresh",
         "title": "%cmd.refresh%",
         "category": "Levity",
@@ -358,6 +364,35 @@
           "default": "",
           "scope": "machine",
           "markdownDescription": "%cfg.agyPath%"
+        },
+        "levity.defaultProvider": {
+          "type": "string",
+          "default": "agy",
+          "enum": [
+            "agy",
+            "claude"
+          ],
+          "enumItemLabels": [
+            "Antigravity (agy)",
+            "Claude (ACP)"
+          ],
+          "enumDescriptions": [
+            "%cfg.defaultProvider.agy%",
+            "%cfg.defaultProvider.claude%"
+          ],
+          "markdownDescription": "%cfg.defaultProvider%"
+        },
+        "levity.claude.acpPath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "%cfg.claude.acpPath%"
+        },
+        "levity.claude.executablePath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "%cfg.claude.executablePath%"
         },
         "levity.defaultModel": {
           "type": "string",

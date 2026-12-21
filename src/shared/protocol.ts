@@ -4,6 +4,8 @@ import type { CacheMissReason } from "./cacheHealth";
 import type { BudgetAction, WatchdogAction, WatchdogSensitivity } from "./firewall";
 import type { MemberLive } from "./team";
 import type { FallbackSetting } from "./fallback";
+import type { ClaudeProviderStatus, ProviderId } from "./provider";
+export type { ClaudeProviderStatus, ProviderId } from "./provider";
 // Wird von beiden Seiten importiert – nur Typen, kein Laufzeitcode mit vscode-Abhängigkeit.
 
 // ---------- ACP-Datentypen (so, wie agy 1.5.x sie sendet; siehe docs/acp-capabilities.md) ----------
@@ -410,6 +412,7 @@ export interface ChatInit {
   resumed: boolean;
   workspace?: string; // Arbeitsordner, für relative Pfade
   notificationSound?: boolean;
+  provider?: ProviderId;
 }
 
 export type HostToChat =
@@ -522,10 +525,11 @@ export type ChatToHost =
   | { type: "handoffNeed"; answerId: string }
   | { type: "handoffApply"; answerId: string; path: string }
   | { type: "handoffToAgy"; answerId: string }
-  | { type: "handoffOpenExternal" };
+  | { type: "handoffOpenExternal" }
+  | { type: "continueInClaude"; pendingPrompt?: string; recentContext?: string };
 
 /** Befehle, die das Slash-Menü im Host auslösen darf. */
-export type LevityCommandId = "levity.setupGeminiReserve" | "levity.newSession" | "levity.manageMcp" | "levity.openCatalog" | "levity.whatsNew" | "levity.login" | "levity.refresh" | "levity.openSettings" | "levity.showUsage" | "levity.switchAccount" | "levity.openAnalytics";
+export type LevityCommandId = "levity.setupGeminiReserve" | "levity.newSession" | "levity.newClaudeSession" | "levity.manageMcp" | "levity.openCatalog" | "levity.whatsNew" | "levity.login" | "levity.refresh" | "levity.openSettings" | "levity.showUsage" | "levity.switchAccount" | "levity.openAnalytics";
 
 // ---------- Sidebar-Webview ----------
 
@@ -545,6 +549,7 @@ export interface SessionListItem {
   title: string;
   cwd?: string;
   updatedAt?: string;
+  provider?: ProviderId;
   open: boolean; // als Tab geöffnet
   busy: boolean; // Turn läuft gerade
   agents?: number; // laufende Unteragenten
@@ -725,6 +730,10 @@ export interface SidebarState {
   studio?: StudioSummary;
   /** levity.quotaFallback / levity.fallbackModel – in der Seitenleiste einstellbar. */
   fallback?: { mode: FallbackSetting; preferred?: string };
+  /** Standard-Provider für „Neu“ in der Seitenleiste (`agy` | `claude`). */
+  defaultProvider?: ProviderId;
+  /** Status des lokalen Claude-ACP-Backends (`@agentclientprotocol/claude-agent-acp`). */
+  claude?: ClaudeProviderStatus;
 }
 
 export type HostToSidebar =
@@ -739,11 +748,14 @@ export interface RemoteControlInfo { status: "running" | "stopped" | "unregister
 
 export type SidebarToHost =
   | { type: "ready" }
-  | { type: "newSession" }
-  | { type: "openSession"; sessionId: string; title: string }
+  | { type: "newSession"; provider?: ProviderId }
+  | { type: "openSession"; sessionId: string; title: string; provider?: ProviderId }
   | { type: "togglePin"; sessionId: string }
   | { type: "renameSession"; sessionId: string; title: string }
-  | { type: "deleteSession"; sessionId: string; title: string }
+  | { type: "deleteSession"; sessionId: string; title: string; provider?: ProviderId }
+  | { type: "setDefaultProvider"; provider: ProviderId }
+  | { type: "installClaudeAcp" }
+  | { type: "refreshClaude" }
   | { type: "refresh" }
   | { type: "login"; methodId?: string }
   | { type: "cancelLogin" }

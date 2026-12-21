@@ -1,5 +1,5 @@
 // Übersetzt den Strom aus ACP-Updates in eine Zeitleiste für die Chat-Ansicht.
-import type { AgentNode, AgentSupport, AvailableCommand, ChangeSet, ConfigOption, EditorContext, HandoffAnswerView, HandoffOpenResult, HandoffPreview, HostToChat, Mention, PermissionOption, PromptExtras, PromptUsage, QuotaWait, SavedPrompt, SessionUpdate, SwarmState, ToolCall, TurnReceipt, UsageGroup, WatchAlert } from "../../src/shared/protocol";
+import type { AgentNode, AgentSupport, AvailableCommand, ChangeSet, ConfigOption, EditorContext, HandoffAnswerView, HandoffOpenResult, HandoffPreview, HostToChat, Mention, PermissionOption, PromptExtras, PromptUsage, ProviderId, QuotaWait, SavedPrompt, SessionUpdate, SwarmState, ToolCall, TurnReceipt, UsageGroup, WatchAlert } from "../../src/shared/protocol";
 import { unpackAgentPayload } from "../../src/shared/agentPayload";
 import { isCompactCommand } from "../../src/shared/cacheHealth";
 
@@ -24,6 +24,7 @@ export type Item =
 
 export interface ChatState {
   sessionId: string | null;
+  provider?: ProviderId;
   title: string;
   items: Item[];
   busy: boolean;
@@ -153,6 +154,7 @@ function hostReducer(state: ChatState, msg: HostToChat, now: number): ChatState 
       return {
         ...state,
         sessionId: msg.init.sessionId,
+        provider: msg.init.provider ?? "agy",
         title: msg.init.title,
         configOptions: msg.init.configOptions,
         resumed: msg.init.resumed,

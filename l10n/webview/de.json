@@ -899,5 +899,19 @@
   "Stop limit in US dollars": "Stoppgrenze in US-Dollar",
   "Stop at {0}": "Stopp bei {0}",
   "~{0} spent · ~{1} left": "~{0} verbraucht · ~{1} übrig",
-  "~{0} this month": "~{0} diesen Monat"
+  "~{0} this month": "~{0} diesen Monat",
+  "Reconnect Claude": "Claude neu verbinden",
+  "Connected directly via local Claude ACP (uses your Claude login or API key, zero Antigravity quota).": "Direkt über lokales Claude ACP verbunden (nutzt Ihren Claude-Login oder API-Schlüssel, 0 Antigravity-Kontingent).",
+  "local ACP · 0 agy quota": "lokales ACP · 0 agy-Kontingent",
+  "Continue in Claude": "In Claude fortsetzen",
+  "Ask Claude anything…": "Claude etwas fragen…",
+  "Installing Claude ACP…": "Claude ACP wird installiert…",
+  "Claude ACP ready": "Claude ACP bereit",
+  "Claude not set up": "Claude nicht eingerichtet",
+  "New Claude session": "Neue Claude-Sitzung",
+  "Active backend": "Aktives Backend",
+  "Uses your local Claude Code login via @agentclientprotocol/claude-agent-acp (0 agy quota).": "Nutzt Ihren lokalen Claude-Code-Login über @agentclientprotocol/claude-agent-acp (0 agy-Kontingent).",
+  "Install Claude ACP": "Claude ACP installieren",
+  "Native Claude CLI binary not found. Install Claude Code or set levity.claude.executablePath.": "Native Claude-CLI-Datei nicht gefunden. Installieren Sie Claude Code oder setzen Sie levity.claude.executablePath.",
+  "Ready · 0 agy quota · live quota appears after the first turn.": "Bereit · 0 agy-Kontingent · Live-Kontingent erscheint nach dem ersten Zug."
 }

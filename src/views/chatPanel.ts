@@ -2,7 +2,7 @@
 import * as vscode from "vscode";
 import fs from "node:fs";
 import nodePath from "node:path";
-import type { ChatToHost, ConfigOption, EditorContext, HostToChat, Mention, PermissionOption, PromptExtras, SavedPrompt, SessionUpdate, StudioFocus, SubagentModel, ToolCall, UsageGroup } from "../shared/protocol";
+import type { ChatToHost, ConfigOption, EditorContext, HostToChat, Mention, PermissionOption, PromptExtras, ProviderId, SavedPrompt, SessionUpdate, StudioFocus, SubagentModel, ToolCall, UsageGroup } from "../shared/protocol";
 import { commandLogMarkdown, recordCommand, type CommandEntry } from "../shared/commandLog";
 import { isSubagentModel } from "../shared/restart";
 import { webviewHtml } from "./webviewHtml";
@@ -60,8 +60,9 @@ export interface ChatPanelHost {
   restartSubagent(panel: ChatPanel, agentId: string, model: SubagentModel): Promise<void>;
   forkSession(panel: ChatPanel, promptText?: string): Promise<void>;
   editorContext(): EditorContext | null;
-  quotaGroups(): UsageGroup[] | undefined;
-  loadUsage(): Promise<{ groups?: UsageGroup[]; error?: string }>;
+  quotaGroups(provider?: ProviderId): UsageGroup[] | undefined;
+  loadUsage(provider?: ProviderId): Promise<{ groups?: UsageGroup[]; error?: string }>;
+  continueInClaude(panel: ChatPanel, pendingPrompt?: string, recentContext?: string): Promise<void>;
   savedPrompts(): SavedPrompt[];
   savePrompt(text: string): Promise<void>;
   deletePrompt(id: string): Promise<void>;
@@ -86,6 +87,7 @@ type PermissionResult = { outcome: { outcome: "selected"; optionId: string } | {
 
 export class ChatPanel {
   readonly panel: vscode.WebviewPanel;
+  readonly provider: ProviderId;
   sessionId: string | null = null;
   title: string;
   busy = false;
@@ -120,7 +122,9 @@ export class ChatPanel {
     private readonly host: ChatPanelHost,
     title: string,
     private readonly resumed: boolean,
+    provider: ProviderId = "agy",
   ) {
+    this.provider = provider;
     this.title = title;
     this.panel = vscode.window.createWebviewPanel("levity.chat", title, vscode.ViewColumn.Active, {
       enableScripts: true,
@@ -422,11 +426,12 @@ export class ChatPanel {
             resumed: this.resumed,
             workspace: vscode.workspace.workspaceFolders?.[0]?.uri.fsPath,
             notificationSound: vscode.workspace.getConfiguration("levity").get<boolean>("notificationSound", false),
+            provider: this.provider,
           },
         } satisfies HostToChat);
         for (const q of this.queue.splice(0)) void this.panel.webview.postMessage(q);
         this.post({ type: "editorContext", ctx: this.host.editorContext() });
-        { const groups = this.host.quotaGroups(); if (groups) this.post({ type: "quota", groups }); }
+        { const groups = this.host.quotaGroups(this.provider); if (groups) this.post({ type: "quota", groups }); }
         this.post({ type: "prompts", list: this.host.savedPrompts() });
         this.post({ type: "theme", ...this.host.accent() });
         this.post({ type: "dailyGuard", ...this.host.dailyGuardState() });
@@ -459,8 +464,8 @@ export class ChatPanel {
       case "runCommand":
         switch (m.command) {
           case "levity.openSettings": await vscode.commands.executeCommand("workbench.action.openSettings", "levity"); break;
-          case "levity.showUsage": this.post({ type: "quotaCard", ...(await this.host.loadUsage()) }); break;
-          case "levity.setupGeminiReserve": case "levity.newSession": case "levity.manageMcp": case "levity.openCatalog": case "levity.whatsNew": case "levity.login": case "levity.refresh": case "levity.switchAccount": case "levity.openAnalytics":
+          case "levity.showUsage": this.post({ type: "quotaCard", ...(await this.host.loadUsage(this.provider)) }); break;
+          case "levity.setupGeminiReserve": case "levity.newSession": case "levity.newClaudeSession": case "levity.manageMcp": case "levity.openCatalog": case "levity.whatsNew": case "levity.login": case "levity.refresh": case "levity.switchAccount": case "levity.openAnalytics":
             await vscode.commands.executeCommand(m.command);
             break;
         }
@@ -533,6 +538,9 @@ export class ChatPanel {
       case "handoffPrepare": case "handoffUpdate": case "handoffCopy": case "handoffPaste": case "handoffNeed":
       case "handoffApply": case "handoffToAgy": case "handoffOpenExternal":
         await this.handoff().handle(m);
+        break;
+      case "continueInClaude":
+        await this.host.continueInClaude(this, m.pendingPrompt, m.recentContext);
         break;
     }
   }

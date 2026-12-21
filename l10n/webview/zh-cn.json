@@ -899,5 +899,19 @@
   "Stop limit in US dollars": "停止上限（美元）",
   "Stop at {0}": "停止于 {0}",
   "~{0} spent · ~{1} left": "已用约 {0} · 剩余约 {1}",
-  "~{0} this month": "本月约 {0}"
+  "~{0} this month": "本月约 {0}",
+  "Reconnect Claude": "重新连接 Claude",
+  "Connected directly via local Claude ACP (uses your Claude login or API key, zero Antigravity quota).": "通过本地 Claude ACP 直接连接（使用你的 Claude 登录或 API 密钥，零 Antigravity 配额）。",
+  "local ACP · 0 agy quota": "本地 ACP · 0 agy 配额",
+  "Continue in Claude": "在 Claude 中继续",
+  "Ask Claude anything…": "向 Claude 提问…",
+  "Installing Claude ACP…": "正在安装 Claude ACP…",
+  "Claude ACP ready": "Claude ACP 已就绪",
+  "Claude not set up": "尚未配置 Claude",
+  "New Claude session": "新建 Claude 会话",
+  "Active backend": "当前后端",
+  "Uses your local Claude Code login via @agentclientprotocol/claude-agent-acp (0 agy quota).": "通过 @agentclientprotocol/claude-agent-acp 使用你的本地 Claude Code 登录（0 agy 配额）。",
+  "Install Claude ACP": "安装 Claude ACP",
+  "Native Claude CLI binary not found. Install Claude Code or set levity.claude.executablePath.": "未找到原生 Claude CLI 可执行文件。请安装 Claude Code 或设置 levity.claude.executablePath。",
+  "Ready · 0 agy quota · live quota appears after the first turn.": "已就绪 · 0 agy 配额 · 首轮对话后将显示实时配额。"
 }

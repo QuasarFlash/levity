@@ -88,11 +88,14 @@ export class SidebarProvider implements vscode.WebviewViewProvider, vscode.Dispo
         this.push();
         if (!this.initialLoad) { this.initialLoad = true; void this.manager.refreshAll(); }
         break;
-      case "newSession": await this.manager.newSession(); break;
-      case "openSession": await this.manager.openSession(m.sessionId, m.title); break;
+      case "newSession": await this.manager.newSession(m.provider); break;
+      case "openSession": await this.manager.openSession(m.sessionId, m.title, m.provider); break;
       case "togglePin": await this.manager.togglePin(m.sessionId); break;
       case "renameSession": await this.manager.renameSession(m.sessionId, m.title); break;
-      case "deleteSession": await this.manager.deleteSession(m.sessionId, m.title); break;
+      case "deleteSession": await this.manager.deleteSession(m.sessionId, m.title, m.provider); break;
+      case "setDefaultProvider": await this.manager.setDefaultProvider(m.provider); break;
+      case "installClaudeAcp": await this.manager.installClaudeAcp(); break;
+      case "refreshClaude": await this.manager.refreshClaude(); break;
       case "refresh": await this.manager.refreshAll(); break;
       case "login": await this.manager.login(m.methodId); break;
       case "cancelLogin": this.manager.cancelLogin(); break;

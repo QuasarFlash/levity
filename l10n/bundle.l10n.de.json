@@ -326,5 +326,14 @@
   "Your current prepaid balance in AI Studio (Billing), in US dollars. Levity can't read it itself – Google offers no way to do that with an API key. 0 removes the balance.": "Ihr aktuelles Prepaid-Guthaben laut AI Studio (Billing) in US-Dollar. Levity kann es nicht selbst auslesen – Google bietet dafür mit einem API-Schlüssel keinen Weg. 0 entfernt das Guthaben.",
   "Enter an amount such as 10 or 12.50.": "Geben Sie einen Betrag wie 10 oder 12.50 ein.",
   "Enter balance": "Guthaben eintragen",
-  "Google reports that the prepaid balance of your Gemini API key is used up. Levity pauses the reserve until you enter a new balance.": "Google meldet, dass das Prepaid-Guthaben Ihres Gemini-API-Schlüssels aufgebraucht ist. Levity pausiert die Reserve, bis Sie ein neues Guthaben eintragen."
+  "Google reports that the prepaid balance of your Gemini API key is used up. Levity pauses the reserve until you enter a new balance.": "Google meldet, dass das Prepaid-Guthaben Ihres Gemini-API-Schlüssels aufgebraucht ist. Levity pausiert die Reserve, bis Sie ein neues Guthaben eintragen.",
+  "Claude ACP is not ready yet.": "Claude ACP ist noch nicht bereit.",
+  "Claude ACP adapter installed.": "Claude-ACP-Adapter installiert.",
+  "Installation failed.": "Installation fehlgeschlagen.",
+  "Could not install Claude ACP adapter: {0}": "Claude-ACP-Adapter konnte nicht installiert werden: {0}",
+  "Reconnected to Claude.": "Wieder mit Claude verbunden.",
+  "Delete the Claude session \"{0}\"? This cannot be undone.": "Die Claude-Sitzung „{0}“ löschen? Dies kann nicht rückgängig gemacht werden.",
+  "New Claude session": "Neue Claude-Sitzung",
+  "This backend cannot branch sessions.": "Dieses Backend kann keine Sitzungen verzweigen.",
+  "Claude has finished in \"{0}\".": "Claude ist in „{0}“ fertig."
 }

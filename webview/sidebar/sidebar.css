@@ -102,6 +102,88 @@ body { background: transparent; }
   .sb-cta { width: 26px; padding: 0; }
 }
 
+/* ---------- Backend-Umschalter & Claude-ACP-Karte ---------- */
+.sb-provider-switch {
+  display: flex;
+  margin: 0 var(--sb-pad) 6px;
+  border: 1px solid var(--sb-card-border);
+  border-radius: 7px;
+  background: var(--sb-card-bg);
+  overflow: hidden;
+}
+.sb-prov-btn {
+  flex: 1 1 50%;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 5px 8px;
+  border: none;
+  border-left: 1px solid var(--sb-divider);
+  background: none;
+  color: var(--lv-muted);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: color .12s, background .12s;
+}
+.sb-prov-btn:first-child { border-left: none; }
+.sb-prov-btn:hover { color: var(--lv-fg); background: var(--vscode-list-hoverBackground); }
+.sb-prov-btn.on {
+  color: var(--vscode-button-foreground, #fff);
+  background: var(--vscode-button-background);
+  font-weight: 600;
+}
+.sb-prov-btn.claude.on {
+  background: color-mix(in srgb, #d97757 82%, var(--vscode-button-background));
+  color: #fff;
+}
+.sb-prov-btn:focus-visible { outline: 1px solid var(--lv-accent); outline-offset: -1px; }
+.sb-prov-btn .lv-dot { width: 6px; height: 6px; }
+
+.sb-claude {
+  border-color: color-mix(in srgb, #d97757 38%, var(--sb-card-border));
+}
+.sb-claude-head {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--lv-fg);
+}
+.sb-claude-head > .lv-icon:first-child { color: #d97757; flex: none; }
+.sb-claude-head .lv-dot { width: 6px; height: 6px; flex: none; }
+.sb-claude-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  flex: none;
+}
+.sb-claude-note {
+  padding: 6px 9px 8px;
+  border-top: 1px solid var(--sb-divider);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  line-height: 1.35;
+}
+.sb-claude-note .lv-btn {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+}
+
 /* ---------- Kontingent- & Konto-Karte ---------- */
 .sb-quota {
   margin: 0 var(--sb-pad) 6px;
@@ -512,6 +594,18 @@ body { background: transparent; }
 }
 .sb-item:focus-visible { outline: 1px solid var(--lv-accent); outline-offset: -1px; }
 .sb-item-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; }
+.sb-provider-tag {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 9.5px;
+  line-height: 15px;
+  font-weight: 600;
+  letter-spacing: .02em;
+  color: #e89174;
+  background: color-mix(in srgb, #d97757 16%, transparent);
+  border: 1px solid color-mix(in srgb, #d97757 32%, transparent);
+}
 .sb-row.open .sb-item-title,
 .sb-row.approval .sb-item-title { font-weight: 600; }
 .sb-item-time { font-size: 11px; color: var(--lv-muted); flex: none; font-variant-numeric: tabular-nums; }

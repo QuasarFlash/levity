@@ -86,5 +86,11 @@
   "cfg.answerBudgetAction.warn": "Warn only without stopping the turn automatically.",
   "cfg.dailyQuotaLimit": "Optional daily self-imposed limit in percent of a weekly quota (`0` = off). When reached, Levity pauses before sending new prompts so you can override or hand off to Gemini.",
   "cfg.compactHintTokens": "Suggest running `/compact` or starting a new session once the chat context reaches this many tokens (`0` = percentage fallback only). Helps keep prompt cache and quota costs low on 1M-token windows.",
-  "cfg.ecoContext": "Avoid re-sending the active editor file when it was already shared unchanged in the same chat session. Click the file chip to re-attach it manually anytime."
+  "cfg.ecoContext": "Avoid re-sending the active editor file when it was already shared unchanged in the same chat session. Click the file chip to re-attach it manually anytime.",
+  "cmd.newClaudeSession": "New Claude Session (ACP)",
+  "cfg.defaultProvider": "Default agent backend for new Levity sessions.",
+  "cfg.defaultProvider.agy": "Use the Antigravity CLI (`agy`).",
+  "cfg.defaultProvider.claude": "Use Claude directly via local ACP (`@agentclientprotocol/claude-agent-acp`, uses your Claude login or API key, zero Antigravity quota).",
+  "cfg.claude.acpPath": "Path to the `@agentclientprotocol/claude-agent-acp` entry script (`dist/index.js`). Leave empty to detect it automatically.",
+  "cfg.claude.executablePath": "Path to the native Claude Code binary (`claude` / `claude.exe`). Leave empty to detect it automatically (rejects `.cmd`/`.bat` wrappers on Windows)."
 }

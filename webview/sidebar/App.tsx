@@ -51,13 +51,27 @@ export function App() {
   if (!state) return <>{splashEl}<div className="sb-loading"><span className="lv-dot run" /></div></>;
 
   const ready = state.setup.step === "ready";
-  const status = state.agy.checking
-    ? t("Loading…")
-    : !state.agy.found
-      ? t("agy not found")
-      : !ready
-        ? t("Not signed in")
-        : `agy ${state.agy.version ?? ""}`.trim();
+  const activeProvider = state.defaultProvider ?? "agy";
+  const claudeReady = !!state.claude?.available;
+  const canStartNew = activeProvider === "claude" ? claudeReady : ready;
+  const status = activeProvider === "claude"
+    ? (state.claude?.installing
+      ? t("Installing Claude ACP…")
+      : state.claude?.accountLabel
+        ? state.claude.accountLabel
+        : claudeReady
+          ? t("Claude ACP ready")
+          : t("Claude not set up"))
+    : state.agy.checking
+      ? t("Loading…")
+      : !state.agy.found
+        ? t("agy not found")
+        : !ready
+          ? t("Not signed in")
+          : `agy ${state.agy.version ?? ""}`.trim();
+  const statusDot = activeProvider === "claude"
+    ? (state.claude?.installing ? "run" : state.claude?.error ? "err" : claudeReady ? "ok" : "warn")
+    : (ready ? "ok" : state.agy.checking ? "run" : state.agy.found ? "warn" : "err");
   const tools = state.tools;
   const toolCount = tools ? tools.mcp.length + tools.plugins.length + tools.schedules.length + (tools.skills?.length ?? 0) : 0;
 
@@ -69,14 +83,31 @@ export function App() {
         <div className="sb-brand-text">
           <div className="sb-wordmark">Levity</div>
           <div className="sb-status" title={status}>
-            <span className={`lv-dot ${ready ? "ok" : state.agy.checking ? "run" : state.agy.found ? "warn" : "err"}`} />
+            <span className={`lv-dot ${statusDot}`} />
             <span className="sb-status-text">{status}</span>
           </div>
         </div>
-        <button type="button" className="sb-cta" onClick={() => send({ type: "newSession" })} disabled={!ready} title={t("New session")}>
+        <button type="button" className="sb-cta" onClick={() => send({ type: "newSession", provider: activeProvider })} disabled={!canStartNew}
+          title={activeProvider === "claude" ? t("New Claude session") : t("New session")}>
           <Icon name="plus" size={13} /> <span className="sb-cta-label">{t("New")}</span>
         </button>
       </header>
+
+      <div className="sb-provider-switch" role="radiogroup" aria-label={t("Active backend")}>
+        <button type="button" role="radio" aria-checked={activeProvider === "agy"}
+          className={`sb-prov-btn ${activeProvider === "agy" ? "on" : ""}`}
+          onClick={() => send({ type: "setDefaultProvider", provider: "agy" })}>
+          Antigravity
+        </button>
+        <button type="button" role="radio" aria-checked={activeProvider === "claude"}
+          className={`sb-prov-btn claude ${activeProvider === "claude" ? "on" : ""}`}
+          onClick={() => send({ type: "setDefaultProvider", provider: "claude" })}>
+          Claude
+          {state.claude?.connected && <span className="lv-dot ok" />}
+        </button>
+      </div>
+
+      {activeProvider === "claude" && state.claude && <ClaudeCard c={state.claude} />}
 
       {ready
         ? <Quota state={state} open={!!ui.accountOpen} onToggle={() => setUi({ ...ui, accountOpen: !ui.accountOpen })}
@@ -86,8 +117,10 @@ export function App() {
           ? <div className="sb-checking lv-muted"><span className="lv-dot run" /> {t("Loading…")}</div>
           : <div className="sb-setup-wrap"><Account state={state} /></div>}
 
+      {activeProvider !== "claude" && state.claude && (state.claude.available || state.claude.connected) && <ClaudeCard c={state.claude} />}
+
       <Section title={t("Sessions")} count={visibleSessions(state, ui, liveHits).length || undefined} open={ui.sessionsOpen} onToggle={() => setUi({ ...ui, sessionsOpen: !ui.sessionsOpen })}>
-        <SessionList state={state} ui={ui} setUi={setUi} hits={liveHits} ready={ready} />
+        <SessionList state={state} ui={ui} setUi={setUi} hits={liveHits} ready={canStartNew} />
       </Section>
 
       {state.studio && (
@@ -129,6 +162,69 @@ export function App() {
 }
 
 const bucketLabel = (b: UsageBucket) => (b.window === "5h" ? t("5 hours") : b.window === "weekly" ? t("Weekly") : b.name);
+
+/** Lokale Claude-ACP-Karte: zeigt Konto, 5h-/Wochen-Kontingent und Schnellstart oder 1-Klick-Adapter-Installation. */
+function ClaudeCard({ c }: { c: NonNullable<SidebarState["claude"]> }) {
+  const groups = useMemo(() => prepareQuotaGroups(c.usage), [c.usage]);
+  const title = c.accountLabel || "Claude";
+  return (
+    <section className={`sb-quota sb-claude ${c.error ? "has-warn" : ""}`} aria-label="Claude">
+      <div className="sb-q-head">
+        <div className="sb-claude-head">
+          <Icon name="bot" size={12} />
+          <span className="sb-q-head-label">{title}</span>
+          <span className={`lv-dot ${c.installing ? "run" : c.error ? "err" : c.connected ? "ok" : c.available ? "ok" : "warn"}`} />
+        </div>
+        <div className="sb-claude-actions">
+          {c.available && (
+            <button type="button" className="lv-btn sb-icon" title={t("New Claude session")} aria-label={t("New Claude session")}
+              onClick={() => send({ type: "newSession", provider: "claude" })}>
+              <Icon name="plus" size={12} />
+            </button>
+          )}
+          <button type="button" className="lv-btn sb-icon sb-q-refresh" title={t("Refresh")} aria-label={t("Refresh")}
+            onClick={() => send({ type: "refreshClaude" })}>
+            <Icon name="refresh" size={12} spin={!!c.installing} />
+          </button>
+        </div>
+      </div>
+
+      {groups.length > 0 && (
+        <div className="sb-q-body">
+          {groups.map((g) => (
+            <div key={g.name} className="sb-q-group">
+              {g.buckets.map((item) => <QuotaRow key={item.bucket.id} item={item} />)}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {!c.adapterFound && (
+        <div className="sb-claude-note">
+          <div className="lv-muted sb-small">{t("Uses your local Claude Code login via @agentclientprotocol/claude-agent-acp (0 agy quota).")}</div>
+          <button type="button" className="lv-btn primary" disabled={!!c.installing} onClick={() => send({ type: "installClaudeAcp" })}>
+            <Icon name="download" size={12} /> {c.installing ? t("Installing…") : t("Install Claude ACP")}
+          </button>
+        </div>
+      )}
+
+      {c.adapterFound && !c.binaryFound && !c.available && (
+        <div className="sb-claude-note">
+          <div className="lv-muted sb-small">{t("Native Claude CLI binary not found. Install Claude Code or set levity.claude.executablePath.")}</div>
+          <button type="button" className="lv-btn secondary" onClick={() => send({ type: "openSettings" })}>{t("Settings")}</button>
+        </div>
+      )}
+
+      {c.available && groups.length === 0 && !c.error && (
+        <div className="sb-claude-note">
+          <div className="lv-muted sb-small">{t("Ready · 0 agy quota · live quota appears after the first turn.")}</div>
+        </div>
+      )}
+
+      {c.error && <div className="sb-claude-note sb-err sb-small">{c.error}</div>}
+    </section>
+  );
+}
 
 /** Konto- & Kontingent-Karte: % übrig, voller Balken mit Zeit-Marker, Reset & Prognose beide sichtbar. */
 function Quota({ state, open, onToggle, expanded, onToggleExpanded, fallbackOpen, onToggleFallback }: {
@@ -1005,15 +1101,16 @@ function SessionRow({ s, snippet, query }: { s: SessionListItem; snippet?: strin
   };
   const pin = () => { setMenuOpen(false); send({ type: "togglePin", sessionId: s.sessionId }); };
   const rename = () => { setMenuOpen(false); send({ type: "renameSession", sessionId: s.sessionId, title: s.title }); };
-  const remove = () => { setMenuOpen(false); send({ type: "deleteSession", sessionId: s.sessionId, title: s.title }); };
+  const remove = () => { setMenuOpen(false); send({ type: "deleteSession", sessionId: s.sessionId, title: s.title, provider: s.provider }); };
   const openReplay = () => { setMenuOpen(false); send({ type: "replaySession", sessionId: s.sessionId, title: s.title }); };
   const compare = () => { setMenuOpen(false); send({ type: "compareSession", sessionId: s.sessionId, title: s.title }); };
+  const isClaude = s.provider === "claude";
   const dotClass = s.waitingApproval ? "warn" : s.lastError ? "err" : s.busy ? "run" : s.open ? "ok" : "";
   return (
     <li ref={rowRef} className={`sb-row ${s.open ? "open" : ""} ${s.pinned ? "pinned" : ""} ${s.waitingApproval ? "approval" : ""} ${menuOpen ? "menu-open" : ""}`} data-session={s.sessionId}
       onContextMenu={(e) => { e.preventDefault(); openMenuAt(e.clientX, e.clientY); }}
       onKeyDown={(e) => { if (e.key === "Escape" && menuOpen) { e.preventDefault(); setMenuOpen(false); rowRef.current?.querySelector<HTMLButtonElement>(".sb-item")?.focus(); } }}>
-      <button type="button" className="sb-item" onClick={() => send({ type: "openSession", sessionId: s.sessionId, title: s.title })} title={s.cwd}
+      <button type="button" className="sb-item" onClick={() => send({ type: "openSession", sessionId: s.sessionId, title: s.title, provider: s.provider })} title={s.cwd}
         onKeyDown={(e) => {
           if (e.key === "F2") { e.preventDefault(); rename(); }
           if (e.key === "Delete" && !s.busy) { e.preventDefault(); remove(); }
@@ -1021,6 +1118,7 @@ function SessionRow({ s, snippet, query }: { s: SessionListItem; snippet?: strin
         }}>
         <span className={`lv-dot ${dotClass}`} />
         <span className="sb-item-title">{s.title}</span>
+        {isClaude && <span className="sb-provider-tag" title="Claude ACP">Claude</span>}
         {s.waitingApproval && (
           <span className="sb-badge warn" title={t("Waiting for approval")}><Icon name="warn" size={10} /></span>
         )}
@@ -1038,8 +1136,8 @@ function SessionRow({ s, snippet, query }: { s: SessionListItem; snippet?: strin
       {menuOpen && (
         <div ref={menuRef} className="sb-row-menu" role="menu" style={{ left: menuAt.x, top: menuAt.y }}>
           <button type="button" role="menuitem" onClick={pin}><Icon name="pin" size={12} /> {s.pinned ? t("Unpin") : t("Pin")}</button>
-          <button type="button" role="menuitem" onClick={openReplay}><Icon name="history" size={12} /> {t("Swarm replay")}</button>
-          <button type="button" role="menuitem" onClick={compare}><Icon name="swap" size={12} /> {t("Compare runs")}</button>
+          {!isClaude && <button type="button" role="menuitem" onClick={openReplay}><Icon name="history" size={12} /> {t("Swarm replay")}</button>}
+          {!isClaude && <button type="button" role="menuitem" onClick={compare}><Icon name="swap" size={12} /> {t("Compare runs")}</button>}
           <button type="button" role="menuitem" onClick={rename}><Icon name="edit" size={12} /> {t("Rename")}</button>
           <button type="button" role="menuitem" className="danger" onClick={remove} disabled={s.busy}><Icon name="trash" size={12} /> {t("Delete")}</button>
         </div>

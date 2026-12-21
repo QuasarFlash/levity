@@ -42,6 +42,7 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand("levity.acceptProposal", (uri?: vscode.Uri) => manager.diff.decide(uri, true)),
     vscode.commands.registerCommand("levity.rejectProposal", (uri?: vscode.Uri) => manager.diff.decide(uri, false)),
     vscode.commands.registerCommand("levity.newSession", () => manager.newSession()),
+    vscode.commands.registerCommand("levity.newClaudeSession", () => manager.newSession("claude")),
     vscode.commands.registerCommand("levity.refresh", () => manager.refreshAll()),
     vscode.commands.registerCommand("levity.login", () => manager.login()),
     vscode.commands.registerCommand("levity.logout", () => manager.logout(false)),
@@ -92,6 +93,7 @@ export function activate(context: vscode.ExtensionContext): void {
     }),
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration("levity.agyPath")) void manager.refreshAll();
+      if (e.affectsConfiguration("levity.claude") || e.affectsConfiguration("levity.defaultProvider")) void manager.refreshClaude();
       if (e.affectsConfiguration("levity.language")) {
         const reload = tr("Reload now");
         void vscode.window.showInformationMessage(tr("Levity switches to the new language after the window reloads."), reload)
