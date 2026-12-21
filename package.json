@@ -2,7 +2,7 @@
   "name": "levity",
   "displayName": "Levity – Antigravity's Black Box, Agents, Quota & Claude ACP",
   "description": "%ext.description%",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "publisher": "Levity",
   "license": "MIT",
   "repository": {
