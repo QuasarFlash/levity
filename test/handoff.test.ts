@@ -14,7 +14,8 @@ import { buildPackage, CUT_ORDER, estimateTokens, fenceFor, type SourcePart } fr
 import { extractExecutionMirror } from "../src/shared/contextText";
 import { MAX_NEEDS, parseAnswer } from "../src/handoff/answer";
 import { checkEditPath, planEdits, resolveInside } from "../src/handoff/edits";
-import { BROWSER_OPEN, GEMINI_FILTER, GEMINI_URL, openGemini, type BrowserDeps } from "../src/handoff/browser";
+import { appLaunchCandidates, BROWSER_OPEN, GEMINI_FILTER, GEMINI_URL, openGemini, openInSetting, type BrowserDeps } from "../src/handoff/browser";
+import { buildMacDrawerScript, buildWindowsDrawerScript, computeDrawerRect } from "../src/handoff/windowDock";
 import { collectSources, type ContextDeps } from "../src/handoff/context";
 import { directImports, projectKnowledge, renderTree, scanProject } from "../src/handoff/project";
 import { flattenSymbols, SymbolCache } from "../src/handoff/symbols";
@@ -354,6 +355,72 @@ test("browser: follow-up questions never reload Gemini – bring the open tab fo
   m = browserMock([]);
   assert.equal(await openGemini(m.deps, { openIn: "external", followUp: true, tabOpen: true }), "switch");
   assert.deepEqual(m.calls, []);
+});
+
+test("browser: app window mode is default, falls back to external browser, and never opens a duplicate on follow-up", async () => {
+  assert.equal(openInSetting(undefined), "app");
+  assert.equal(openInSetting("app"), "app");
+  assert.equal(openInSetting("external"), "external");
+  assert.equal(openInSetting("integrated"), "integrated");
+
+  const calls: unknown[] = [];
+  const okDeps: BrowserDeps = {
+    commands: async () => [BROWSER_OPEN],
+    execute: async (c, a) => { calls.push([c, a]); },
+    openExternal: async (u) => { calls.push(["external", u]); return true; },
+    openApp: async (u) => { calls.push(["app", u]); return true; },
+  };
+  assert.equal(await openGemini(okDeps, { openIn: "app", followUp: false }), "app");
+  assert.deepEqual(calls, [["app", GEMINI_URL]]);
+
+  calls.length = 0;
+  assert.equal(await openGemini(okDeps, { openIn: "app", followUp: true, tabOpen: true }), "switch");
+  assert.deepEqual(calls, []);
+
+  calls.length = 0;
+  const failAppDeps: BrowserDeps = { ...okDeps, openApp: async () => false };
+  assert.equal(await openGemini(failAppDeps, { openIn: "app", followUp: false }), "external");
+  assert.deepEqual(calls, [["external", GEMINI_URL]]);
+
+  calls.length = 0;
+  const noAppDeps: BrowserDeps = { ...okDeps, openApp: undefined };
+  assert.equal(await openGemini(noAppDeps, { openIn: "app", followUp: false }), "external");
+  assert.deepEqual(calls, [["external", GEMINI_URL]]);
+
+  const win = appLaunchCandidates(GEMINI_URL, "win32", { ProgramFiles: "C:\\Program Files" });
+  assert.equal(win[0].cmd, "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe");
+  assert.deepEqual(win[0].args, [`--app=${GEMINI_URL}`]);
+  assert.ok(win.some((c) => c.cmd.endsWith("msedge.exe")));
+
+  const mac = appLaunchCandidates(GEMINI_URL, "darwin", { HOME: "/Users/dev" });
+  assert.equal(mac[0].cmd, "open");
+  assert.deepEqual(mac[0].args, ["-na", "/Applications/Google Chrome.app", "--args", `--app=${GEMINI_URL}`]);
+
+  const linux = appLaunchCandidates(GEMINI_URL, "linux", {});
+  assert.equal(linux[0].cmd, "google-chrome");
+  assert.deepEqual(linux[0].args, [`--app=${GEMINI_URL}`]);
+
+  // follow-up focuses existing app window when focusApp succeeds
+  let focused = 0;
+  const focusDeps: BrowserDeps = { ...okDeps, focusApp: async () => { focused++; return true; } };
+  assert.equal(await openGemini(focusDeps, { openIn: "app", followUp: true }), "focused");
+  assert.equal(focused, 1);
+  const missFocusDeps: BrowserDeps = { ...okDeps, focusApp: async () => false };
+  assert.equal(await openGemini(missFocusDeps, { openIn: "app", followUp: true }), "switch");
+});
+
+test("windowDock: right drawer geometry and script builders", () => {
+  const drawer = computeDrawerRect({ x: 100, y: 0, width: 1920, height: 1040 })!;
+  assert.equal(drawer.x + drawer.width, 2020);
+  assert.equal(drawer.height, 1040);
+  assert.ok(drawer.width >= 420);
+  assert.equal(computeDrawerRect({ x: 0, y: 0, width: 400, height: 300 }), undefined);
+
+  const ps = buildWindowsDrawerScript({ focusOnly: false, waitMs: 3000 });
+  assert.match(ps, /SetWindowPos/);
+  assert.match(ps, /\$focusOnly = \$false/);
+  const mac = buildMacDrawerScript({ focusOnly: true });
+  assert.match(mac, /set focusOnly to true/);
 });
 
 // ---------- Kontext, Importe, Symbole ----------

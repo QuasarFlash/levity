@@ -74,7 +74,11 @@ export function HandoffPreviewCard({ preview: p, sent, onDismiss }: {
         <div className="handoff-text">
           {sent.how === "switch"
             ? t("Switch to your open Gemini (Web) chat, paste with {0} and send.").replace("{0}", keys)
-            : t("In Gemini (Web), paste with {0} and send.").replace("{0}", keys)}
+            : sent.how === "focused"
+              ? t("Gemini (Web) brought to front — paste with {0} and send.").replace("{0}", keys)
+              : sent.how === "app"
+                ? t("In the Gemini (Web) app window, paste with {0} and send.").replace("{0}", keys)
+                : t("In Gemini (Web), paste with {0} and send.").replace("{0}", keys)}
           {" "}
           {p.mode === "chat"
             ? t("Chat naturally — type /handoff there when you want to copy a summary back to Levity.")
@@ -89,7 +93,7 @@ export function HandoffPreviewCard({ preview: p, sent, onDismiss }: {
           </button>
           {showExternalBtn && (
             <button type="button" className="lv-btn" onClick={() => send({ type: "handoffOpenExternal" })}
-              title={t("Sign-in problems in the built-in browser? Use your normal browser.")}>
+              title={sent.how === "integrated" ? t("Sign-in problems in the built-in browser? Use your normal browser.") : t("Open Gemini (Web) in a normal browser tab")}>
               <Icon name="globe" size={12} /> {t("Open in normal browser")}
             </button>
           )}

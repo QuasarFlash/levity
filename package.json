@@ -518,14 +518,16 @@
         "levity.gemini.openIn": {
           "type": "string",
           "enum": [
-            "integrated",
-            "external"
+            "app",
+            "external",
+            "integrated"
           ],
           "enumDescriptions": [
-            "%cfg.gemini.openIn.integrated%",
-            "%cfg.gemini.openIn.external%"
+            "%cfg.gemini.openIn.app%",
+            "%cfg.gemini.openIn.external%",
+            "%cfg.gemini.openIn.integrated%"
           ],
-          "default": "integrated",
+          "default": "app",
           "markdownDescription": "%cfg.gemini.openIn%"
         },
         "levity.answerBudget": {

@@ -1,5 +1,6 @@
 // Übersetzt den Strom aus ACP-Updates in eine Zeitleiste für die Chat-Ansicht.
 import type { AgentNode, AgentSupport, AvailableCommand, ChangeSet, ConfigOption, EditorContext, HandoffAnswerView, HandoffOpenResult, HandoffPreview, HostToChat, Mention, PermissionOption, PromptExtras, PromptUsage, ProviderId, QuotaWait, SavedPrompt, SessionUpdate, ToolCall, TurnReceipt, UsageGroup, WatchAlert } from "../../src/shared/protocol";
+import { defaultConfigKey } from "../../src/shared/defaultConfig";
 import { unpackAgentPayload } from "../../src/shared/agentPayload";
 import { isCompactCommand } from "../../src/shared/cacheHealth";
 
@@ -56,6 +57,7 @@ export interface ChatState {
   dailyGuard?: { usedPct: number; limitPct: number };
   lastTurnEndAt?: number;
   ecoSettings?: { compactHintTokens: number; ecoContext: boolean };
+  defaultConfigs: Record<string, string>;
   compactingTurn?: boolean;
   compacted?: boolean;
   compactCount?: number;
@@ -66,7 +68,7 @@ export interface QueuedPrompt { id?: string; text: string; mentions?: Mention[];
 
 export const initialState: ChatState = {
   sessionId: null, title: "", items: [], busy: false, configOptions: [], commands: [],
-  replaying: false, resumed: false, queue: [], agents: [], editorContext: null, prompts: [],
+  replaying: false, resumed: false, queue: [], agents: [], editorContext: null, prompts: [], defaultConfigs: {},
 };
 
 let seq = 0;
@@ -84,6 +86,7 @@ export type Action =
   | { type: "dismissWatch"; id: string }
   | { type: "dismissSupport" }
   | { type: "dismissHandoff"; id: string }
+  | { type: "optimisticDefaultConfig"; configId: string; value: string; category?: string }
   | { type: "permissionChoice"; requestId: number; optionId: string | null };
 
 function closeThought(items: Item[], now: number): Item[] {
@@ -136,6 +139,13 @@ export function reducer(state: ChatState, action: Action): ChatState {
       return { ...state, supportBanner: null };
     case "dismissHandoff":
       return { ...state, items: state.items.map((it) => it.kind === "handoff" && it.id === action.id ? { ...it, dismissed: true } : it) };
+    case "optimisticDefaultConfig": {
+      const next = { ...state.defaultConfigs };
+      const key = defaultConfigKey({ id: action.configId, category: action.category });
+      if (action.value) next[key] = action.value;
+      else { delete next[key]; delete next[action.configId]; }
+      return { ...state, defaultConfigs: next };
+    }
     case "permissionChoice":
       return {
         ...state,
@@ -255,7 +265,10 @@ function hostReducer(state: ChatState, msg: HostToChat, now: number): ChatState 
       return { ...state, items: [...closeThought(state.items, now), { kind: "handoff", id: nid(), preview: msg.preview }] };
     }
     case "handoffSent":
-      return { ...state, items: state.items.map((it) => it.kind === "handoff" && it.preview.id === msg.id ? { ...it, sent: { how: msg.how, mac: msg.mac, followUp: msg.followUp } } : it) };
+      return {
+        ...state,
+        items: state.items.map((it) => it.kind === "handoff" && it.preview.id === msg.id ? { ...it, sent: { how: msg.how, mac: msg.mac, followUp: msg.followUp } } : it),
+      };
     case "handoffAnswer":
       return { ...state, items: [...closeThought(state.items, now), { kind: "handoffAnswer", id: nid(), answer: msg.answer, edits: {} }] };
     case "handoffNotice":
@@ -280,6 +293,8 @@ function hostReducer(state: ChatState, msg: HostToChat, now: number): ChatState 
       return { ...state, dailyGuard: { usedPct: msg.usedPct, limitPct: msg.limitPct } };
     case "ecoSettings":
       return { ...state, ecoSettings: { compactHintTokens: msg.compactHintTokens, ecoContext: msg.ecoContext } };
+    case "defaultConfigs":
+      return { ...state, defaultConfigs: msg.defaults };
     case "update":
       return applyUpdate({ ...state, lastActivityAt: state.busy ? now : state.lastActivityAt }, msg.update, now);
   }

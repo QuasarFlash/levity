@@ -354,7 +354,7 @@ export interface HandoffPreview {
   newChat: boolean;
   needRound: number;
 }
-export type HandoffOpenResult = "integrated" | "external" | "focused" | "switch";
+export type HandoffOpenResult = "app" | "integrated" | "external" | "focused" | "switch";
 export interface HandoffEditView {
   path: string;
   ok: boolean;
@@ -429,6 +429,7 @@ export type HostToChat =
   | { type: "budgetHit"; used: number; budget: number; autoStopped?: boolean }
   | { type: "dailyGuard"; usedPct: number; limitPct: number }
   | { type: "ecoSettings"; compactHintTokens: number; ecoContext: boolean }
+  | { type: "defaultConfigs"; defaults: Record<string, string> }
   | { type: "supportBanner"; reason: "subagents" | "watchdog" | "replay"; count?: number }
   | { type: "sendPrompt"; text: string; mentions?: Mention[] } // wie vom Nutzer abgeschickt (z. B. „Mit agy beheben“)
   | { type: "sound"; kind: "done" | "approval" }
@@ -480,6 +481,7 @@ export type ChatToHost =
   | { type: "cancel" }
   | { type: "permissionResponse"; requestId: number; optionId: string | null }
   | { type: "setConfig"; configId: string; value: string }
+  | { type: "setDefaultConfig"; configId: string; value: string; category?: string }
   | { type: "openLink"; href: string; basePath?: string; forceEditor?: boolean }
   | { type: "copy"; text: string }
   | { type: "showDiff"; path: string; oldText?: string | null; newText: string; applied?: boolean }

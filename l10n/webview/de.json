@@ -974,5 +974,11 @@
   "Back": "Zurück",
   "Open in editor": "Im Editor öffnen",
   "Open raw Markdown in editor": "Markdown-Quellcode im Editor öffnen",
-  "Subagent views are not available with agy {0}.": "Unteragenten-Ansichten sind mit agy {0} nicht verfügbar."
+  "Subagent views are not available with agy {0}.": "Unteragenten-Ansichten sind mit agy {0} nicht verfügbar.",
+  "Default for new chats": "Standard für neue Chats",
+  "Set as default for new chats": "Als Standard für neue Chats festlegen",
+  "Default for new chats (click to remove)": "Standard für neue Chats (Klicken zum Entfernen)",
+  "In the Gemini (Web) app window, paste with {0} and send.": "Fügen Sie im Gemini-(Web)-App-Fenster mit {0} ein und senden Sie.",
+  "Open Gemini (Web) in a normal browser tab": "Gemini (Web) in einem normalen Browser-Tab öffnen",
+  "Gemini (Web) brought to front — paste with {0} and send.": "Gemini (Web) nach vorn geholt — mit {0} einfügen und senden."
 }

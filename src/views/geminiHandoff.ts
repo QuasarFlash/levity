@@ -5,11 +5,12 @@
 // außer Änderungen, die der Nutzer je Datei im Diff bestätigt (über WorkspaceEdit, rückgängig machbar).
 import * as vscode from "vscode";
 import fs from "node:fs";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import type { ChatToHost, EditorContext, HandoffAnswerView, HandoffPreview, HostToChat } from "../shared/protocol";
 import type { DiffContentProvider } from "../editor/diff";
 import { HandoffSession, type HandoffDeps } from "../handoff/session";
-import { GEMINI_URL, openInSetting } from "../handoff/browser";
+import { appLaunchCandidates, GEMINI_URL, openInSetting } from "../handoff/browser";
+import { buildMacDrawerScript, buildWindowsDrawerScript } from "../handoff/windowDock";
 import { SymbolCache, type SymbolLike } from "../handoff/symbols";
 import type { Problem } from "../handoff/context";
 import { pathKey } from "../util/paths";
@@ -125,6 +126,58 @@ function liveEditorContext(fallback: EditorContext | null): EditorContext | null
   };
 }
 
+/** Startet Chrome/Edge/Brave/Chromium als schlankes App-Fenster (--app=...) ohne Shell. */
+function spawnDetached(cmd: string, args: string[]): Promise<boolean> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (ok: boolean) => { if (!settled) { settled = true; resolve(ok); } };
+    try {
+      const child = spawn(cmd, args, { detached: true, stdio: "ignore", windowsHide: true });
+      child.once("error", () => finish(false));
+      child.once("spawn", () => { child.unref(); finish(true); });
+    } catch {
+      finish(false);
+    }
+  });
+}
+
+function runDrawerScript(focusOnly: boolean, waitMs?: number): Promise<boolean> {
+  if (process.platform === "win32") {
+    const script = buildWindowsDrawerScript({ focusOnly, waitMs });
+    return new Promise((resolve) => {
+      execFile(
+        "powershell.exe",
+        ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", script],
+        { timeout: 10_000, windowsHide: true },
+        (err, stdout) => resolve(!err && stdout.trim().endsWith("OK")),
+      );
+    });
+  }
+  if (process.platform === "darwin") {
+    const script = buildMacDrawerScript({ focusOnly });
+    return new Promise((resolve) => {
+      execFile("osascript", ["-e", script], { timeout: 8_000 }, (err, stdout) => {
+        resolve(!err && stdout.trim().endsWith("OK"));
+      });
+    });
+  }
+  return Promise.resolve(false);
+}
+
+async function launchGeminiApp(url: string): Promise<boolean> {
+  if (url !== GEMINI_URL) return false;
+  // If a Gemini app window is already open, dock it as a right drawer & focus it instead of spawning a duplicate.
+  if (await runDrawerScript(false, 0)) return true;
+  for (const c of appLaunchCandidates(GEMINI_URL, process.platform, process.env)) {
+    if (c.checkPath && !fs.existsSync(c.checkPath)) continue;
+    if (await spawnDetached(c.cmd, c.args)) {
+      void runDrawerScript(false, 4500);
+      return true;
+    }
+  }
+  return false;
+}
+
 /** Ist im eingebauten Browser ein Gemini-Tab offen? (Browser-Tabs haben keinen der bekannten Eingabetypen.) */
 function geminiTabOpen(): boolean {
   return vscode.window.tabGroups.all.flatMap((g) => g.tabs).some((t) => {
@@ -170,8 +223,10 @@ export class GeminiHandoff {
         commands: () => Promise.resolve(vscode.commands.getCommands(true)),
         execute: (command, arg) => Promise.resolve(vscode.commands.executeCommand(command, arg)),
         openExternal: (url) => Promise.resolve(vscode.env.openExternal(vscode.Uri.parse(url))),
+        openApp: launchGeminiApp,
+        focusApp: () => runDrawerScript(true, 0),
       },
-      openIn: () => openInSetting(cfg().get<string>("gemini.openIn", "integrated")),
+      openIn: () => openInSetting(cfg().get<string>("gemini.openIn", "app")),
       geminiTabOpen,
     };
     this.session = new HandoffSession(deps);

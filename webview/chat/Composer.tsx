@@ -3,6 +3,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { AvailableCommand, ChatToHost, ConfigOption, EditorContext, HostToChat, ImageAttachment, Mention, PromptExtras, ProviderId, SavedPrompt } from "../../src/shared/protocol";
 import { CACHE_COLD_COMPACT_TOKENS, cacheWarmth, type CacheWarmth, DEFAULT_COMPACT_HINT_TOKENS, shouldSuggestCompact } from "../../src/shared/cacheHealth";
+import { lookupDefaultConfig, matchConfigOptionValue } from "../../src/shared/defaultConfig";
 import { argChoices, buildSlashItems, filterSlash, parseSlash, slashAt, type SlashGroup, type SlashItem } from "./slash";
 import { formatTokens } from "./exportMarkdown";
 import type { QueuedPrompt } from "./state";
@@ -23,6 +24,7 @@ interface Props {
   compacted?: boolean;
   compactCount?: number;
   ecoSettings?: { compactHintTokens: number; ecoContext: boolean };
+  defaultConfigs?: Record<string, string>;
   queued: number;
   insert: { text: string; mentions?: Mention[]; n: number; replace?: boolean } | null;
   onSend: (prompt: QueuedPrompt) => void;
@@ -32,6 +34,7 @@ interface Props {
   onFork: () => void;
   onStop: () => void;
   onConfig: (configId: string, value: string) => void;
+  onSetDefaultConfig: (configId: string, value: string, category?: string) => void;
   prompts: SavedPrompt[];
   /** Levity-Befehl ausführen; false = nicht erledigt (Text bleibt stehen). */
   onLocal: (name: string, arg: string) => boolean;
@@ -375,6 +378,9 @@ export function Composer(p: Props) {
   const model = opt("model");
   const mode = opt("mode");
   const thought = opt("thought_level");
+  const knownIds = new Set([mode?.id, model?.id, thought?.id].filter(Boolean));
+  const extraOptions = p.configOptions.filter((o) => !knownIds.has(o.id) && o.options.length > 0);
+  const defaultFor = (o: ConfigOption) => matchConfigOptionValue(o, lookupDefaultConfig(o, p.defaultConfigs));
   const ctxPct = p.context && p.context.size ? Math.round((p.context.used / p.context.size) * 100) : undefined;
   const compactHintTokens = p.ecoSettings?.compactHintTokens ?? DEFAULT_COMPACT_HINT_TOKENS;
   const compactCheck = shouldSuggestCompact(p.context, compactHintTokens);
@@ -541,9 +547,12 @@ export function Composer(p: Props) {
         <button className="lv-btn cb-icon" title={t("Mention a file")} onClick={() => insertToken("@")}><Icon name="at" /></button>
         <button className="lv-btn cb-icon" title={t("Commands")} onClick={() => insertToken("/")}><Icon name="slash" /></button>
         <button className={`lv-btn cb-icon ${library ? "on" : ""}`} title={t("Prompt library")} onClick={() => { setLibrary(!library); setLibQuery(""); }}><Icon name="book" /></button>
-        {mode && <Picker option={mode} icon="bolt" open={menu === mode.id} setOpen={(o) => setMenu(o ? mode.id : null)} onPick={p.onConfig} />}
-        {model && <Picker option={model} icon="feather" open={menu === model.id} setOpen={(o) => setMenu(o ? model.id : null)} onPick={p.onConfig} accent />}
-        {thought && <Picker option={thought} icon="brain" open={menu === thought.id} setOpen={(o) => setMenu(o ? thought.id : null)} onPick={p.onConfig} />}
+        {mode && <Picker option={mode} icon="bolt" open={menu === mode.id} setOpen={(o) => setMenu(o ? mode.id : null)} onPick={p.onConfig} defaultValue={defaultFor(mode)} onSetDefault={p.onSetDefaultConfig} />}
+        {model && <Picker option={model} icon="feather" open={menu === model.id} setOpen={(o) => setMenu(o ? model.id : null)} onPick={p.onConfig} defaultValue={defaultFor(model)} onSetDefault={p.onSetDefaultConfig} accent />}
+        {thought && <Picker option={thought} icon="brain" open={menu === thought.id} setOpen={(o) => setMenu(o ? thought.id : null)} onPick={p.onConfig} defaultValue={defaultFor(thought)} onSetDefault={p.onSetDefaultConfig} />}
+        {extraOptions.map((o) => (
+          <Picker key={o.id} option={o} icon="gear" open={menu === o.id} setOpen={(isOpen) => setMenu(isOpen ? o.id : null)} onPick={p.onConfig} defaultValue={defaultFor(o)} onSetDefault={p.onSetDefaultConfig} />
+        ))}
         <button className="lv-btn cb-icon" title={t("Branch session: open a copy of this conversation in a new tab")}
           onClick={p.onFork} disabled={p.busy || p.disabled}><Icon name="branch" /></button>
         <span className="cb-spacer" />
@@ -651,9 +660,12 @@ function PromptLibrary({ list, query, setQuery, canSave, onClose, onInsert, onSa
   );
 }
 
-function Picker({ option, icon, open, setOpen, onPick, accent }: {
+function Picker({ option, icon, open, setOpen, onPick, defaultValue, onSetDefault, accent }: {
   option: ConfigOption; icon: string; open: boolean; setOpen: (o: boolean) => void;
-  onPick: (id: string, v: string) => void; accent?: boolean;
+  onPick: (id: string, v: string) => void;
+  defaultValue?: string;
+  onSetDefault: (id: string, value: string, category?: string) => void;
+  accent?: boolean;
 }) {
   const current = option.options.find((o) => o.value === option.currentValue);
   const ref = useRef<HTMLDivElement>(null);
@@ -688,21 +700,47 @@ function Picker({ option, icon, open, setOpen, onPick, accent }: {
         <Icon name={icon} size={12} /> {current?.name ?? option.currentValue}
       </button>
       {open && (
-        <ul className="popover" role="listbox" aria-label={option.name} id={listId}>
-          <li className="popover-title">{option.name}</li>
-          {option.options.map((o, i) => (
-            <li key={o.value} id={`${listId}-${i}`} role="option" aria-selected={o.value === option.currentValue}
-              className={`${o.value === option.currentValue ? "on" : ""} ${i === hi ? "hi" : ""}`}
-              onMouseEnter={() => setHi(i)}
-              onMouseDown={(e) => { e.preventDefault(); pick(o.value); }}>
-              <span className="popover-check">{o.value === option.currentValue && <Icon name="check" size={12} />}</span>
-              <span className="popover-label">
-                <span>{o.name}</span>
-                {o.description && <span className="popover-desc">{o.description}</span>}
-              </span>
-            </li>
-          ))}
-        </ul>
+        <div className="popover picker-pop">
+          <ul className="picker-list" role="listbox" aria-label={option.name} id={listId}>
+            <li className="popover-title" role="presentation">{option.name}</li>
+            {option.options.map((o, i) => {
+              const isCurrent = o.value === option.currentValue;
+              const isDefault = o.value === defaultValue;
+              return (
+                <li key={o.value} id={`${listId}-${i}`} role="option" aria-selected={isCurrent}
+                  className={`${isCurrent ? "on" : ""} ${isDefault ? "is-default" : ""} ${i === hi ? "hi" : ""}`}
+                  onMouseEnter={() => setHi(i)}
+                  onMouseDown={(e) => {
+                    if ((e.target as HTMLElement).closest(".popover-default")) return;
+                    e.preventDefault();
+                    pick(o.value);
+                  }}>
+                  <span className="popover-check">{isCurrent && <Icon name="check" size={12} />}</span>
+                  <span className="popover-label">
+                    <span>{o.name}</span>
+                    {o.description && <span className="popover-desc">{o.description}</span>}
+                  </span>
+                  <button
+                    type="button"
+                    className={`lv-btn cb-icon popover-default ${isDefault ? "on" : ""}`}
+                    aria-pressed={isDefault}
+                    aria-label={isDefault ? t("Default for new chats (click to remove)") : t("Set as default for new chats")}
+                    title={isDefault ? t("Default for new chats (click to remove)") : t("Set as default for new chats")}
+                    onMouseDown={(e) => { e.preventDefault(); e.stopPropagation(); }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSetDefault(option.id, isDefault ? "" : o.value, option.category);
+                    }}>
+                    <Icon name="star" size={12} />
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+          <div className="popover-foot">
+            <Icon name="star" size={10} /> <span>{t("Default for new chats")}</span>
+          </div>
+        </div>
       )}
     </div>
   );

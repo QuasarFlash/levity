@@ -32,6 +32,9 @@ const SUPPORT_DISMISSED_KEY = "levity.supportDismissed";
 const SUBAGENT_RUNS_KEY = "levity.subagentRunsCount";
 const SPLASH_SHOWN_KEY = "levity.splashShown";
 const PINNED_KEY = "levity.pinnedSessions";
+const DEFAULT_CONFIGS_KEY = "levity.defaultConfigs";
+const DEFAULT_MODE_ENUM = new Set(["default", "accept-edits", "auto", "plan"]);
+const DEFAULT_THINKING_ENUM = new Set(["", "low", "medium", "high"]);
 const NOTIFY_AFTER_MS = 15_000;
 import { pathKey } from "../util/paths";
 import { checkModelQuota } from "../shared/quota";
@@ -45,6 +48,7 @@ import { QuotaFallback, type FallbackHint } from "../features/quotaFallback";
 import { AnalyticsStore } from "../features/analyticsStore";
 import { estimateReserveUsd, localDateKey, sessionAnalyticsMeta, type AnalyticsEvent } from "../shared/analytics";
 import { computeTurnCache, DEFAULT_COMPACT_HINT_TOKENS, isCompactCommand } from "../shared/cacheHealth";
+import { defaultConfigKey, lookupDefaultConfig, matchConfigOptionValue, orderConfigKeysForDefaults } from "../shared/defaultConfig";
 import { dailyWeeklyQuotaUsedPct, normalizeBudgetAction, normalizeWatchdogAction, normalizeWatchdogSensitivity, shouldAutoStopBudget, shouldAutoStopWatchdog, watchdogThresholds } from "../shared/firewall";
 import { CONTINUE_PROMPT, fallbackSetting, type FallbackSetting } from "../shared/fallback";
 
@@ -334,6 +338,13 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
       }
       if (e.affectsConfiguration("levity.compactHintTokens") || e.affectsConfiguration("levity.ecoContext")) {
         this.pushEcoSettingsAll();
+      }
+      if (
+        e.affectsConfiguration("levity.defaultModel")
+        || e.affectsConfiguration("levity.defaultMode")
+        || e.affectsConfiguration("levity.defaultThinking")
+      ) {
+        this.pushDefaultConfigsAll();
       }
       if (!e.affectsConfiguration("levity.accent")) return;
       const theme = { type: "theme" as const, ...this.accent() };
@@ -1074,10 +1085,12 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
       try {
         const conn = await this.claudeService.connection();
         const res = await conn.request<any>("session/new", { cwd: this.workspaceCwd ?? process.cwd(), mcpServers: [] }, 60_000);
-        const configOptions: ConfigOption[] = res?.configOptions ?? [];
+        let configOptions: ConfigOption[] = res?.configOptions ?? [];
+        configOptions = await this.applyDefaults(conn, res.sessionId, configOptions, "claude");
         if (panel.isClosed) return panel;
         this.bySession.set(res.sessionId, panel);
         panel.attachSession(res.sessionId, configOptions);
+        panel.post({ type: "defaultConfigs", defaults: this.defaultConfigs("claude") });
         const usage = this.claudeService.currentUsage;
         if (usage) panel.post({ type: "quota", groups: usage });
         this.changed.fire();
@@ -1093,7 +1106,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
       const res = await conn.request<any>("session/new", { cwd: this.workspaceCwd ?? process.cwd(), mcpServers: [] }, 60_000);
       this.setupAuth.learnTier(res);
       let configOptions: ConfigOption[] = res?.configOptions ?? [];
-      configOptions = await this.applyDefaults(conn, res.sessionId, configOptions);
+      configOptions = await this.applyDefaults(conn, res.sessionId, configOptions, "agy");
       const wished = configOptions;
       const auto = await this.avoidEmptyModel(conn, res.sessionId, configOptions);
       if (auto) configOptions = auto.configOptions;
@@ -1101,6 +1114,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
       this.bySession.set(res.sessionId, panel);
       this.reserveCoord.recordMainOpened(res.sessionId);
       panel.attachSession(res.sessionId, configOptions);
+      panel.post({ type: "defaultConfigs", defaults: this.defaultConfigs("agy") });
       // Automatisch gewechselt: das ursprüngliche Modell bleibt der Wunsch (Rückkehr, sobald Kontingent da ist)
       this.fallback.remember(panel, this.fallbackMode() === "off" ? configOptions : wished);
       this.pushFallback(panel);
@@ -1129,23 +1143,24 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
     }
   }
 
-  private async applyDefaults(conn: AcpConnection, sessionId: string, opts: ConfigOption[]): Promise<ConfigOption[]> {
-    const cfg = vscode.workspace.getConfiguration("levity");
-    const wanted: [string, string | undefined][] = [
-      ["model", cfg.get<string>("defaultModel") || undefined],
-      ["mode", cfg.get<string>("defaultMode") || undefined],
-      ["thought_level", cfg.get<string>("defaultThinking") || undefined],
-    ];
-    for (const [id, wish] of wanted) {
-      const opt = opts.find((o) => o.id === id || o.category === id);
-      // Wert oder Anzeigename (z. B. "low" / "Low") – agy kennt je nach Modell andere Stufen
-      const value = wish && opt?.options.find((o) => o.value === wish || o.value.toLowerCase() === wish.toLowerCase() || o.name.toLowerCase() === wish.toLowerCase())?.value;
-      if (!value || !opt || opt.currentValue === value) continue;
+  private async applyDefaults(conn: AcpConnection, sessionId: string, opts: ConfigOption[], provider: ProviderId): Promise<ConfigOption[]> {
+    const defaults = this.defaultConfigs(provider);
+    if (!Object.keys(defaults).length) return opts;
+    // Apply model first, then mode, then thought_level — re-reading the latest opts after each call
+    // so changing model cannot silently wipe dependent defaults like thinking effort.
+    const keys = orderConfigKeysForDefaults(opts);
+    for (const key of keys) {
+      const opt = opts.find((o) => defaultConfigKey(o) === key);
+      if (!opt) continue;
+      const wish = lookupDefaultConfig(opt, defaults);
+      const value = matchConfigOptionValue(opt, wish);
+      if (!value || opt.currentValue === value) continue;
       try {
         const r = await conn.request<any>("session/set_config_option", { sessionId, configId: opt.id, value }, 30_000);
-        if (r?.configOptions) opts = r.configOptions;
+        if (Array.isArray(r?.configOptions)) opts = r.configOptions;
+        this.output.debug(`[defaults] ${provider} ${opt.id}=${value}`);
       } catch (e) {
-        this.output.warn(`could not set ${id}=${value}: ${errorText(e)}`);
+        this.output.warn(`could not set ${opt.id}=${value}: ${errorText(e)}`);
       }
     }
     return opts;
@@ -1168,6 +1183,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
           return;
         }
         panel.attachSession(sessionId, res?.configOptions ?? []);
+        panel.post({ type: "defaultConfigs", defaults: this.defaultConfigs("claude") });
         const usage = this.claudeService.currentUsage;
         if (usage) panel.post({ type: "quota", groups: usage });
         panel.post({ type: "replayDone" });
@@ -1190,6 +1206,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
         return;
       }
       panel.attachSession(sessionId, res?.configOptions ?? []);
+      panel.post({ type: "defaultConfigs", defaults: this.defaultConfigs("agy") });
       this.reserveCoord.recordMainOpened(sessionId);
       this.fallback.remember(panel, panel.configOptions);
       this.pushFallback(panel);
@@ -1658,6 +1675,84 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
     for (const p of this.panels) {
       if (!p.isClosed) p.post({ type: "ecoSettings", ...eco });
     }
+  }
+
+  private storedDefaultConfigs(): Partial<Record<ProviderId, Record<string, string>>> {
+    return this.context.globalState.get<Partial<Record<ProviderId, Record<string, string>>>>(DEFAULT_CONFIGS_KEY, {});
+  }
+
+  defaultConfigs(provider: ProviderId): Record<string, string> {
+    const out: Record<string, string> = {};
+    if (provider === "agy") {
+      const cfg = vscode.workspace.getConfiguration("levity");
+      const model = cfg.get<string>("defaultModel");
+      const mode = cfg.get<string>("defaultMode");
+      const thinking = cfg.get<string>("defaultThinking");
+      if (model) out.model = model;
+      if (mode) out.mode = mode;
+      if (thinking) out.thought_level = thinking;
+    }
+    const extra = this.storedDefaultConfigs()[provider];
+    if (extra) {
+      for (const [k, v] of Object.entries(extra)) {
+        if (typeof v === "string" && v) out[k] = v;
+      }
+    }
+    return out;
+  }
+
+  private pushDefaultConfigsAll(): void {
+    for (const p of this.panels) {
+      if (!p.isClosed) p.post({ type: "defaultConfigs", defaults: this.defaultConfigs(p.provider) });
+    }
+  }
+
+  async setDefaultConfig(panel: ChatPanel, configId: string, value: string, category?: string): Promise<void> {
+    const key = defaultConfigKey({ id: configId, category });
+    const clean = value.trim();
+    const allStored = { ...this.storedDefaultConfigs() };
+    const provStored = { ...(allStored[panel.provider] ?? {}) };
+    const clearStored = () => { delete provStored[key]; delete provStored[configId]; };
+
+    if (panel.provider === "agy") {
+      const cfg = vscode.workspace.getConfiguration("levity");
+      const updateSetting = async (settingKey: string, next: string | undefined) => {
+        try {
+          await cfg.update(settingKey, next, vscode.ConfigurationTarget.Global);
+          clearStored();
+        } catch (e) {
+          this.output.warn(`[defaults] could not update levity.${settingKey}=${String(next)}: ${errorText(e)}`);
+          if (clean) provStored[key] = clean;
+          else clearStored();
+        }
+      };
+      if (key === "model") {
+        await updateSetting("defaultModel", clean || undefined);
+      } else if (key === "mode") {
+        if (!clean || DEFAULT_MODE_ENUM.has(clean)) {
+          await updateSetting("defaultMode", clean || undefined);
+        } else {
+          provStored[key] = clean;
+        }
+      } else if (key === "thought_level") {
+        if (!clean || DEFAULT_THINKING_ENUM.has(clean)) {
+          await updateSetting("defaultThinking", clean || undefined);
+        } else {
+          provStored[key] = clean;
+        }
+      } else {
+        if (clean) provStored[key] = clean;
+        else clearStored();
+      }
+    } else {
+      if (clean) provStored[key] = clean;
+      else clearStored();
+    }
+
+    if (Object.keys(provStored).length) allStored[panel.provider] = provStored;
+    else delete allStored[panel.provider];
+    await this.context.globalState.update(DEFAULT_CONFIGS_KEY, allStored);
+    this.pushDefaultConfigsAll();
   }
 
   private pushDailyGuardAll(): void {

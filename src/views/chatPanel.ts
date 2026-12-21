@@ -82,6 +82,8 @@ export interface ChatPanelHost {
   recordHandoffAnswered(): void;
   dailyGuardState(): { usedPct: number; limitPct: number };
   ecoSettings(): { compactHintTokens: number; ecoContext: boolean };
+  defaultConfigs(provider: ProviderId): Record<string, string>;
+  setDefaultConfig(panel: ChatPanel, configId: string, value: string, category?: string): Promise<void>;
 }
 
 type PermissionResult = { outcome: { outcome: "selected"; optionId: string } | { outcome: "cancelled" } };
@@ -437,6 +439,7 @@ export class ChatPanel {
         this.post({ type: "theme", ...this.host.accent() });
         this.post({ type: "dailyGuard", ...this.host.dailyGuardState() });
         this.post({ type: "ecoSettings", ...this.host.ecoSettings() });
+        this.post({ type: "defaultConfigs", defaults: this.host.defaultConfigs(this.provider) });
         break;
       case "exportMarkdown":
         await this.saveMarkdown(m.markdown);
@@ -513,6 +516,11 @@ export class ChatPanel {
         break;
       case "setConfig":
         await this.host.setConfig(this, m.configId, m.value);
+        break;
+      case "setDefaultConfig":
+        if (typeof m.configId === "string" && typeof m.value === "string") {
+          await this.host.setDefaultConfig(this, m.configId, m.value, typeof m.category === "string" ? m.category : undefined);
+        }
         break;
       case "openLink":
         await this.openLink(m.href, { basePath: m.basePath, forceEditor: m.forceEditor });

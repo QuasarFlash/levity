@@ -974,5 +974,11 @@
   "Back": "返回",
   "Open in editor": "在编辑器中打开",
   "Open raw Markdown in editor": "在编辑器中打开 Markdown 源码",
-  "Subagent views are not available with agy {0}.": "agy {0} 不支持子代理视图。"
+  "Subagent views are not available with agy {0}.": "agy {0} 不支持子代理视图。",
+  "Default for new chats": "新对话的默认设置",
+  "Set as default for new chats": "设为新对话的默认值",
+  "Default for new chats (click to remove)": "新对话的默认值（点击取消）",
+  "In the Gemini (Web) app window, paste with {0} and send.": "在 Gemini (Web) 应用窗口中按 {0} 粘贴并发送。",
+  "Open Gemini (Web) in a normal browser tab": "在常规浏览器标签页中打开 Gemini (Web)",
+  "Gemini (Web) brought to front — paste with {0} and send.": "已将 Gemini (Web) 切到前台——按 {0} 粘贴并发送。"
 }

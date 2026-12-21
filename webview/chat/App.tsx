@@ -839,6 +839,7 @@ export function App() {
           compacted={state.compacted}
           compactCount={state.compactCount}
           ecoSettings={state.ecoSettings}
+          defaultConfigs={state.defaultConfigs}
           queued={state.queue.length}
           insert={insert}
           onSend={onSend}
@@ -850,6 +851,10 @@ export function App() {
           onFork={() => send({ type: "forkSession" })}
           onStop={() => send({ type: "cancel" })}
           onConfig={(configId, value) => send({ type: "setConfig", configId, value })}
+          onSetDefaultConfig={(configId, value, category) => {
+            dispatch({ type: "optimisticDefaultConfig", configId, value, category });
+            send({ type: "setDefaultConfig", configId, value, category });
+          }}
           prompts={state.prompts}
           onLocal={runLocal}
           onSavePrompt={(text) => send({ type: "savePrompt", text })}

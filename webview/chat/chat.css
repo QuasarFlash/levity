@@ -253,8 +253,38 @@ body { background: var(--lv-bg); overflow: hidden; }
 .popover li.hi { background: var(--vscode-list-activeSelectionBackground, var(--vscode-list-hoverBackground)); color: var(--vscode-list-activeSelectionForeground, inherit); outline: 1px solid var(--vscode-focusBorder, transparent); outline-offset: -1px; }
 .popover li.popover-title { cursor: default; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--lv-muted); background: none; }
 .popover-check { width: 14px; flex: none; padding-top: 2px; }
-.popover-label { display: flex; flex-direction: column; }
+.popover-label { display: flex; flex-direction: column; flex: 1; min-width: 0; }
 .popover-desc { font-size: 11.5px; color: var(--lv-muted); }
+.popover.picker-pop { display: flex; flex-direction: column; padding: 0; overflow: hidden; min-width: 240px; }
+.picker-list { list-style: none; margin: 0; padding: 4px; max-height: 290px; overflow-y: auto; }
+.popover-default {
+  flex: none;
+  margin-left: 6px;
+  padding: 2px 3px;
+  border-radius: 4px;
+  color: var(--lv-muted);
+  opacity: 0;
+  transition: opacity .1s ease, color .1s ease;
+}
+.popover li:hover .popover-default,
+.popover li.hi .popover-default,
+.popover li:focus-within .popover-default,
+.popover-default:focus-visible { opacity: .65; }
+.popover-default:hover { opacity: 1 !important; color: var(--lv-fg); }
+.popover-default.on { opacity: 1; color: var(--lv-brand); }
+.popover-default.on svg { fill: currentColor; }
+.popover-foot {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-top: 1px solid var(--lv-border);
+  font-size: 10.5px;
+  color: var(--lv-muted);
+  background: var(--lv-subtle);
+  flex: none;
+}
+.popover-foot svg { color: var(--lv-brand); fill: currentColor; flex: none; }
 .popover.slash { left: 8px; right: 8px; bottom: calc(100% + 6px); }
 .slash-name { font-family: var(--lv-mono); font-weight: 600; flex: none; }
 .popover.files li { align-items: center; }
