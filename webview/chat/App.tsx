@@ -148,10 +148,12 @@ export function App() {
     dailyOverrideDate !== localDateKey();
 
   function dispatchOrHold(p: QueuedPrompt) {
-    if (dailyExceeded()) { setDailyHold(p); return; }
-    // Limit-Warnung: Kontingent des gewählten Modells leer? Erst fragen – außer Levity weicht selbst aus.
-    const check = state.autoFallback ? undefined : checkModelQuota(modelOption, state.quota);
-    if (check) { setQuotaHold({ prompt: p, check }); return; }
+    if (state.provider !== "claude") {
+      if (dailyExceeded()) { setDailyHold(p); return; }
+      // Limit-Warnung: Kontingent des gewählten Modells leer? Erst fragen – außer Levity weicht selbst aus.
+      const check = state.autoFallback ? undefined : checkModelQuota(modelOption, state.quota);
+      if (check) { setQuotaHold({ prompt: p, check }); return; }
+    }
     dispatchPrompt(p);
   }
 
@@ -628,7 +630,7 @@ export function App() {
             <span>{t("The last answer ended with an error.")}</span>
             <span className="cb-spacer" />
             <button type="button" className="lv-btn secondary" onClick={() => send({ type: "reconnect" })}>
-              <Icon name="refresh" size={11} /> {t("Reconnect agy")}
+              <Icon name="refresh" size={11} /> {state.provider === "claude" ? t("Reconnect Claude") : t("Reconnect agy")}
             </button>
             {lastUserText() && (
               <button type="button" className="lv-btn primary" onClick={() => onSend({ text: lastUserText()! })}>
@@ -669,6 +671,12 @@ export function App() {
           onContinue={() => sendGoalPrompt(t("Continue working on the goal."))}
           onEnd={() => sendGoalPrompt(t("Cancel the goal. Stop working on it."))} />}
         {state.quotaWait && <QuotaWaitBar wait={state.quotaWait} />}
+        {state.provider === "claude" && (
+          <div className="provider-bar claude" title={t("Connected directly via local Claude ACP (uses your Claude login or API key, zero Antigravity quota).")}>
+            <Icon name="bot" size={12} />
+            <span><strong>Claude</strong> <span className="lv-muted">· {t("local ACP · 0 agy quota")}</span></span>
+          </div>
+        )}
         {state.inReserve && (
           <div className="reserve-bar" title={t("Your plan's quota is used up. This chat runs on your own Gemini API key and switches back by itself as soon as your plan has quota again.")}>
             <Icon name="bolt" size={12} />
@@ -698,6 +706,13 @@ export function App() {
                 </button>
               )}
               <button className="lv-btn secondary" onClick={() => releaseQuotaHold("wait")}><Icon name="clock" size={11} /> {t("Run when quota is back")}</button>
+              <button className="lv-btn secondary" onClick={() => {
+                const pending = quotaHold.prompt.text;
+                setQuotaHold(null);
+                send({ type: "continueInClaude", pendingPrompt: pending, recentContext: extractRecentChatContext(itemsRef.current) || undefined });
+              }}>
+                <Icon name="bot" size={11} /> {t("Continue in Claude")}
+              </button>
               {state.reserve === "none" && (
                 <button className="lv-btn" title={t("Continue with your own Gemini API key when every quota of your plan is used up")}
                   onClick={() => send({ type: "runCommand", command: "levity.setupGeminiReserve" })}>
@@ -711,6 +726,7 @@ export function App() {
         )}
         <Composer
           sessionId={state.sessionId}
+          provider={state.provider}
           busy={state.busy}
           disabled={!state.sessionId}
           configOptions={state.configOptions}

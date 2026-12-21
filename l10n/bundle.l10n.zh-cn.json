@@ -326,5 +326,14 @@
   "Your current prepaid balance in AI Studio (Billing), in US dollars. Levity can't read it itself – Google offers no way to do that with an API key. 0 removes the balance.": "你在 AI Studio（结算）中的当前预付余额（美元）。Levity 无法自行读取——Google 未提供通过 API 密钥查询余额的接口。输入 0 可移除余额。",
   "Enter an amount such as 10 or 12.50.": "请输入金额，例如 10 或 12.50。",
   "Enter balance": "输入余额",
-  "Google reports that the prepaid balance of your Gemini API key is used up. Levity pauses the reserve until you enter a new balance.": "Google 提示你的 Gemini API 密钥预付余额已用完。在你输入新余额之前，Levity 将暂停使用备用额度。"
+  "Google reports that the prepaid balance of your Gemini API key is used up. Levity pauses the reserve until you enter a new balance.": "Google 提示你的 Gemini API 密钥预付余额已用完。在你输入新余额之前，Levity 将暂停使用备用额度。",
+  "Claude ACP is not ready yet.": "Claude ACP 尚未就绪。",
+  "Claude ACP adapter installed.": "已安装 Claude ACP 适配器。",
+  "Installation failed.": "安装失败。",
+  "Could not install Claude ACP adapter: {0}": "无法安装 Claude ACP 适配器：{0}",
+  "Reconnected to Claude.": "已重新连接到 Claude。",
+  "Delete the Claude session \"{0}\"? This cannot be undone.": "确定要删除 Claude 会话“{0}”吗？此操作无法撤销。",
+  "New Claude session": "新建 Claude 会话",
+  "This backend cannot branch sessions.": "此后端不支持分叉会话。",
+  "Claude has finished in \"{0}\".": "Claude 已在“{0}”中完成。"
 }

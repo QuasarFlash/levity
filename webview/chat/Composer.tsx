@@ -1,7 +1,7 @@
 // Eingabefeld unten: mehrzeilig, Slash-Befehle, @-Dateien, Modell/Modus/Denkstufe, Senden/Stopp, Einreihen,
 // Kontext-Leiste (aktive Datei, Auswahl, Probleme), Bilder per Einfügen/Ziehen, Verzweigen.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { AvailableCommand, ChatToHost, ConfigOption, EditorContext, HostToChat, ImageAttachment, Mention, PromptExtras, SavedPrompt } from "../../src/shared/protocol";
+import type { AvailableCommand, ChatToHost, ConfigOption, EditorContext, HostToChat, ImageAttachment, Mention, PromptExtras, ProviderId, SavedPrompt } from "../../src/shared/protocol";
 import { CACHE_COLD_COMPACT_TOKENS, cacheWarmth, type CacheWarmth, DEFAULT_COMPACT_HINT_TOKENS, shouldSuggestCompact } from "../../src/shared/cacheHealth";
 import { argChoices, buildSlashItems, filterSlash, parseSlash, slashAt, type SlashGroup, type SlashItem } from "./slash";
 import { formatTokens } from "./exportMarkdown";
@@ -12,6 +12,7 @@ import { onHostMessage, post } from "../shared/vscode";
 
 interface Props {
   sessionId: string | null;
+  provider?: ProviderId;
   busy: boolean;
   disabled: boolean;
   configOptions: ConfigOption[];
@@ -403,7 +404,7 @@ export function Composer(p: Props) {
           <button type="button" className="lv-btn secondary" disabled={p.disabled} onClick={() => p.onSend({ text: "/compact", attachments: [] })}>
             {t("Compact (/compact)")}
           </button>
-          <button type="button" className="lv-btn" onClick={() => post<ChatToHost>({ type: "runCommand", command: "levity.newSession" })}>
+          <button type="button" className="lv-btn" onClick={() => post<ChatToHost>({ type: "runCommand", command: p.provider === "claude" ? "levity.newClaudeSession" : "levity.newSession" })}>
             {t("New session")}
           </button>
           <button type="button" className="lv-btn cb-icon" title={t("Close")} aria-label={t("Close")} onClick={() => setCompactDismissedAt(p.context!.used)}>
@@ -508,14 +509,14 @@ export function Composer(p: Props) {
         ref={ta}
         rows={1}
         value={text}
-        placeholder={p.busy ? t("Queue another message…") : t("Ask agy anything…")}
+        placeholder={p.busy ? t("Queue another message…") : p.provider === "claude" ? t("Ask Claude anything…") : t("Ask agy anything…")}
         onChange={(e) => { setText(e.target.value); setCaret(e.target.selectionStart); setIdx(0); setDismissed(null); }}
         onSelect={(e) => setCaret((e.target as HTMLTextAreaElement).selectionStart)}
         onKeyDown={onKeyDown}
         onPaste={onPaste}
         onBlur={() => { setDismissed(mentionKey); setSlashDismissed(slashKey); }}
         disabled={p.disabled}
-        aria-label={t("Ask agy anything…")}
+        aria-label={p.provider === "claude" ? t("Ask Claude anything…") : t("Ask agy anything…")}
       />
       {mentions.some((m) => text.includes(`@${m.rel}`)) && (
         <div className="mention-chips">

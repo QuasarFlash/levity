@@ -86,5 +86,11 @@
   "cfg.answerBudgetAction.warn": "Nur warnen, ohne den Zug automatisch zu stoppen.",
   "cfg.dailyQuotaLimit": "Optionales tägliches Selbstlimit in Prozent eines Wochenkontingents (`0` = aus). Ist es erreicht, hält Levity vor dem Senden neuer Eingaben kurz an, damit Sie bewusst fortfahren oder an Gemini übergeben können.",
   "cfg.compactHintTokens": "Empfiehlt `/compact` oder eine neue Sitzung, sobald der Chat-Kontext diese Token-Zahl erreicht (`0` = nur Prozent-Schwelle). Hilft, Prompt-Cache und Kontingentverbrauch bei 1M-Kontextfenstern niedrig zu halten.",
-  "cfg.ecoContext": "Vermeidet das doppelte Mitsenden der aktiven Editor-Datei, wenn sie unverändert bereits in derselben Sitzung geteilt wurde. Ein Klick auf den Datei-Chip hängt sie jederzeit manuell wieder an."
+  "cfg.ecoContext": "Vermeidet das doppelte Mitsenden der aktiven Editor-Datei, wenn sie unverändert bereits in derselben Sitzung geteilt wurde. Ein Klick auf den Datei-Chip hängt sie jederzeit manuell wieder an.",
+  "cmd.newClaudeSession": "Neue Claude-Sitzung (ACP)",
+  "cfg.defaultProvider": "Standard-Agenten-Backend für neue Levity-Sitzungen.",
+  "cfg.defaultProvider.agy": "Die Antigravity CLI (`agy`) verwenden.",
+  "cfg.defaultProvider.claude": "Claude direkt über lokales ACP verwenden (`@agentclientprotocol/claude-agent-acp`, nutzt Ihren Claude-Login oder API-Schlüssel, 0 Antigravity-Kontingent).",
+  "cfg.claude.acpPath": "Pfad zum Einstiegsskript von `@agentclientprotocol/claude-agent-acp` (`dist/index.js`). Leer lassen für automatische Erkennung.",
+  "cfg.claude.executablePath": "Pfad zur nativen Claude-Code-Programmdatei (`claude` / `claude.exe`). Leer lassen für automatische Erkennung (lehnt `.cmd`/`.bat`-Wrapper unter Windows ab)."
 }

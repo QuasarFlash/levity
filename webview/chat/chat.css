@@ -761,3 +761,12 @@ button.sub-head:focus-visible { outline: 2px solid var(--lv-accent); outline-off
 
 .ctx-chip.eco-shared { opacity: .68; border-style: dashed; }
 .ctx-eco-tag { font-size: 9.5px; opacity: .85; margin-left: 2px; }
+
+.provider-bar.claude {
+  display: flex; align-items: center; gap: 6px;
+  padding: 5px 10px; border-radius: 7px; font-size: 11.5px;
+  border: 1px solid color-mix(in srgb, #d97757 38%, var(--lv-border));
+  background: color-mix(in srgb, #d97757 10%, var(--lv-subtle));
+  color: var(--lv-fg);
+}
+.provider-bar.claude svg { color: #d97757; flex: none; }

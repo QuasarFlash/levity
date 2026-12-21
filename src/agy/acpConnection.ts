@@ -24,7 +24,11 @@ const MAX_BUFFER_CHARS = 16 * 1024 * 1024;
 export interface AcpConnectionOptions {
   /** Argumente vor "acp" (z. B. ein Node-Skript, wenn agyPath = process.execPath; für Tests). */
   prefixArgs?: string[];
-  /** Zusätzliche Umgebungsvariablen nur für diesen Prozess (Gemini-Reserve: eigenes HOME, API-Schlüssel). */
+  /** Vollständige Argumentliste statt `[...prefixArgs, "acp"]` (für generische ACP-Server wie `claude-agent-acp`). */
+  args?: string[];
+  /** Kurzname für Log-Ausgaben (Standard: "acp"). */
+  label?: string;
+  /** Zusätzliche Umgebungsvariablen nur für diesen Prozess (Gemini-Reserve: eigenes HOME, API-Schlüssel; Claude: CLAUDE_CODE_EXECUTABLE). */
   env?: Record<string, string>;
   /** Schritt nach `initialize` (z. B. `authenticate`); erst danach gilt die Verbindung als bereit. */
   afterInit?: (conn: AcpConnection) => Promise<void>;
@@ -76,8 +80,10 @@ export class AcpConnection extends EventEmitter {
   }
 
   private async doStart(clientVersion: string): Promise<AcpInitResult> {
-    this.log(`[acp] spawn ${this.agyPath} acp (cwd=${this.cwd ?? "-"})`);
-    const child = spawn(this.agyPath, [...(this.options.prefixArgs ?? []), "acp"], {
+    const tag = this.options.label ? `acp:${this.options.label}` : "acp";
+    const spawnArgs = this.options.args ?? [...(this.options.prefixArgs ?? []), "acp"];
+    this.log(`[${tag}] spawn ${this.agyPath} ${spawnArgs.join(" ")} (cwd=${this.cwd ?? "-"})`);
+    const child = spawn(this.agyPath, spawnArgs, {
       cwd: this.cwd,
       env: { ...process.env, AGY_CLI_DISABLE_AUTO_UPDATE: process.env.AGY_CLI_DISABLE_AUTO_UPDATE ?? "true", ...this.options.env },
       stdio: ["pipe", "pipe", "pipe"],
@@ -88,22 +94,22 @@ export class AcpConnection extends EventEmitter {
     child.stdout.setEncoding("utf8");
     child.stderr.setEncoding("utf8");
     child.stdin.on("error", (e) => {
-      this.log(`[acp:stdin] error: ${e.message}`);
+      this.log(`[${tag}:stdin] error: ${e.message}`);
     });
     child.stdout.on("data", (d: string) => this.onData(d));
-    child.stderr.on("data", (d: string) => { this.log(`[acp:stderr] ${d.trimEnd()}`); this.emit("stderr", d); });
+    child.stderr.on("data", (d: string) => { this.log(`[${tag}:stderr] ${d.trimEnd()}`); this.emit("stderr", d); });
     child.on("error", (e) => {
-      this.log(`[acp] process error: ${e.message}`);
+      this.log(`[${tag}] process error: ${e.message}`);
       if (this.child === child) {
         this.child = undefined;
         this.initResult = undefined;
         this.starting = undefined;
       }
-      this.rejectAllPending(new AcpError(`agy process error: ${e.message}`));
+      this.rejectAllPending(new AcpError(`${tag} process error: ${e.message}`));
     });
     child.on("exit", (code) => {
-      this.log(`[acp] exited with code ${code}`);
-      this.rejectAllPending(new AcpError(`agy exited (code ${code})`));
+      this.log(`[${tag}] exited with code ${code}`);
+      this.rejectAllPending(new AcpError(`${tag} exited (code ${code})`));
       if (this.child === child) {
         this.child = undefined;
         this.initResult = undefined;

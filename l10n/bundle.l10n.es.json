@@ -326,5 +326,14 @@
   "Your current prepaid balance in AI Studio (Billing), in US dollars. Levity can't read it itself – Google offers no way to do that with an API key. 0 removes the balance.": "Tu saldo prepago actual en AI Studio (Facturación), en dólares estadounidenses. Levity no puede leerlo por sí solo: Google no ofrece forma de hacerlo con una clave de API. 0 elimina el saldo.",
   "Enter an amount such as 10 or 12.50.": "Introduce un importe como 10 o 12.50.",
   "Enter balance": "Introducir saldo",
-  "Google reports that the prepaid balance of your Gemini API key is used up. Levity pauses the reserve until you enter a new balance.": "Google informa que el saldo prepago de tu clave de API de Gemini se ha agotado. Levity pausa la reserva hasta que introduzcas un nuevo saldo."
+  "Google reports that the prepaid balance of your Gemini API key is used up. Levity pauses the reserve until you enter a new balance.": "Google informa que el saldo prepago de tu clave de API de Gemini se ha agotado. Levity pausa la reserva hasta que introduzcas un nuevo saldo.",
+  "Claude ACP is not ready yet.": "Claude ACP aún no está listo.",
+  "Claude ACP adapter installed.": "Adaptador de Claude ACP instalado.",
+  "Installation failed.": "Error de instalación.",
+  "Could not install Claude ACP adapter: {0}": "No se pudo instalar el adaptador de Claude ACP: {0}",
+  "Reconnected to Claude.": "Reconectado con Claude.",
+  "Delete the Claude session \"{0}\"? This cannot be undone.": "¿Eliminar la sesión de Claude «{0}»? Esta acción no se puede deshacer.",
+  "New Claude session": "Nueva sesión de Claude",
+  "This backend cannot branch sessions.": "Este backend no puede bifurcar sesiones.",
+  "Claude has finished in \"{0}\".": "Claude ha terminado en «{0}»."
 }
