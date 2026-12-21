@@ -478,41 +478,7 @@ body { background: var(--lv-bg); overflow: hidden; }
 .sub-card.team { border-color: color-mix(in srgb, var(--lv-brand-2) 55%, transparent); }
 .lv-pill.sub-type.team { display: inline-flex; align-items: center; gap: 3px; background: color-mix(in srgb, var(--lv-brand-2) 22%, transparent); }
 
-/* ---------- Schwarm ---------- */
-.swarm { margin-bottom: 6px; border: 1px solid var(--lv-border, var(--vscode-widget-border)); border-radius: 10px; background: var(--vscode-editorWidget-background); overflow: hidden; }
-.swarm-head { display: flex; align-items: center; gap: 6px; width: 100%; padding: 6px 10px; border: none; background: none; color: inherit; font: inherit; font-size: 12px; cursor: pointer; text-align: left; }
-.swarm-head:hover { background: var(--vscode-list-hoverBackground); }
-.swarm-title { font-weight: 700; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.swarm-meta { color: var(--lv-muted); display: inline-flex; align-items: center; gap: 4px; flex: none; }
-.swarm-body { padding: 0 10px 8px; display: flex; flex-direction: column; gap: 6px; }
-.swarm-goal { font-size: 12px; }
-.swarm-members { display: flex; flex-wrap: wrap; gap: 6px; }
-.swarm-member {
-  display: grid; grid-template-columns: auto auto auto 1fr; align-items: center; column-gap: 5px; row-gap: 1px; max-width: 260px;
-  padding: 4px 8px; border-radius: 7px; cursor: pointer; text-align: left; font: inherit; font-size: 12px; color: inherit;
-  border: 1px solid hsl(var(--member-hue) 50% 50% / .45); background: hsl(var(--member-hue) 50% 50% / .08);
-}
-.swarm-member.on { background: hsl(var(--member-hue) 50% 50% / .25); }
-.swarm-member.stopped { opacity: .55; }
-.swarm-member-name { font-weight: 600; }
-.swarm-member-sub, .swarm-member-task { grid-column: 1 / -1; font-size: 11px; color: var(--lv-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.swarm-threads { display: flex; flex-wrap: wrap; gap: 6px; font-size: 11.5px; }
-.swarm-thread { padding: 1px 7px; border-radius: 9px; background: var(--vscode-badge-background); color: var(--vscode-badge-foreground); }
-.swarm-board { max-height: 220px; overflow-y: auto; display: flex; flex-direction: column; gap: 3px; font-size: 12px; border-top: 1px solid var(--lv-border, var(--vscode-widget-border)); padding-top: 6px; }
-.swarm-post { display: flex; gap: 6px; align-items: baseline; line-height: 1.45; }
-.swarm-post.brief { opacity: .85; }
-.swarm-post.done .swarm-text { color: var(--lv-fg); }
-.swarm-seq { color: var(--lv-muted); font-variant-numeric: tabular-nums; flex: none; font-size: 11px; }
-.swarm-agent { font-weight: 700; flex: none; color: hsl(var(--member-hue) 65% 62%); }
-.swarm-text { flex: 1; min-width: 0; white-space: pre-wrap; word-break: break-word; }
-.swarm-mention { color: var(--lv-brand); font-weight: 600; }
-.swarm-done { background: color-mix(in srgb, #3fb950 22%, transparent); color: #3fb950; }
-.swarm-time { color: var(--lv-muted); font-size: 11px; flex: none; }
-.swarm-empty { font-size: 12px; }
-.swarm-clear { align-self: flex-start; font-size: 11.5px; }
-
-/* ---------- Hinweise: experimentell / nicht verfügbar ---------- */
-.exp-pill { flex: none; font-size: 10px; text-transform: uppercase; letter-spacing: .04em; background: color-mix(in srgb, #d29922 22%, transparent); color: #d29922; }
+/* ---------- Hinweise: nicht verfügbar ---------- */
 .support-note { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; padding: 4px 8px; border-radius: 7px; font-size: 11.5px; color: var(--lv-muted); border: 1px dashed var(--lv-border, var(--vscode-widget-border)); }
 .support-note span { flex: 1; }
 
@@ -602,8 +568,6 @@ button.sub-head:focus-visible { outline: 2px solid var(--lv-accent); outline-off
 }
 .support-banner .lv-icon { color: #e5689b; flex: none; }
 .support-banner span { flex: 1; min-width: 180px; }
-
-.swarm-note { font-size: 11px; padding: 2px 0 4px; }
 
 
 /* ---------- v0.7.0 UX: schwebende Chat-Werkzeuge, Outline, Scroll-Button, Hover-Aktionen, Guided Review ---------- */
@@ -966,3 +930,100 @@ button.sub-head:focus-visible { outline: 2px solid var(--lv-accent); outline-off
   color: var(--lv-fg);
 }
 .provider-bar.claude svg { color: #d97757; flex: none; }
+
+/* ---------- Markdown Lese-Overlay (natives <dialog>) ---------- */
+dialog.md-overlay {
+  padding: 0;
+  margin: auto;
+  width: min(920px, calc(100vw - 36px));
+  height: min(84vh, 820px);
+  max-width: calc(100vw - 24px);
+  max-height: calc(100vh - 24px);
+  border: 1px solid var(--lv-border);
+  border-radius: 12px;
+  background: var(--lv-bg);
+  color: var(--lv-fg);
+  box-shadow: 0 22px 60px rgba(0, 0, 0, .52);
+  overflow: hidden;
+}
+dialog.md-overlay[open] {
+  display: flex;
+  flex-direction: column;
+  animation: lv-fade-in .14s ease-out;
+}
+dialog.md-overlay:modal {
+  overscroll-behavior: contain;
+}
+dialog.md-overlay::backdrop {
+  background: rgba(0, 0, 0, .52);
+  backdrop-filter: blur(4px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+.md-overlay-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--lv-border);
+  background: var(--vscode-editorWidget-background, var(--lv-bg));
+  flex: none;
+}
+.md-overlay-head > .lv-icon { color: var(--lv-brand); flex: none; }
+.md-overlay-title-wrap {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+.md-overlay-title {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.md-overlay-path {
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.md-overlay-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.md-overlay-btn {
+  font-size: 11.5px;
+  padding: 4px 9px;
+}
+.md-overlay-close {
+  padding: 5px;
+  color: var(--lv-muted);
+}
+.md-overlay-close:hover { color: var(--lv-fg); }
+.md-overlay-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 20px 28px 32px;
+}
+.md-overlay-article {
+  max-width: 78ch;
+  margin: 0 auto;
+  line-height: 1.6;
+}
+.md-overlay-article .md h1 { font-size: 1.55em; padding-bottom: 6px; border-bottom: 1px solid var(--lv-border); margin-top: 4px; }
+.md-overlay-article .md h2 { font-size: 1.28em; margin-top: 20px; }
+.md-overlay-article .md h3 { font-size: 1.1em; margin-top: 16px; }
+.md-overlay-article .md p { margin: 9px 0; }
+.md-overlay-article .md li { margin: 4px 0; }
+@media (max-width: 560px) {
+  dialog.md-overlay { width: calc(100vw - 16px); height: calc(100vh - 20px); border-radius: 9px; }
+  .md-overlay-body { padding: 14px 16px 24px; }
+  .md-overlay-btn span { display: none; }
+}

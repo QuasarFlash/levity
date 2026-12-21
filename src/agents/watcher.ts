@@ -1,10 +1,9 @@
 // Beobachtet den Agenten-Baum einer Sitzung (fs.watch + gedrosseltes Fallback-Polling mit Hysterese).
 import fs from "node:fs";
 import path from "node:path";
-import type { AgentNode, AgentSupport, SwarmState } from "../shared/protocol";
+import type { AgentNode, AgentSupport } from "../shared/protocol";
 import { agentSupport, checkLayout } from "./brainCompat";
 import { BrainReader } from "./brain";
-import { readSwarm, swarmKey } from "./swarm";
 import type { AgentDefinitions } from "./definitions";
 
 const FAST_MS = 1000;
@@ -18,8 +17,6 @@ export class AgentWatcher {
   private fsWatcher?: fs.FSWatcher;
   private last = "";
   private nodes: AgentNode[] = [];
-  private swarm: SwarmState | null = null;
-  private lastSwarm = "";
   private readErrors = 0;
   private unknownStreak = 0;
   private idleTicks = 0;
@@ -34,7 +31,6 @@ export class AgentWatcher {
     private readonly onChange: (nodes: AgentNode[]) => void,
     private readonly log: (s: string) => void,
     private readonly decorate: (nodes: AgentNode[]) => void = () => {},
-    private readonly onSwarm: (swarm: SwarmState | null) => void = () => {},
     private readonly agyVersion: () => string | undefined = () => undefined,
     private readonly onSupport: (support: AgentSupport) => void = () => {},
   ) {
@@ -44,7 +40,6 @@ export class AgentWatcher {
 
   get current(): AgentNode[] { return this.nodes; }
   get runningSubagents(): number { return this.nodes.filter((n) => n.parentId && n.state === "running").length; }
-  get currentSwarm(): SwarmState | null { return this.swarm; }
   get currentSupport(): AgentSupport | undefined { return this.support; }
 
   private attachFsWatch(): void {
@@ -113,7 +108,6 @@ export class AgentWatcher {
     this.setSupport(nextSupport);
     if (effectiveLayout.layout === "unknown") {
       if (this.nodes.length) { this.nodes = []; this.last = ""; this.onChange([]); }
-      if (this.swarm) { this.swarm = null; this.lastSwarm = ""; this.onSwarm(null); }
       this.timer = setTimeout(() => this.tick(), SLOW_MS);
       return;
     }
@@ -139,20 +133,7 @@ export class AgentWatcher {
       this.readErrors++;
       this.log(`[agents] ${String(e)}`);
     }
-    try {
-      const swarm = readSwarm(this.reader.root, this.sessionId);
-      const key = swarmKey(swarm);
-      this.swarm = swarm;
-      if (key !== this.lastSwarm) {
-        this.lastSwarm = key;
-        changed = true;
-        this.onSwarm(swarm);
-      }
-    } catch (e) {
-      this.readErrors++;
-      this.log(`[swarm] ${String(e)}`);
-    }
-    const active = busy || this.nodes.some((n) => n.parentId && n.state === "running") || !!this.swarm?.members.some((m) => m.activity === "working");
+    const active = busy || this.nodes.some((n) => n.parentId && n.state === "running");
     if (active || changed) this.idleTicks = 0;
     else this.idleTicks++;
     const nextDelay = active ? FAST_MS : this.idleTicks >= 3 ? IDLE_MS : SLOW_MS;

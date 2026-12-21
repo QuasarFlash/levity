@@ -970,5 +970,9 @@
   "Mirror Levity results & thoughts back to Gemini (Web)": "Reflejar resultados y pensamientos de Levity en Gemini (Web)",
   "Copied to Gemini (Web) vs. answers pasted back into Levity": "Copiado a Gemini (Web) frente a respuestas pegadas en Levity",
   "{0} Gemini (Web) copied · {1} answered": "{0} Gemini (Web) copiados · {1} respondidos",
-  "Question": "Pregunta"
+  "Question": "Pregunta",
+  "Back": "Atrás",
+  "Open in editor": "Abrir en el editor",
+  "Open raw Markdown in editor": "Abrir código Markdown en el editor",
+  "Subagent views are not available with agy {0}.": "Las vistas de subagentes no están disponibles con agy {0}."
 }

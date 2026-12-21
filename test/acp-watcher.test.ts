@@ -75,7 +75,6 @@ test("AgentWatcher: hysteresis avoids flickering on single unknown check & evict
     () => {},
     () => {},
     () => {},
-    () => {},
     () => "1.5.27",
     (s) => supports.push(s),
   );

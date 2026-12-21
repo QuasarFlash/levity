@@ -104,13 +104,6 @@ export function checkLayout(root: string, sessionId: string): { layout: "ok" | "
     if (!parsedAny) return { layout: "ok", transient: true };
   }
 
-  const members = path.join(sys, "swarm", "members.json");
-  if (fs.existsSync(members)) {
-    const r = readJson(members);
-    if (r.ok && (typeof r.value.members !== "object" || r.value.members === null)) {
-      return { layout: "unknown", reason: "swarm/members.json: unexpected format" };
-    }
-  }
   return { layout: "ok" };
 }
 

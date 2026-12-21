@@ -796,7 +796,6 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
       },
       (s) => this.output.debug(s),
       (nodes) => this.decorateRestarts(id, nodes),
-      (swarm) => panel.post({ type: "swarm", swarm }),
       () => this.setupAuth.currentAgy?.version,
       (support) => {
         panel.post({ type: "agentSupport", support });

@@ -4,9 +4,8 @@ import { commandResult, duration, toolSummary } from "./toolSummary";
 import { buildPrSummaryFromChat, extractChatWorkflowDraft, type PrCommandInfo } from "../../src/shared/prSummary";
 import { playChime } from "../shared/sound";
 import { buildSlashItems, resolveArg } from "./slash";
-import { SwarmPanel } from "./SwarmPanel";
 import { currentGoal, goalText, stripGoalMarkers, type GoalInfo } from "../../src/shared/goal";
-import type { ChatToHost, HostToChat, Mention } from "../../src/shared/protocol";
+import type { ChatToHost, HostToChat, MarkdownOverlayDoc, Mention } from "../../src/shared/protocol";
 import { onHostMessage, post } from "../shared/vscode";
 import { formatReset, setLocale, t } from "../shared/i18n";
 import { Icon } from "../shared/Icon";
@@ -20,6 +19,7 @@ import { extractExecutionMirror, extractRecentChatContext } from "../../src/shar
 import { AGE_HELP_URL, eligibilityIssue } from "../../src/shared/eligibility";
 import { checkModelQuota, isQuotaError, resetTime, type QuotaCheck } from "../../src/shared/quota";
 import { Markdown } from "./Markdown";
+import { MarkdownOverlay } from "./MarkdownOverlay";
 import { PermissionCard, PlanBlock, ThoughtBlock, ToolBlock, Working, Bullet, type PermissionBadge } from "./Blocks";
 import { setWorkspaceRoot } from "../shared/paths";
 import { Composer } from "./Composer";
@@ -83,6 +83,7 @@ export function App() {
   const [activePromptId, setActivePromptId] = useState<string | null>(null);
   const [railHover, setRailHover] = useState<{ id: string; index: number; text: string; top: number; left: number } | null>(null);
   const [mapOpen, setMapOpen] = useState(false);
+  const [mdStack, setMdStack] = useState<MarkdownOverlayDoc[]>([]);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const stick = useRef(true);
   const prioritizedRef = useRef(false);
@@ -95,6 +96,13 @@ export function App() {
       if (msg.type === "sendPrompt") setHostSend((cur) => ({ p: { text: msg.text, mentions: msg.mentions }, n: (cur?.n ?? 0) + 1 }));
       if (msg.type === "sound") playChime(msg.kind);
       if (msg.type === "openAgentMapOverlay") setMapOpen(true);
+      if (msg.type === "openMarkdownOverlay") {
+        setMdStack((cur) => {
+          const top = cur[cur.length - 1];
+          if (top && top.path === msg.doc.path) return [...cur.slice(0, -1), msg.doc];
+          return [...cur.slice(-11), msg.doc];
+        });
+      }
       dispatch({ type: "host", msg });
     });
     send({ type: "ready" });
@@ -742,11 +750,10 @@ export function App() {
         {state.agentSupport?.status === "unavailable" && !supportHidden && (
           <div className="support-note" title={unavailableText(state.agentSupport)}>
             <Icon name="warn" size={12} />
-            <span>{t("Subagent and swarm views are not available with agy {0}.").replace("{0}", state.agentSupport.agyVersion ?? "?")}</span>
+            <span>{t("Subagent views are not available with agy {0}.").replace("{0}", state.agentSupport.agyVersion ?? "?")}</span>
             <button className="lv-btn cb-icon" title={t("Hide")} onClick={() => setSupportHidden(true)}><Icon name="x" size={11} /></button>
           </div>
         )}
-        {state.swarm && state.swarm.members.length > 0 && <SwarmPanel swarm={state.swarm} />}
         <AgentsIndicator agents={state.agents} onOpenAgentMap={() => setMapOpen(true)} />
         {goal && <GoalBar goal={goal} since={state.goalSince} busy={state.busy}
           onStop={() => send({ type: "cancel" })}
@@ -872,6 +879,12 @@ export function App() {
           />
         </div>
       )}
+      <MarkdownOverlay
+        doc={mdStack[mdStack.length - 1] ?? null}
+        canGoBack={mdStack.length > 1}
+        onBack={() => setMdStack((cur) => cur.slice(0, -1))}
+        onClose={() => setMdStack([])}
+      />
     </div>
   );
 }

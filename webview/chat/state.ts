@@ -1,5 +1,5 @@
 // Übersetzt den Strom aus ACP-Updates in eine Zeitleiste für die Chat-Ansicht.
-import type { AgentNode, AgentSupport, AvailableCommand, ChangeSet, ConfigOption, EditorContext, HandoffAnswerView, HandoffOpenResult, HandoffPreview, HostToChat, Mention, PermissionOption, PromptExtras, PromptUsage, ProviderId, QuotaWait, SavedPrompt, SessionUpdate, SwarmState, ToolCall, TurnReceipt, UsageGroup, WatchAlert } from "../../src/shared/protocol";
+import type { AgentNode, AgentSupport, AvailableCommand, ChangeSet, ConfigOption, EditorContext, HandoffAnswerView, HandoffOpenResult, HandoffPreview, HostToChat, Mention, PermissionOption, PromptExtras, PromptUsage, ProviderId, QuotaWait, SavedPrompt, SessionUpdate, ToolCall, TurnReceipt, UsageGroup, WatchAlert } from "../../src/shared/protocol";
 import { unpackAgentPayload } from "../../src/shared/agentPayload";
 import { isCompactCommand } from "../../src/shared/cacheHealth";
 
@@ -48,7 +48,6 @@ export interface ChatState {
   reserve?: "none" | "ready" | "paused";
   inReserve?: boolean;
   prompts: SavedPrompt[];
-  swarm: SwarmState | null;
   agentSupport?: AgentSupport;
   goalSince?: number; // Start des aktuellen Ziels (nur in dieser Ansicht bekannt)
   quotaWait?: QuotaWait | null; // Nachricht wartet auf freies Kontingent
@@ -67,7 +66,7 @@ export interface QueuedPrompt { id?: string; text: string; mentions?: Mention[];
 
 export const initialState: ChatState = {
   sessionId: null, title: "", items: [], busy: false, configOptions: [], commands: [],
-  replaying: false, resumed: false, queue: [], agents: [], editorContext: null, prompts: [], swarm: null,
+  replaying: false, resumed: false, queue: [], agents: [], editorContext: null, prompts: [],
 };
 
 let seq = 0;
@@ -212,8 +211,6 @@ function hostReducer(state: ChatState, msg: HostToChat, now: number): ChatState 
       };
     case "agents":
       return { ...state, lastActivityAt: state.busy ? now : state.lastActivityAt, agents: unpackAgentPayload(msg.nodes, msg.definitions) };
-    case "swarm":
-      return { ...state, swarm: msg.swarm };
     case "agentSupport":
       return { ...state, agentSupport: msg.support };
     case "editorContext":
@@ -271,6 +268,7 @@ function hostReducer(state: ChatState, msg: HostToChat, now: number): ChatState 
       };
     case "handoffRequest": // Composer gibt seinen Text an die Übergabe
     case "openAgentMapOverlay": // Agenten-Karte als Overlay in Chat App
+    case "openMarkdownOverlay": // Markdown-Lese-Overlay in Chat App
     case "sendPrompt": // wird in App wie eine Nutzereingabe abgeschickt
     case "insertText":
     case "files":

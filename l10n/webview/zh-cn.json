@@ -970,5 +970,9 @@
   "Mirror Levity results & thoughts back to Gemini (Web)": "将 Levity 的结果与思考过程镜像回 Gemini (Web)",
   "Copied to Gemini (Web) vs. answers pasted back into Levity": "已复制到 Gemini (Web) 与已粘贴回 Levity 的回答对比",
   "{0} Gemini (Web) copied · {1} answered": "{0} 次复制到 Gemini (Web) · {1} 次已导入回答",
-  "Question": "问题"
+  "Question": "问题",
+  "Back": "返回",
+  "Open in editor": "在编辑器中打开",
+  "Open raw Markdown in editor": "在编辑器中打开 Markdown 源码",
+  "Subagent views are not available with agy {0}.": "agy {0} 不支持子代理视图。"
 }

@@ -278,44 +278,6 @@ export interface AgentSupport {
   reason?: string;
 }
 
-// ---------- Schwarm (/swarm), siehe src/agents/swarm.ts ----------
-
-export interface SwarmPost {
-  seq: number;
-  agent: string;
-  text: string;
-  time?: string;
-  kind?: string; // "brief" = Auftrag beim Hinzufügen
-  channel?: string;
-  done: boolean; // enthält "[done]"
-  mentions: string[];
-}
-
-export interface SwarmMember {
-  name: string;
-  role: string; // coordinator | worker
-  conversationId?: string;
-  model?: string;
-  phase?: string;
-  killed: boolean;
-  activity: "working" | "waiting" | "stopped";
-  lastActiveAt?: string;
-  posts: number;
-  done: boolean;
-  task?: string; // aus plan.json
-}
-
-export interface SwarmState {
-  id: string;
-  title?: string;
-  createdAt?: string;
-  members: SwarmMember[];
-  board: SwarmPost[]; // die letzten Beiträge
-  totalPosts: number;
-  goal?: { title: string; line?: string };
-  threads: { id: string; title: string; goal?: string; tasks: string[] }[];
-}
-
 // ---------- Kontext-Leiste, Bilder, Änderungen ----------
 
 /** Was im zuletzt aktiven Editor offen ist (für die Kontext-Chips über dem Eingabefeld). */
@@ -416,6 +378,15 @@ export interface HandoffAnswerView {
 
 // ---------- Chat-Webview ----------
 
+/** Im Chat-Overlay formatiert angezeigte Markdown-Datei (z. B. walkthrough.md). */
+export interface MarkdownOverlayDoc {
+  path: string;
+  title: string;
+  rel: string;
+  content: string;
+  line?: number;
+}
+
 export interface ChatInit {
   sessionId: string | null; // null = Sitzung wird gerade angelegt
   title: string;
@@ -441,7 +412,6 @@ export type HostToChat =
   | { type: "insertText"; text: string; mentions?: Mention[] }
   | { type: "files"; requestId: number; files: Mention[] }
   | { type: "agents"; nodes: AgentNode[]; definitions?: Record<string, AgentDefinition> }
-  | { type: "swarm"; swarm: SwarmState | null }
   | { type: "agentSupport"; support: AgentSupport }
   | { type: "controlPrompt"; text: string } // von Levity selbst an den Hauptagenten gesendet
   | { type: "editorContext"; ctx: EditorContext | null }
@@ -472,6 +442,8 @@ export type HostToChat =
   | { type: "handoffRequest" }
   /** Agenten-Karte als Overlay direkt im Chat öffnen (statt neuem Tab). */
   | { type: "openAgentMapOverlay" }
+  /** Markdown-Datei formatiert als Lese-Overlay im Chat anzeigen (statt neuem Editor-Tab). */
+  | { type: "openMarkdownOverlay"; doc: MarkdownOverlayDoc }
   | ThemeMessage;
 
 /** Gespeicherte Vorlage aus der Prompt-Bibliothek. */
@@ -508,7 +480,7 @@ export type ChatToHost =
   | { type: "cancel" }
   | { type: "permissionResponse"; requestId: number; optionId: string | null }
   | { type: "setConfig"; configId: string; value: string }
-  | { type: "openLink"; href: string }
+  | { type: "openLink"; href: string; basePath?: string; forceEditor?: boolean }
   | { type: "copy"; text: string }
   | { type: "showDiff"; path: string; oldText?: string | null; newText: string; applied?: boolean }
   | { type: "openAgentMap" }

@@ -6,7 +6,7 @@ import type { ChatToHost, ConfigOption, EditorContext, HostToChat, Mention, Perm
 import { commandLogMarkdown, recordCommand, type CommandEntry } from "../shared/commandLog";
 import { isSubagentModel } from "../shared/restart";
 import { webviewHtml } from "./webviewHtml";
-import { baseName, normalizeAgyPath, parseFileLink, pathKey } from "../util/paths";
+import { baseName, isMarkdownPath, normalizeAgyPath, parseFileLink, pathKey } from "../util/paths";
 import { isSafeExternalUrl, isUncPath } from "../util/security";
 import type { DiffContentProvider } from "../editor/diff";
 import { ChangeTracker, canonicalPath, readSnapshot, restoreFile, type RecordedChange } from "../editor/changes";
@@ -515,7 +515,7 @@ export class ChatPanel {
         await this.host.setConfig(this, m.configId, m.value);
         break;
       case "openLink":
-        await this.openLink(m.href);
+        await this.openLink(m.href, { basePath: m.basePath, forceEditor: m.forceEditor });
         break;
       case "openUrl":
         if (isSafeExternalUrl(m.url)) await vscode.env.openExternal(vscode.Uri.parse(m.url));
@@ -530,7 +530,7 @@ export class ChatPanel {
         this.host.openAgentMap(this);
         break;
       case "openDefinition":
-        await this.openLink(m.path);
+        await this.openLink(m.path, { forceEditor: true });
         break;
       case "restartSubagent":
         if (isSubagentModel(m.model)) await this.host.restartSubagent(this, m.agentId, m.model);
@@ -566,9 +566,9 @@ export class ChatPanel {
     this.post({ type: "handoffRequest" });
   }
 
-  openLinkPublic(href: string): Promise<void> { return this.openLink(href); }
+  openLinkPublic(href: string): Promise<void> { return this.openLink(href, { forceEditor: true }); }
 
-  private async openLink(href: string): Promise<void> {
+  private async openLink(href: string, opts?: { basePath?: string; forceEditor?: boolean }): Promise<void> {
     if (typeof href !== "string" || !href.trim()) return;
     // Mindestens 2 Zeichen vor ":", damit Windows-Laufwerksbuchstaben (C:\..., D:/...) nicht als URL-Schema gelten
     if (/^[a-z][a-z0-9+.-]+:/i.test(href) && !/^file:/i.test(href)) {
@@ -587,10 +587,38 @@ export class ChatPanel {
     }
     let resolved = parsedPath;
     if (!nodePath.isAbsolute(resolved) && !/^[A-Za-z]:[\\/]/.test(resolved)) {
+      let found: string | undefined;
+      if (opts?.basePath && !isUncPath(opts.basePath)) {
+        const relToDoc = nodePath.resolve(nodePath.dirname(opts.basePath), resolved);
+        if (fs.existsSync(relToDoc)) found = relToDoc;
+      }
       const folders = vscode.workspace.workspaceFolders ?? [];
-      const found = folders.map((f) => nodePath.resolve(f.uri.fsPath, resolved)).find((p) => fs.existsSync(p));
+      if (!found) found = folders.map((f) => nodePath.resolve(f.uri.fsPath, resolved)).find((p) => fs.existsSync(p));
       if (found) resolved = found;
       else if (folders[0]) resolved = nodePath.resolve(folders[0].uri.fsPath, resolved);
+    }
+    if (isUncPath(resolved)) {
+      void vscode.window.showWarningMessage(tr("Blocked network path: {0}", resolved));
+      return;
+    }
+    // Markdown-Dateien direkt als formatiertes Lese-Overlay im Chat öffnen (kein neuer Editor-Tab mit MD-Quellcode)
+    if (!opts?.forceEditor && isMarkdownPath(resolved)) {
+      try {
+        const stat = await fs.promises.stat(resolved);
+        if (stat.isFile() && stat.size <= 1_500_000) {
+          const content = await fs.promises.readFile(resolved, "utf8");
+          const uri = vscode.Uri.file(resolved);
+          const inWorkspace = !!vscode.workspace.getWorkspaceFolder(uri);
+          const rel = inWorkspace ? vscode.workspace.asRelativePath(uri, false) : resolved;
+          this.post({
+            type: "openMarkdownOverlay",
+            doc: { path: resolved, title: baseName(resolved), rel, content, line },
+          });
+          return;
+        }
+      } catch {
+        // Datei fehlt oder nicht lesbar → normaler Fehlerpfad unten
+      }
     }
     try {
       const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(resolved));

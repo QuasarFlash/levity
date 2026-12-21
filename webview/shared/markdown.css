@@ -14,6 +14,30 @@
   background: var(--vscode-textCodeBlock-background, var(--lv-subtle-2));
 }
 .md blockquote { margin: 6px 0; padding-left: 12px; border-left: 3px solid var(--lv-border); color: var(--lv-muted); }
+.md blockquote.md-alert {
+  padding: 8px 12px;
+  border-radius: 0 6px 6px 0;
+  background: var(--lv-subtle);
+  color: var(--lv-fg);
+}
+.md blockquote.md-alert::before {
+  content: attr(data-alert-label);
+  display: block;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: .04em;
+  margin-bottom: 4px;
+}
+.md blockquote.md-alert-note { border-left-color: var(--lv-brand-2); }
+.md blockquote.md-alert-note::before { color: var(--lv-brand-2); }
+.md blockquote.md-alert-tip { border-left-color: var(--lv-ok); }
+.md blockquote.md-alert-tip::before { color: var(--lv-ok); }
+.md blockquote.md-alert-important { border-left-color: var(--lv-brand); }
+.md blockquote.md-alert-important::before { color: var(--lv-brand); }
+.md blockquote.md-alert-warning { border-left-color: var(--lv-warn); }
+.md blockquote.md-alert-warning::before { color: var(--lv-warn); }
+.md blockquote.md-alert-caution { border-left-color: var(--lv-err); }
+.md blockquote.md-alert-caution::before { color: var(--lv-err); }
 .md table { border-collapse: collapse; margin: 8px 0; display: block; overflow-x: auto; }
 .md th, .md td { border: 1px solid var(--lv-border); padding: 4px 10px; text-align: left; }
 .md th { background: var(--lv-subtle); font-weight: 600; }

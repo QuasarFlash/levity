@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { isMarkdownPath } from "../src/shared/paths";
 import { relPath, relText, setWorkspaceRoot } from "../webview/shared/paths";
 import { commandResult, shortPath, toolSummary } from "../webview/chat/toolSummary";
 
@@ -32,4 +33,14 @@ test("commandResult entfernt agy-Füllzeilen und liefert den Exit-Code", () => {
   assert.deepEqual(commandResult(call("Command exited with code 1.\r\n\r\nCommand output:\r\n\r\nboom", 1)), { exitCode: 1, text: "boom" });
   assert.deepEqual(commandResult(call("plain")), { exitCode: undefined, text: "plain" });
   assert.deepEqual(commandResult(call("Duration: 10s\nCommand exited with code 0.\n\nCommand output:\n\nok")), { exitCode: 0, text: "ok" });
+});
+
+test("isMarkdownPath erkennt Markdown-Dokumente unabhängig von Groß-/Kleinschreibung und Fragment", () => {
+  assert.equal(isMarkdownPath("C:\\Users\\me\\walkthrough.md"), true);
+  assert.equal(isMarkdownPath("file:///C:/Users/me/README.MD#L10-L20"), true);
+  assert.equal(isMarkdownPath("/tmp/notes.markdown?v=1"), true);
+  assert.equal(isMarkdownPath("docs/guide.mdx"), true);
+  assert.equal(isMarkdownPath("src/views/chatPanel.ts"), false);
+  assert.equal(isMarkdownPath("package.json"), false);
+  assert.equal(isMarkdownPath("walkthrough.md.bak"), false);
 });

@@ -45,6 +45,12 @@ export function baseName(p: string): string {
   return s.slice(s.lastIndexOf("/") + 1) || s;
 }
 
+/** Prüft, ob ein Dateipfad auf ein Markdown-Dokument zeigt (für das Lese-Overlay im Chat). */
+export function isMarkdownPath(p: string): boolean {
+  const s = toPosixSlashes(p).replace(/[?#].*$/, "");
+  return /\.(md|markdown|mdx)$/i.test(s);
+}
+
 /** Zerlegt "file:///C:/a.ts#L12" bzw. "...#L12-L20" in Pfad + Zeile. */
 export function parseFileLink(href: string): { path: string; line?: number } {
   const hashIdx = href.indexOf("#");
