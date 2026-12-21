@@ -94,9 +94,35 @@ function gitDiff(root: string, rels: string[]): Promise<string | undefined> {
   const run = (args: string[]) => new Promise<string | undefined>((resolve) => {
     execFile("git", ["-c", "core.quotepath=off", "diff", "--no-color", "--no-ext-diff", "--no-textconv", ...args, "--", ...rels],
       { cwd: root, timeout: 4000, maxBuffer: 4 * 1024 * 1024, windowsHide: true },
-      (err, stdout) => resolve(err ? undefined : stdout.slice(0, MAX_DIFF)));
+      (err, stdout) => {
+        if (err) { resolve(undefined); return; }
+        if (stdout.length <= MAX_DIFF) { resolve(stdout); return; }
+        const cut = stdout.lastIndexOf("\n", MAX_DIFF);
+        resolve(`${stdout.slice(0, cut > MAX_DIFF / 2 ? cut : MAX_DIFF)}\n[… git diff truncated by Levity]`);
+      });
   });
   return run(["HEAD"]).then((d) => d ?? run([]));
+}
+
+/** Aktive Editor-Selektion synchron lesen, um den 200ms-Debounce des Trackers bei Rechtsklick zu umgehen. */
+function liveEditorContext(fallback: EditorContext | null): EditorContext | null {
+  const ed = vscode.window.activeTextEditor;
+  if (!ed || ed.document.uri.scheme !== "file") return fallback;
+  const fsPath = ed.document.uri.fsPath;
+  const sel = ed.selection;
+  const hasSel = !sel.isEmpty;
+  const liveSel = hasSel ? { startLine: sel.start.line + 1, endLine: sel.end.line + 1, text: ed.document.getText(sel) } : undefined;
+  if (fallback && pathKey(fallback.path) === pathKey(fsPath)) {
+    return { ...fallback, selection: liveSel };
+  }
+  const rel = vscode.workspace.asRelativePath(ed.document.uri, false);
+  return {
+    path: fsPath,
+    rel,
+    languageId: ed.document.languageId,
+    selection: liveSel,
+    problems: problems(fsPath),
+  };
 }
 
 /** Ist im eingebauten Browser ein Gemini-Tab offen? (Browser-Tabs haben keinen der bekannten Eingabetypen.) */
@@ -116,6 +142,7 @@ export interface HandoffPanel {
   viewColumn(): vscode.ViewColumn | undefined;
   uid: number;
   onCopied?: (tokens: number) => void;
+  onAnswered?: () => void;
 }
 
 export class GeminiHandoff {
@@ -126,12 +153,14 @@ export class GeminiHandoff {
     private readonly panel: HandoffPanel,
     private readonly diff: DiffContentProvider,
     private readonly onCopied?: (tokens: number) => void,
+    private readonly onAnswered?: () => void,
   ) {
     const cfg = () => vscode.workspace.getConfiguration("levity");
+    const includeProblems = () => this.allowProblems;
     const deps: HandoffDeps = {
       root: () => vscode.workspace.workspaceFolders?.find((f) => f.uri.scheme === "file")?.uri.fsPath,
       readText,
-      problems,
+      problems: (abs) => (includeProblems() ? problems(abs) : []),
       gitDiff,
       symbols: (abs) => symbolCache.get(abs),
       maxTokens: () => Math.max(1000, Number(cfg().get<number>("gemini.maxTokens", 15000)) || 15000),
@@ -147,6 +176,8 @@ export class GeminiHandoff {
     };
     this.session = new HandoffSession(deps);
   }
+
+  private allowProblems = true;
 
   private postPreview(p: HandoffPreview | undefined): void {
     if (!p) return;
@@ -174,14 +205,14 @@ export class GeminiHandoff {
           if (files.length) this.postPreview(await this.session.update(m.id, { addLarge: files }));
           return;
         }
-        this.postPreview(await this.session.update(m.id, { level: m.level, toggle: m.toggle, unredact: m.unredact, newChat: m.newChat }));
+        this.postPreview(await this.session.update(m.id, { level: m.level, mode: m.mode, toggle: m.toggle, unredact: m.unredact, newChat: m.newChat }));
         return;
       }
       case "handoffCopy": {
         const r = await this.session.copy(m.id);
         if (r) {
           this.panel.post({ type: "handoffSent", id: m.id, how: r.how, mac: process.platform === "darwin", followUp: r.followUp });
-          const tokens = this.previewTokens.get(m.id) ?? 0;
+          const tokens = this.previewTokens.get(m.id) ?? r.tokens ?? 0;
           this.previewTokens.delete(m.id);
           try {
             (this.onCopied ?? this.panel.onCopied)?.(tokens);
@@ -189,10 +220,26 @@ export class GeminiHandoff {
         }
         return;
       }
+      case "handoffRecopy": {
+        const ok = await this.session.recopy(m.id);
+        if (ok) void vscode.window.setStatusBarMessage(tr("Gemini package copied again"), 2500);
+        return;
+      }
+      case "handoffPreviewRaw": {
+        const raw = this.session.getPackageText(m.id);
+        if (!raw) return;
+        const doc = await vscode.workspace.openTextDocument({ language: "markdown", content: raw });
+        await vscode.window.showTextDocument(doc, { preview: true, viewColumn: this.panel.viewColumn() });
+        return;
+      }
       case "handoffPaste": {
         const r = await this.session.paste(!!m.force);
-        if (r.kind === "answer") this.postAnswer(r.answer);
-        else this.panel.post({ type: "handoffNotice", kind: r.kind, id: r.kind === "foreign" ? r.id : undefined });
+        if (r.kind === "answer") {
+          this.postAnswer(r.answer);
+          try { (this.onAnswered ?? this.panel.onAnswered)?.(); } catch { /* best-effort */ }
+        } else {
+          this.panel.post({ type: "handoffNotice", kind: r.kind, id: r.kind === "foreign" ? r.id : undefined });
+        }
         return;
       }
       case "handoffNeed":
@@ -201,8 +248,12 @@ export class GeminiHandoff {
       case "handoffApply":
         return this.apply(m.answerId, m.path);
       case "handoffToAgy": {
-        const text = this.session.toAgyText(m.answerId);
+        const text = this.session.toAgyText(m.answerId, { brief: m.brief, intro: tr("Gemini (Web) handoff:") });
         if (text) this.panel.insertText(text);
+        return;
+      }
+      case "handoffToAgyRaw": {
+        if (typeof m.text === "string" && m.text.trim()) this.panel.insertText(m.text.trim() + "\n");
         return;
       }
       case "handoffOpenExternal":
@@ -212,13 +263,14 @@ export class GeminiHandoff {
   }
 
   private async prepare(m: Extract<ChatToHost, { type: "handoffPrepare" }>): Promise<void> {
-    const ctx = this.panel.editorContext();
+    const ctx = liveEditorContext(this.panel.editorContext());
     const useSel = !!(m.extras?.selection && ctx?.selection);
     let question = (m.question ?? "").trim();
-    if (!question && !useSel) {
-      question = (await vscode.window.showInputBox({ title: tr("Ask Gemini"), prompt: tr("What should Gemini answer? Levity adds the project context.") }))?.trim() ?? "";
+    if (!question && !useSel && !m.mirror) {
+      question = (await vscode.window.showInputBox({ title: tr("Ask Gemini (Web)"), prompt: tr("What should Gemini answer? Levity adds the project context.") }))?.trim() ?? "";
       if (!question) return;
     }
+    this.allowProblems = m.extras ? m.extras.problems !== false : true;
     const preview = await vscode.window.withProgress(
       { location: vscode.ProgressLocation.Window, title: tr("Preparing the Gemini package…") },
       () => this.session.prepare({
@@ -227,9 +279,22 @@ export class GeminiHandoff {
         openFile: m.extras?.file && ctx ? ctx.path : undefined,
         mentions: (m.mentions ?? []).map((x) => x.path).filter((p) => typeof p === "string"),
         chatContext: typeof m.chatContext === "string" && m.chatContext.trim() ? m.chatContext : undefined,
+        mirror: m.mirror,
+        mode: m.mode,
+        level: m.level,
+        newChat: m.newChat,
       }),
     );
     this.postPreview(preview);
+    // Schnellpfad (Shift+Klick): Vorschau nur überspringen, wenn 0 Secrets gefunden wurden und das Budget passt
+    if (m.quickCopy && preview.findings.length === 0 && !preview.overBudget) {
+      const r = await this.session.copy(preview.id);
+      if (r) {
+        this.panel.post({ type: "handoffSent", id: preview.id, how: r.how, mac: process.platform === "darwin", followUp: r.followUp });
+        this.previewTokens.delete(preview.id);
+        try { (this.onCopied ?? this.panel.onCopied)?.(preview.totalTokens); } catch { /* best-effort */ }
+      }
+    }
   }
 
   /** Änderung zeigen (Diff mit Übernehmen/Ablehnen); erst nach Bestätigung über WorkspaceEdit anwenden. */
@@ -257,7 +322,8 @@ export class GeminiHandoff {
         const ok = await vscode.workspace.applyEdit(edit);
         if (!ok) { fail(tr("the change could not be applied")); return; }
         this.panel.post({ type: "handoffEditState", answerId, path: rel, state: "applied" });
-        await vscode.window.showTextDocument(uri, { preview: true, preserveFocus: true, viewColumn: vscode.ViewColumn.Beside });
+        const targetCol = geminiTabOpen() ? this.panel.viewColumn() : vscode.ViewColumn.Beside;
+        await vscode.window.showTextDocument(uri, { preview: true, preserveFocus: true, viewColumn: targetCol });
       })().catch((e) => fail(String((e as Error)?.message ?? e)));
     });
   }

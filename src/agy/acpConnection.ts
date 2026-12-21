@@ -104,25 +104,31 @@ export class AcpConnection extends EventEmitter {
         this.child = undefined;
         this.initResult = undefined;
         this.starting = undefined;
+        this.rejectAllPending(new AcpError(`${tag} process error: ${e.message}`));
       }
-      this.rejectAllPending(new AcpError(`${tag} process error: ${e.message}`));
     });
     child.on("exit", (code) => {
       this.log(`[${tag}] exited with code ${code}`);
-      this.rejectAllPending(new AcpError(`${tag} exited (code ${code})`));
       if (this.child === child) {
         this.child = undefined;
         this.initResult = undefined;
         this.starting = undefined;
+        this.rejectAllPending(new AcpError(`${tag} exited (code ${code})`));
+        this.emit("exit", code);
       }
-      this.emit("exit", code);
     });
 
-    const init = await this.request<AcpInitResult>("initialize", {
-      protocolVersion: 1,
-      clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
-      clientInfo: { name: "levity", title: "Levity", version: clientVersion },
-    }, 60_000);
+    let init: AcpInitResult;
+    try {
+      init = await this.request<AcpInitResult>("initialize", {
+        protocolVersion: 1,
+        clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+        clientInfo: { name: "levity", title: "Levity", version: clientVersion },
+      }, 60_000);
+    } catch (e) {
+      if (this.child === child) this.dispose();
+      throw e;
+    }
     if (this.options.afterInit) {
       try {
         await this.options.afterInit(this);

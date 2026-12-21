@@ -287,7 +287,7 @@ opened (e.g. a branch created in the reserve) are copied back into `~/.gemini/an
 | `levity.quotaFallback` | `auto` | When a model's quota is used up: `auto` continues on another model of your plan, `sameModel` keeps Gemini on Gemini (Gemini reserve first, if set up), `off` asks first as before |
 | `levity.fallbackModel` | – | Preferred model to continue with (ID such as `claude-sonnet-5-5`, or its name); empty = first model with quota |
 | `levity.sidebar.hiddenQuotaGroups` | `[]` | Hide quota groups in the sidebar and status bar by part of their name, e.g. `["claude", "gpt"]`. Model switching is not affected |
-| `levity.gemini.maxTokens` | `15000` | Size limit of a "To Gemini" package at level *Normal* (tokens estimated as characters / 4). Shortened in this order: project map, imports, diff, project knowledge, open file; never the question or the selection. *Large* only warns |
+| `levity.gemini.maxTokens` | `15000` | Size limit of a "Gemini (Web)" package at level *Normal* (tokens estimated as characters / 4). Shortened in this order: project map, thoughts, imports, recent chat context, diff, project knowledge, open file; never the question or the selection. *Large* only warns |
 | `levity.gemini.openIn` | `integrated` | Where "Copy & open Gemini" opens the Gemini web app: VS Code's built-in browser beside the editor, or `external` (your normal browser) |
 | `levity.watchdog` | `true` | Watch subagents for loops, stalls, or rapid token burn |
 | `levity.watchdogAction` | `autoStopLoops` | Watchdog enforcement: `autoStopLoops`, `autoStopAll`, or `warn` |

@@ -79,6 +79,7 @@ export interface ChatPanelHost {
   dismissSupportBanner(): void;
   openStudio(focus?: StudioFocus): void;
   recordHandoffCopied(tokens: number): void;
+  recordHandoffAnswered(): void;
   dailyGuardState(): { usedPct: number; limitPct: number };
   ecoSettings(): { compactHintTokens: number; ecoContext: boolean };
 }
@@ -535,8 +536,9 @@ export class ChatPanel {
         if (isSubagentModel(m.model)) await this.host.restartSubagent(this, m.agentId, m.model);
         break;
       // Gemini-Übergabe: läuft ganz ohne agy (src/handoff, src/views/geminiHandoff.ts)
-      case "handoffPrepare": case "handoffUpdate": case "handoffCopy": case "handoffPaste": case "handoffNeed":
-      case "handoffApply": case "handoffToAgy": case "handoffOpenExternal":
+      case "handoffPrepare": case "handoffUpdate": case "handoffCopy": case "handoffRecopy":
+      case "handoffPreviewRaw": case "handoffPaste": case "handoffNeed":
+      case "handoffApply": case "handoffToAgy": case "handoffToAgyRaw": case "handoffOpenExternal":
         await this.handoff().handle(m);
         break;
       case "continueInClaude":
@@ -553,6 +555,7 @@ export class ChatPanel {
       viewColumn: () => this.panel.viewColumn,
       uid: this.uid,
       onCopied: (tokens) => this.host.recordHandoffCopied(tokens),
+      onAnswered: () => this.host.recordHandoffAnswered(),
     }, this.host.diff);
     return this.geminiHandoff;
   }

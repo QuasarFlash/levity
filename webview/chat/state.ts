@@ -270,6 +270,7 @@ function hostReducer(state: ChatState, msg: HostToChat, now: number): ChatState 
           ? { ...it, edits: { ...it.edits, [msg.path]: { state: msg.state, reason: msg.reason } } } : it),
       };
     case "handoffRequest": // Composer gibt seinen Text an die Übergabe
+    case "openAgentMapOverlay": // Agenten-Karte als Overlay in Chat App
     case "sendPrompt": // wird in App wie eine Nutzereingabe abgeschickt
     case "insertText":
     case "files":

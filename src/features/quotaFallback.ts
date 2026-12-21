@@ -167,7 +167,7 @@ export class QuotaFallback {
       await this.apply(target, r.model);
     } catch (e) {
       this.deps.log(`[fallback] could not switch to ${r.model}: ${errorMessage(e)}`);
-      if (!fromReserve) return false;
+      return false;
     }
     const to = nameOf(target.configOptions, r.model);
     this.deps.hint(target, r.switched ? { kind: "switch", group: reason ?? r.group, to } : fromReserve ? { kind: "back", to, fromReserve } : { kind: "back", to });

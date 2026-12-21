@@ -139,11 +139,11 @@ export function addSpend(
 /** Neues Guthaben laut AI Studio: Zähler beginnt bei null, die Stoppgrenze behält ihren Anteil. */
 export function setBalance(prev: Partial<ReserveBudget> | undefined, balanceUsd: number, now = new Date()): ReserveBudget {
   const old = normalizeBudget(prev, now);
-  const balance = fin(balanceUsd);
+  const balance = cents(fin(balanceUsd));
   if (!balance) return { month: monthKey(now), spentUsd: 0, tokens: 0, cachedTokens: 0 };
-  const ratio = old.balanceUsd && old.stopUsd ? Math.min(1, old.stopUsd / old.balanceUsd) : DEFAULT_STOP_RATIO;
+  const ratio = old.balanceUsd && old.stopUsd !== undefined ? Math.min(1, old.stopUsd / old.balanceUsd) : DEFAULT_STOP_RATIO;
   return {
-    balanceUsd: cents(balance), setAt: now.toISOString(), stopUsd: cents(balance * ratio),
+    balanceUsd: balance, setAt: now.toISOString(), stopUsd: cents(balance * ratio),
     month: monthKey(now), spentUsd: 0, tokens: 0, cachedTokens: 0,
   };
 }

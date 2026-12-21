@@ -4,11 +4,11 @@
 // Ruft weder agy noch eine andere KI auf; Zwischenablage, Browser, Editor kommen über deps.
 import path from "node:path";
 import { lineDiffStats } from "../editor/changes";
-import type { HandoffAnswerView, HandoffEditView, HandoffLevel, HandoffPreview } from "../shared/protocol";
+import type { HandoffAnswerView, HandoffEditView, HandoffLevel, HandoffMirror, HandoffMode, HandoffPreview } from "../shared/protocol";
 import { parseAnswer, type ParsedAnswer } from "./answer";
 import { openGemini, type BrowserDeps, type OpenIn, type OpenResult } from "./browser";
 import { collectSources, ignoreFor, type CollectRequest, type ContextDeps, type Skipped } from "./context";
-import { excludedReason, planEdits, resolveInside, type FilePlan } from "./edits";
+import { checkEditPath, excludedReason, planEdits, resolveInside, type FilePlan } from "./edits";
 import { buildPackage, newPackageId, type BuiltPackage, type SourcePart } from "./pack";
 
 export interface HandoffDeps extends ContextDeps {
@@ -29,6 +29,10 @@ export interface PrepareInput {
   openFile?: string;
   mentions?: string[];
   chatContext?: string;
+  mirror?: HandoffMirror;
+  mode?: HandoffMode;
+  level?: HandoffLevel;
+  newChat?: boolean;
 }
 
 interface Draft {
@@ -36,6 +40,8 @@ interface Draft {
   question: string;
   req: CollectRequest;
   level: HandoffLevel;
+  mode: HandoffMode;
+  isMirror: boolean;
   excluded: Set<string>;
   unredacted: Set<string>;
   newChat: boolean;
@@ -74,7 +80,8 @@ export class HandoffSession {
   private build(d: Draft): BuiltPackage {
     const known = d.newChat || !this.chatActive ? new Map<string, string>() : this.known;
     return buildPackage(d.question, d.sources, {
-      id: d.id, level: d.level, maxTokens: this.deps.maxTokens(), excluded: d.excluded, unredacted: d.unredacted, known, needRound: d.needRound,
+      id: d.id, level: d.level, mode: d.mode, isMirror: d.isMirror,
+      maxTokens: this.deps.maxTokens(), excluded: d.excluded, unredacted: d.unredacted, known, needRound: d.needRound,
     });
   }
 
@@ -83,6 +90,8 @@ export class HandoffSession {
     return {
       id: d.id,
       level: d.level,
+      mode: d.mode,
+      isMirror: d.isMirror || undefined,
       question: d.question,
       parts: b.parts.filter((p) => p.kind !== "question").map((p) => ({
         key: p.key, kind: p.kind, label: p.rel ?? p.label, tokens: p.tokens, truncated: p.truncated, excluded: p.excluded,
@@ -92,7 +101,7 @@ export class HandoffSession {
       budget: b.budget,
       overBudget: b.overBudget,
       findings: b.parts.flatMap((p) => p.excluded ? [] : p.findings.map((f) => ({
-        id: f.id, part: p.kind === "question" ? "Question" : p.rel ?? p.label, line: f.line, kind: f.kind, sample: f.sample, unredacted: d.unredacted.has(f.id),
+        id: f.id, part: p.kind === "question" ? "question" : p.rel ?? p.label, line: f.line, kind: f.kind, sample: f.sample, unredacted: d.unredacted.has(f.id),
       }))),
       skipped: d.skipped,
       canFollowUp: this.chatActive,
@@ -106,10 +115,24 @@ export class HandoffSession {
   }
 
   /** Klick auf "An Gemini": Kontext frisch sammeln und die Vorschau bauen. */
-  async prepare(input: PrepareInput, level: HandoffLevel = "normal"): Promise<HandoffPreview> {
-    const req: CollectRequest = { question: input.question, selection: input.selection, openFile: input.openFile, mentions: input.mentions ?? [], chatContext: input.chatContext };
+  async prepare(input: PrepareInput, level?: HandoffLevel): Promise<HandoffPreview> {
+    const isMirror = !!input.mirror;
+    const req: CollectRequest = {
+      question: input.question,
+      selection: input.selection,
+      openFile: input.openFile,
+      mentions: input.mentions ?? [],
+      chatContext: input.chatContext,
+      mirror: input.mirror,
+    };
+    const chosenLevel: HandoffLevel = level ?? input.level ?? "normal";
+    const chosenMode: HandoffMode = input.mode ?? "chat";
     const { parts, skipped } = await this.collect(req);
-    const d: Draft = { id: newPackageId(), question: input.question, req, level, excluded: new Set(), unredacted: new Set(), newChat: false, needRound: 0, sources: parts, skipped, built: undefined as unknown as BuiltPackage };
+    const d: Draft = {
+      id: newPackageId(), question: input.question, req, level: chosenLevel, mode: chosenMode, isMirror,
+      excluded: new Set(), unredacted: new Set(), newChat: !!input.newChat, needRound: 0,
+      sources: parts, skipped, built: undefined as unknown as BuiltPackage,
+    };
     d.built = this.build(d);
     this.drafts.set(d.id, d);
     return this.preview(d);
@@ -121,17 +144,22 @@ export class HandoffSession {
     if (!a || a.parsed.status === "plain" || a.parsed.status === "empty" || a.parsed.status === "package" || !a.parsed.needs.length) return undefined;
     const req: CollectRequest = { question: a.question, needFiles: a.parsed.needs };
     const { parts, skipped } = await this.collect(req);
-    const d: Draft = { id: newPackageId(), question: a.question, req, level: "normal", excluded: new Set(), unredacted: new Set(), newChat: false, needRound: a.needRound + 1, sources: parts, skipped, built: undefined as unknown as BuiltPackage };
+    const d: Draft = {
+      id: newPackageId(), question: a.question, req, level: "normal", mode: "edit", isMirror: false,
+      excluded: new Set(), unredacted: new Set(), newChat: false, needRound: a.needRound + 1,
+      sources: parts, skipped, built: undefined as unknown as BuiltPackage,
+    };
     d.built = this.build(d);
     this.drafts.set(d.id, d);
     return this.preview(d);
   }
 
-  /** Änderung in der Vorschau: Stufe, Teil an/aus, Schwärzung aufheben (nur durch den Nutzer), neuer Gemini-Chat, ganze Dateien. */
-  async update(id: string, change: { level?: HandoffLevel; toggle?: string; unredact?: string; newChat?: boolean; addLarge?: string[] }): Promise<HandoffPreview | undefined> {
+  /** Änderung in der Vorschau: Stufe, Modus, Teil an/aus, Schwärzung aufheben (nur durch den Nutzer), neuer Gemini-Chat, ganze Dateien. */
+  async update(id: string, change: { level?: HandoffLevel; mode?: HandoffMode; toggle?: string; unredact?: string; newChat?: boolean; addLarge?: string[] }): Promise<HandoffPreview | undefined> {
     const d = this.drafts.get(id);
     if (!d) return undefined;
     if (change.level) d.level = change.level;
+    if (change.mode) d.mode = change.mode;
     if (change.toggle && change.toggle !== "question") { if (d.excluded.has(change.toggle)) d.excluded.delete(change.toggle); else d.excluded.add(change.toggle); }
     if (change.unredact) { if (d.unredacted.has(change.unredact)) d.unredacted.delete(change.unredact); else d.unredacted.add(change.unredact); }
     if (change.newChat !== undefined) d.newChat = change.newChat;
@@ -146,22 +174,38 @@ export class HandoffSession {
     return this.preview(d);
   }
 
+  /** Rohtext eines Entwurfs oder bereits gesendeten Pakets (für Editor-Vorschau / Neu kopieren). */
+  getPackageText(id: string): string | undefined {
+    return this.drafts.get(id)?.built.text ?? this.sent.get(id)?.text;
+  }
+
+  /** Bereits gesendetes Paket erneut in die Zwischenablage kopieren. */
+  async recopy(id: string): Promise<boolean> {
+    const text = this.sent.get(id)?.text ?? this.drafts.get(id)?.built.text;
+    if (!text) return false;
+    await this.deps.writeClipboard(text);
+    return true;
+  }
+
   cancel(id: string): void { this.drafts.delete(id); }
 
   /** Klick auf "Kopieren & Gemini öffnen". */
-  async copy(id: string): Promise<{ how: OpenResult; followUp: boolean } | undefined> {
+  async copy(id: string): Promise<{ how: OpenResult; followUp: boolean; tokens: number } | undefined> {
     const d = this.drafts.get(id);
     if (!d) return undefined;
     // Stand beim Kopieren gilt (Dateien könnten sich seit der Vorschau geändert haben → neu bauen ist hier bewusst nicht nötig: die Vorschau zeigte genau das)
     const followUp = this.chatActive && !d.newChat;
     await this.deps.writeClipboard(d.built.text);
-    if (!followUp) this.known.clear(); // neuer Gemini-Chat kennt noch nichts
+    if (!followUp) {
+      this.known.clear(); // neuer Gemini-Chat kennt noch nichts
+      this.sent.clear();  // Antworten aus dem alten Gemini-Chat dürfen known nicht vergiften
+    }
     const how = await openGemini(this.deps.browser, { openIn: this.deps.openIn(), followUp, tabOpen: this.deps.geminiTabOpen() });
     this.chatActive = true;
     this.sent.set(d.id, { id: d.id, question: d.question, hashes: d.built.hashes, text: d.built.text, needRound: d.needRound });
     this.lastSentText = d.built.text;
     this.drafts.delete(id);
-    return { how, followUp };
+    return { how, followUp, tokens: d.built.totalTokens };
   }
 
   /** Klick auf "Antwort übernehmen": Zwischenablage einmal lesen. force = fremde id trotzdem übernehmen. */
@@ -235,19 +279,33 @@ export class HandoffSession {
     const root = this.deps.root();
     if (!a || a.parsed.status === "plain" || a.parsed.status === "empty" || a.parsed.status === "package" || !a.parsed.complete) return { reason: "this answer offers no changes" };
     if (!root) return { reason: "open a folder to apply changes" };
-    const own = a.parsed.edits.filter((e) => e.path.trim().replace(/\\/g, "/").replace(/^\.\//, "") === rel || e.path === rel);
+    const own = a.parsed.edits.filter((e) => {
+      const chk = checkEditPath(e.path);
+      return chk.ok && chk.rel === rel;
+    });
     const { plans, invalid } = this.plan(own);
     const plan = plans.find((p) => p.rel === rel);
     if (!plan || plan.applied === 0) return { reason: plan?.rejected[0]?.reason ?? invalid[0]?.reason ?? "nothing to change" };
     return { plan, abs: path.resolve(root, ...rel.split("/")) };
   }
 
-  /** "An agy weitergeben": Frage und Antwort als Text fürs Eingabefeld (wird nicht gesendet). */
-  toAgyText(answerId: string): string | undefined {
+  /** "An agy/Claude weitergeben": Frage und Antwort (oder kompaktes Briefing) fürs Eingabefeld (wird nicht gesendet). */
+  toAgyText(answerId: string, opts: { brief?: boolean; intro?: string } = {}): string | undefined {
     const a = this.answers.get(answerId);
     if (!a) return undefined;
     const answer = a.parsed.status === "plain" ? a.parsed.text : a.parsed.status === "empty" || a.parsed.status === "package" ? "" : a.parsed.answer;
-    return `${a.question.trim()}\n\nGemini (external, via clipboard) answered:\n\n${answer.trim()}\n`;
+    const intro = opts.intro ?? "Gemini (Web) handoff:";
+    if (opts.brief) {
+      return [
+        intro,
+        ...(a.question.trim() ? [`Goal: ${a.question.trim()}`] : []),
+        "",
+        answer.trim(),
+        "",
+        "Implement this cleanly in the repository, verify with tests/checks if relevant, and summarize your decisions, changes, and any open issues.",
+      ].join("\n").trim() + "\n";
+    }
+    return `${a.question.trim() ? `${a.question.trim()}\n\n` : ""}${intro}\n\n${answer.trim()}\n`;
   }
 
   /** Anzahl offener Entwürfe (Tests). */

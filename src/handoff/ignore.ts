@@ -7,14 +7,14 @@ export const EXCLUDED_DIRS = new Set([
   ".git", "node_modules", "bower_components", "jspm_packages", "dist", "out", "build", ".next", ".nuxt", ".svelte-kit",
   ".output", "target", "obj", ".venv", "venv", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache",
   ".tox", "coverage", ".nyc_output", ".gradle", ".idea", ".vs", ".turbo", ".cache", ".parcel-cache", "vendor",
-  ".vscode-test", ".terraform", "Pods", "DerivedData", ".dart_tool",
+  ".vscode-test", ".terraform", "pods", "deriveddata", ".dart_tool",
 ]);
 
 /** Lockfiles: viel Text, kein Nutzen für eine Frage. */
 export const LOCKFILES = new Set([
-  "package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lockb", "bun.lock", "Cargo.lock",
-  "poetry.lock", "Pipfile.lock", "uv.lock", "composer.lock", "Gemfile.lock", "go.sum", "packages.lock.json",
-  "flake.lock", "mix.lock", "pubspec.lock", "Podfile.lock", "gradle.lockfile",
+  "package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lockb", "bun.lock", "cargo.lock",
+  "poetry.lock", "pipfile.lock", "uv.lock", "composer.lock", "gemfile.lock", "go.sum", "packages.lock.json",
+  "flake.lock", "mix.lock", "pubspec.lock", "podfile.lock", "gradle.lockfile",
 ]);
 
 const BINARY_EXT = new Set([
@@ -43,10 +43,11 @@ export function looksBinary(text: string): boolean { return text.slice(0, 8000).
 export function isExcludedPath(rel: string): boolean {
   const parts = rel.split("/").filter(Boolean);
   if (!parts.length) return true;
-  if (parts.slice(0, -1).some((p) => EXCLUDED_DIRS.has(p))) return true;
+  if (parts.slice(0, -1).some((p) => EXCLUDED_DIRS.has(p.toLowerCase()))) return true;
   const name = parts[parts.length - 1];
-  if (EXCLUDED_DIRS.has(name) && name === ".git") return true;
-  return LOCKFILES.has(name) || isBinaryName(name);
+  const lower = name.toLowerCase();
+  if (lower === ".git") return true;
+  return LOCKFILES.has(lower) || isBinaryName(name);
 }
 
 // ---------- .gitignore ----------
@@ -102,7 +103,9 @@ export class GitIgnore {
       const anchored = line.includes("/");
       if (line.startsWith("/")) line = line.slice(1);
       const body = globToRegex(line);
-      this.rules.push({ re: new RegExp(`^${body}$`), negate, dirOnly, base: base.replace(/\/+$/, ""), basename: !anchored });
+      try {
+        this.rules.push({ re: new RegExp(`^${body}$`), negate, dirOnly, base: base.replace(/\/+$/, ""), basename: !anchored });
+      } catch { /* ignore invalid regex patterns from .gitignore (e.g. [z-a]) */ }
     }
   }
 

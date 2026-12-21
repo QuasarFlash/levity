@@ -347,5 +347,8 @@
   "Sidebar Fallback & Reserve Balance Bar": "Seitenleisten-Fallback & Reserve-Guthabenbalken",
   "Choose what happens when a quota runs out right in the sidebar, track your AI Studio prepaid balance with a draggable stop-limit slider, and sync reserve chats reliably.": "Wählen Sie direkt in der Seitenleiste, was bei leerem Kontingent passiert, verfolgen Sie Ihr AI-Studio-Prepaid-Guthaben mit verschiebbarer Stoppgrenze und synchronisieren Sie Reserve-Chats zuverlässig.",
   "Agent Studio & Git-Native YAML Teams": "Agent Studio & Git-native YAML-Teams",
-  "Store team presets as Git-friendly YAML files (.agents/teams/*.yaml), build multi-stage teams visually, and start custom subagents from 1-click templates.": "Speichern Sie Team-Vorlagen als Git-freundliche YAML-Dateien (.agents/teams/*.yaml), bauen Sie mehrstufige Teams visuell und starten Sie eigene Unteragenten aus 1-Klick-Vorlagen."
+  "Store team presets as Git-friendly YAML files (.agents/teams/*.yaml), build multi-stage teams visually, and start custom subagents from 1-click templates.": "Speichern Sie Team-Vorlagen als Git-freundliche YAML-Dateien (.agents/teams/*.yaml), bauen Sie mehrstufige Teams visuell und starten Sie eigene Unteragenten aus 1-Klick-Vorlagen.",
+  "Ask Gemini (Web)": "Gemini (Web) fragen",
+  "Gemini package copied again": "Gemini-(Web)-Paket erneut kopiert",
+  "Gemini (Web) handoff:": "Gemini-(Web)-Übergabe:"
 }

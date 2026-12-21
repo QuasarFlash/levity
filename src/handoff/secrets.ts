@@ -41,13 +41,15 @@ export interface SecretFinding {
 
 interface Pattern { kind: string; re: RegExp; group?: number; check?: (value: string) => boolean }
 
-const PLACEHOLDER = /^(?:x{3,}|\*{3,}|\.{3,}|<[^>]*>|\$\{[^}]*\}|\$\([^)]*\)|\$[A-Za-z_][A-Za-z0-9_]*|%[A-Za-z_]+%|\{\{[^}]*\}\}|your[-_ ].*|.*[-_]here|change[-_ ]?me|example.*|sample.*|dummy.*|fake.*|placeholder|redacted|test(?:ing)?|password|secret|token|null|none|nil|undefined|true|false|process\.env\..*|os\.environ.*|env\(.*\))$/i;
+const PLACEHOLDER = /^(?:x{3,}|\*{3,}|\.{3,}|<[^>]*>|\$\{[^}]*\}|\$\([^)]*\)|\$[A-Za-z_][A-Za-z0-9_]*|%[A-Za-z_]+%|\{\{[^}]*\}\}|your[-_ ].*|.*[-_]here|change[-_ ]?me|example.*|sample.*|dummy.*|fake.*|placeholder|redacted|test(?:ing)?|password|secret|token|null|none|nil|undefined|true|false|same-origin|cross-origin|include|omit|default|anonymous|use-credentials|process\.env\..*|os\.environ.*|env\(.*\))$/i;
 
 /** Sieht ein Wert wie ein echtes Geheimnis aus (und nicht wie ein Platzhalter oder ein Wort)? */
 function plausible(v: string): boolean {
   const value = v.trim();
   if (value.length < 6 || PLACEHOLDER.test(value)) return false;
   if (/^[a-z]+$/i.test(value) && value.length < 16) return false; // einfaches Wort
+  // Kurze klein geschriebene Bindestrich-/Leerzeichen-Wörter (z. B. UI-Labels, CSS/CORS-Werte) ohne Ziffern
+  if (/^[a-zäöüß]+(?:[- ][a-zäöüß]+){1,4}$/i.test(value) && !/\d/.test(value) && value.length < 28) return false;
   if (/^(?:[a-z_][a-z0-9_]*\.)+[a-z_][a-z0-9_]*$/i.test(value) && !/\d/.test(value)) return false; // Bezeichner wie config.db.pass
   return /\d/.test(value) || /[^a-z0-9]/i.test(value) || (/[a-z]/.test(value) && /[A-Z]/.test(value)) || value.length >= 16;
 }
@@ -63,10 +65,15 @@ const PATTERNS: Pattern[] = [
   { kind: "GitHub token", re: /\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,})\b/g },
   { kind: "GitLab token", re: /\bglpat-[A-Za-z0-9_-]{20,}\b/g },
   { kind: "Slack token", re: /\bxox[abposr]-[A-Za-z0-9-]{10,}\b/g },
-  { kind: "API key", re: /\bsk-(?:ant-|proj-|live-)?[A-Za-z0-9_-]{20,}\b/g },
+  { kind: "API key", re: /\bsk-(?:ant-|proj-|live-|svcacct-)?[A-Za-z0-9_-]{20,}\b/g },
+  { kind: "Hugging Face token", re: /\bhf_[A-Za-z0-9]{20,}\b/g },
+  { kind: "SendGrid API key", re: /\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\b/g },
+  { kind: "Supabase token", re: /\bsbp_[A-Za-z0-9]{20,}\b/g },
   { kind: "Stripe key", re: /\b(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{16,}\b/g },
   { kind: "npm token", re: /\bnpm_[A-Za-z0-9]{36}\b/g },
   { kind: "JSON Web Token", re: /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g },
+  { kind: "Authorization header", re: /\bAuthorization\s*:\s*(?:Bearer|Basic)\s+([A-Za-z0-9._~+/=-]{12,})/gi, group: 1, check: plausible },
+  { kind: "Azure account key", re: /\bAccountKey=([A-Za-z0-9+/=]{24,})/gi, group: 1 },
   // Verbindungszeichenfolge mit Passwort: scheme://user:PASSWORT@host
   { kind: "password in connection string", re: /\b[a-z][a-z0-9+.-]*:\/\/[^\s:/@'"`]+:([^\s@/'"`]+)@/gi, group: 1, check: plausible },
   // ADO.NET/ODBC: Password=...; Pwd=...

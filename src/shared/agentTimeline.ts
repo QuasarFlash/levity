@@ -42,7 +42,6 @@ export interface AgentMapSummary {
 }
 
 const WAVE_OVERLAP_TOLERANCE_MS = 3_000;
-const FLAT_FANOUT_THRESHOLD = 5;
 
 function parseMs(iso?: string): number | null {
   if (!iso) return null;
@@ -52,8 +51,7 @@ function parseMs(iso?: string): number | null {
 
 /**
  * Computes per-agent token/cache/timing metrics, clusters subagents into chronological
- * parallel waves, and chooses the best default view ("timeline" for wide flat fan-outs,
- * "tree" for compact hierarchies).
+ * parallel waves, and defaults to the tree hierarchy view.
  */
 export function analyzeAgentMap(nodes: AgentNode[], now = Date.now()): AgentMapSummary {
   const metricsById = new Map<string, AgentNodeMetrics>();
@@ -66,8 +64,6 @@ export function analyzeAgentMap(nodes: AgentNode[], now = Date.now()): AgentMapS
   let minStartMs: number | null = null;
   let maxEndMs: number | null = null;
 
-  const directChildren = new Map<string, number>();
-
   for (const n of nodes) {
     const inp = Math.max(0, n.tokens.input || 0);
     const out = Math.max(0, n.tokens.output || 0);
@@ -76,7 +72,6 @@ export function analyzeAgentMap(nodes: AgentNode[], now = Date.now()): AgentMapS
     totalTokens += tok;
     if (n.parentId !== null) {
       subagentTokens += tok;
-      directChildren.set(n.parentId, (directChildren.get(n.parentId) ?? 0) + 1);
     }
     totalInput += inp;
     totalCache += cache;
@@ -162,8 +157,7 @@ export function analyzeAgentMap(nodes: AgentNode[], now = Date.now()): AgentMapS
     }
   }
 
-  const maxFanout = Math.max(0, ...directChildren.values());
-  const defaultView: AgentMapViewMode = maxFanout > FLAT_FANOUT_THRESHOLD ? "timeline" : "tree";
+  const defaultView: AgentMapViewMode = "tree";
   const avgCacheDenom = totalInput + totalCache;
   const avgCacheRate = avgCacheDenom > 0 ? totalCache / avgCacheDenom : null;
   const spanMs = minStartMs !== null && maxEndMs !== null ? Math.max(1000, maxEndMs - minStartMs) : 0;

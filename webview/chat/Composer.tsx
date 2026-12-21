@@ -26,8 +26,8 @@ interface Props {
   queued: number;
   insert: { text: string; mentions?: Mention[]; n: number; replace?: boolean } | null;
   onSend: (prompt: QueuedPrompt) => void;
-  /** Gemini-Übergabe: Text und Kontext an die Vorschau geben (nichts geht an agy). */
-  onHandoff: (prompt: { text: string; mentions: Mention[]; extras: PromptExtras }) => void;
+  /** Gemini (Web) handoff: pass text and selected context to preview (or quick copy on Shift+Click). */
+  onHandoff: (prompt: { text: string; mentions: Mention[]; extras: PromptExtras; quickCopy?: boolean }) => void;
   editorContext: EditorContext | null;
   onFork: () => void;
   onStop: () => void;
@@ -324,18 +324,18 @@ export function Composer(p: Props) {
     setImageError(null);
   }
 
-  /** "An Gemini": Frage + Kontext-Auswahl an die Übergabe-Vorschau geben. */
-  function handoff() {
+  /** "Gemini (Web)": Frage + Kontext-Auswahl an die Übergabe-Vorschau geben (Shift+Klick = Schnellkopie bei 0 Secrets). */
+  function handoff(quickCopy = false) {
     const v = text.trim();
     const extras: PromptExtras = {};
-    if (ctx && (ctxOn.file || fileAttached)) extras.file = true;
+    if (ctx && fileAttached) extras.file = true;
     if (ctx?.selection && ctxOn.selection) extras.selection = true;
     if (ctx?.problems.length && ctxOn.problems) extras.problems = true;
-    p.onHandoff({ text: v, mentions: mentions.filter((m) => v.includes(`@${m.rel}`)), extras });
+    p.onHandoff({ text: v, mentions: mentions.filter((m) => v.includes(`@${m.rel}`)), extras, quickCopy });
     setText("");
     setMentions([]);
   }
-  handoffRef.current = handoff;
+  handoffRef.current = () => handoff(false);
 
   function onKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
     if (e.key === "Escape") {
@@ -403,6 +403,9 @@ export function Composer(p: Props) {
           <span className="cb-spacer" />
           <button type="button" className="lv-btn secondary" disabled={p.disabled} onClick={() => p.onSend({ text: "/compact", attachments: [] })}>
             {t("Compact (/compact)")}
+          </button>
+          <button type="button" className="lv-btn" title={t("Offload a question or planning round to Gemini (Web) with 0 agy quota")} onClick={() => handoff(false)}>
+            <Icon name="sparkles" size={11} /> {t("Gemini (Web)")}
           </button>
           <button type="button" className="lv-btn" onClick={() => post<ChatToHost>({ type: "runCommand", command: p.provider === "claude" ? "levity.newClaudeSession" : "levity.newSession" })}>
             {t("New session")}
@@ -568,9 +571,9 @@ export function Composer(p: Props) {
             <span className="cb-ctx-ring" style={{ ["--p" as string]: `${Math.min(100, ctxPct)}` }} />{ctxPct}%
           </button>
         )}
-        <button type="button" className="lv-btn cb-gemini" title={t("Ask Gemini via the clipboard – saves agy quota. Nothing is sent to agy.")}
-          onClick={handoff} disabled={!text.trim() && !ctx?.selection}>
-          <Icon name="sparkles" size={12} /> {t("To Gemini")}
+        <button type="button" className="lv-btn cb-gemini" title={t("Ask Gemini (Web) via the clipboard – 0 agy quota. Nothing is sent to agy. Shift+Click skips preview if 0 secrets.")}
+          onClick={(e) => handoff(e.shiftKey)} disabled={!text.trim() && !ctx?.selection}>
+          <Icon name="sparkles" size={12} /> {t("Gemini (Web)")}
         </button>
         {p.busy ? (
           <button className="send stop" title={`${t("Stop")} (Esc)`} onClick={p.onStop}><Icon name="stop" /></button>

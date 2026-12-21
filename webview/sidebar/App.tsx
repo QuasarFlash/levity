@@ -7,7 +7,7 @@ import { Icon } from "../shared/Icon";
 import { TeamRunDialog, type RunnableTeam } from "../shared/TeamRun";
 import logo from "../shared/logo.png?inline";
 import { Splash } from "./Splash";
-import { COMPACT_BUCKET_LIMIT, prepareQuotaGroups, selectCompactBuckets, visibleQuotaGroups, type QuotaBucketView } from "../../src/shared/sidebarQuota";
+import { COMPACT_BUCKET_LIMIT, prepareQuotaGroups, selectCompactBuckets, summarizeQuotaHealth, visibleQuotaGroups, type QuotaBucketView, type QuotaGroupView } from "../../src/shared/sidebarQuota";
 import { AGE_HELP_URL } from "../../src/shared/eligibility";
 import { fallbackPreview, type FallbackSetting } from "../../src/shared/fallback";
 import { groupModelNames } from "../../src/shared/quota";
@@ -47,6 +47,11 @@ export function App() {
   }, [ui.query]);
   const liveHits = hits && hits.query === ui.query.trim() ? hits.map : undefined;
 
+  const agyGroups = useMemo(() => prepareQuotaGroups(visibleQuotaGroups(state?.usage, state?.hiddenQuotaGroups)), [state?.usage, state?.hiddenQuotaGroups]);
+  const claudeGroups = useMemo(() => prepareQuotaGroups(state?.claude?.usage), [state?.claude?.usage]);
+  const agyHealth = useMemo(() => summarizeQuotaHealth(agyGroups), [agyGroups]);
+  const claudeHealth = useMemo(() => summarizeQuotaHealth(claudeGroups), [claudeGroups]);
+
   const splashEl = splash === "show" || splash === "leave" ? <Splash onLeave={() => setSplash("leave")} onDone={() => setSplash("done")} /> : null;
   if (!state) return <>{splashEl}<div className="sb-loading"><span className="lv-dot run" /></div></>;
 
@@ -54,6 +59,14 @@ export function App() {
   const activeProvider = state.defaultProvider ?? "agy";
   const claudeReady = !!state.claude?.available;
   const canStartNew = activeProvider === "claude" ? claudeReady : ready;
+  const agyTabDot = state.agy.checking ? "run"
+    : (!state.agy.found || state.eligibility || state.usageError || agyHealth.level === "empty") ? "err"
+    : (!ready || agyHealth.level === "warn") ? "warn"
+    : "";
+  const claudeTabDot = state.claude?.installing ? "run"
+    : (state.claude?.error || claudeHealth.level === "empty") ? "err"
+    : ((state.claude && !claudeReady && state.claude.adapterFound) || claudeHealth.level === "warn") ? "warn"
+    : "";
   const status = activeProvider === "claude"
     ? (state.claude?.installing
       ? t("Installing Claude ACP…")
@@ -70,10 +83,12 @@ export function App() {
           ? t("Not signed in")
           : `agy ${state.agy.version ?? ""}`.trim();
   const statusDot = activeProvider === "claude"
-    ? (state.claude?.installing ? "run" : state.claude?.error ? "err" : claudeReady ? "ok" : "warn")
-    : (ready ? "ok" : state.agy.checking ? "run" : state.agy.found ? "warn" : "err");
+    ? (state.claude?.installing ? "run" : (state.claude?.error || claudeHealth.level === "empty") ? "err" : (!claudeReady || claudeHealth.level === "warn") ? "warn" : "ok")
+    : (state.agy.checking ? "run" : (!state.agy.found || agyHealth.level === "empty") ? "err" : (!ready || agyHealth.level === "warn") ? "warn" : "ok");
   const tools = state.tools;
   const toolCount = tools ? tools.mcp.length + tools.plugins.length + tools.schedules.length + (tools.skills?.length ?? 0) : 0;
+  const agyWorstText = agyHealth.worst ? `${bucketLabel(agyHealth.worst.bucket)} ${agyHealth.worst.usedPct}%` : "";
+  const claudeWorstText = claudeHealth.worst ? `${bucketLabel(claudeHealth.worst.bucket)} ${claudeHealth.worst.usedPct}%` : "";
 
   return (
     <div className={`sb ${splash === "show" ? "sp-hold" : splash ? "sp-enter" : ""}`}>
@@ -98,26 +113,51 @@ export function App() {
           className={`sb-prov-btn ${activeProvider === "agy" ? "on" : ""}`}
           onClick={() => send({ type: "setDefaultProvider", provider: "agy" })}>
           Antigravity
+          {agyTabDot && <span className={`lv-dot ${agyTabDot}`} aria-hidden="true" />}
         </button>
         <button type="button" role="radio" aria-checked={activeProvider === "claude"}
-          className={`sb-prov-btn claude ${activeProvider === "claude" ? "on" : ""}`}
+          className={`sb-prov-btn ${activeProvider === "claude" ? "on" : ""}`}
           onClick={() => send({ type: "setDefaultProvider", provider: "claude" })}>
           Claude
-          {state.claude?.connected && <span className="lv-dot ok" />}
+          {claudeTabDot && <span className={`lv-dot ${claudeTabDot}`} aria-hidden="true" />}
         </button>
       </div>
 
-      {activeProvider === "claude" && state.claude && <ClaudeCard c={state.claude} />}
-
-      {ready
-        ? <Quota state={state} open={!!ui.accountOpen} onToggle={() => setUi({ ...ui, accountOpen: !ui.accountOpen })}
-            expanded={!!ui.quotasExpanded} onToggleExpanded={() => setUi({ ...ui, quotasExpanded: !ui.quotasExpanded })}
-            fallbackOpen={!!ui.fallbackOpen} onToggleFallback={() => setUi({ ...ui, fallbackOpen: !ui.fallbackOpen })} />
-        : state.agy.checking
-          ? <div className="sb-checking lv-muted"><span className="lv-dot run" /> {t("Loading…")}</div>
-          : <div className="sb-setup-wrap"><Account state={state} /></div>}
-
-      {activeProvider !== "claude" && state.claude && (state.claude.available || state.claude.connected) && <ClaudeCard c={state.claude} />}
+      {activeProvider === "claude" ? (
+        <>
+          {state.claude && <ClaudeCard c={state.claude} groups={claudeGroups} health={claudeHealth} />}
+          {ready && (
+            <InactiveProviderStrip
+              icon="user"
+              name={state.tier ?? "Antigravity"}
+              summary={agyWorstText}
+              dot={agyTabDot || undefined}
+              onSelect={() => send({ type: "setDefaultProvider", provider: "agy" })}
+            />
+          )}
+        </>
+      ) : (
+        <>
+          {ready
+            ? <Quota state={state} groups={agyGroups} open={!!ui.accountOpen} onToggle={() => setUi({ ...ui, accountOpen: !ui.accountOpen })}
+                expanded={!!ui.quotasExpanded} onToggleExpanded={() => setUi({ ...ui, quotasExpanded: !ui.quotasExpanded })}
+                fallbackOpen={!!ui.fallbackOpen} onToggleFallback={() => setUi({ ...ui, fallbackOpen: !ui.fallbackOpen })} />
+            : state.agy.checking
+              ? <div className="sb-checking lv-muted"><span className="lv-dot run" /> {t("Loading…")}</div>
+              : <div className="sb-setup-wrap"><Account state={state} /></div>}
+          {state.claude && (state.claude.available || state.claude.connected) && (
+            <InactiveProviderStrip
+              icon="bot"
+              name={state.claude.accountLabel || "Claude"}
+              summary={claudeWorstText}
+              dot={claudeTabDot || undefined}
+              onSelect={() => send({ type: "setDefaultProvider", provider: "claude" })}
+              onNew={claudeReady ? () => send({ type: "newSession", provider: "claude" }) : undefined}
+              newTitle={t("New Claude session")}
+            />
+          )}
+        </>
+      )}
 
       <Section title={t("Sessions")} count={visibleSessions(state, ui, liveHits).length || undefined} open={ui.sessionsOpen} onToggle={() => setUi({ ...ui, sessionsOpen: !ui.sessionsOpen })}>
         <SessionList state={state} ui={ui} setUi={setUi} hits={liveHits} ready={canStartNew} />
@@ -163,17 +203,46 @@ export function App() {
 
 const bucketLabel = (b: UsageBucket) => (b.window === "5h" ? t("5 hours") : b.window === "weekly" ? t("Weekly") : b.name);
 
+/** Schlanke 1-Zeilen-Statusleiste für das gerade inaktive Backend (Klick schaltet um). */
+function InactiveProviderStrip({ icon, name, summary, dot, onSelect, onNew, newTitle }: {
+  icon: string; name: string; summary?: string; dot?: string;
+  onSelect: () => void; onNew?: () => void; newTitle?: string;
+}) {
+  return (
+    <div className="sb-inactive-strip">
+      <button type="button" className="sb-inactive-btn" onClick={onSelect} title={name}>
+        <Icon name={icon} size={12} />
+        <span className="sb-inactive-name">{name}</span>
+        {summary && <span className={`sb-inactive-sum ${dot === "err" ? "err" : dot === "warn" ? "warn" : ""}`}>{summary}</span>}
+        {dot && <span className={`lv-dot ${dot}`} aria-hidden="true" />}
+      </button>
+      {onNew && (
+        <button type="button" className="lv-btn sb-icon" title={newTitle} aria-label={newTitle} onClick={onNew}>
+          <Icon name="plus" size={12} />
+        </button>
+      )}
+    </div>
+  );
+}
+
 /** Lokale Claude-ACP-Karte: zeigt Konto, 5h-/Wochen-Kontingent und Schnellstart oder 1-Klick-Adapter-Installation. */
-function ClaudeCard({ c }: { c: NonNullable<SidebarState["claude"]> }) {
-  const groups = useMemo(() => prepareQuotaGroups(c.usage), [c.usage]);
+function ClaudeCard({ c, groups, health }: {
+  c: NonNullable<SidebarState["claude"]>;
+  groups: QuotaGroupView[];
+  health: ReturnType<typeof summarizeQuotaHealth>;
+}) {
+  const dot = c.installing ? "run"
+    : (c.error || health.level === "empty") ? "err"
+    : (!c.available || health.level === "warn") ? "warn"
+    : "ok";
   const title = c.accountLabel || "Claude";
   return (
-    <section className={`sb-quota sb-claude ${c.error ? "has-warn" : ""}`} aria-label="Claude">
+    <section className={`sb-quota sb-claude ${c.error || health.level === "empty" ? "has-warn" : ""}`} aria-label="Claude">
       <div className="sb-q-head">
         <div className="sb-claude-head">
           <Icon name="bot" size={12} />
           <span className="sb-q-head-label">{title}</span>
-          <span className={`lv-dot ${c.installing ? "run" : c.error ? "err" : c.connected ? "ok" : c.available ? "ok" : "warn"}`} />
+          <span className={`lv-dot ${dot}`} aria-hidden="true" />
         </div>
         <div className="sb-claude-actions">
           {c.available && (
@@ -227,12 +296,10 @@ function ClaudeCard({ c }: { c: NonNullable<SidebarState["claude"]> }) {
 }
 
 /** Konto- & Kontingent-Karte: % übrig, voller Balken mit Zeit-Marker, Reset & Prognose beide sichtbar. */
-function Quota({ state, open, onToggle, expanded, onToggleExpanded, fallbackOpen, onToggleFallback }: {
-  state: SidebarState; open: boolean; onToggle: () => void; expanded: boolean; onToggleExpanded: () => void;
+function Quota({ state, groups, open, onToggle, expanded, onToggleExpanded, fallbackOpen, onToggleFallback }: {
+  state: SidebarState; groups: QuotaGroupView[]; open: boolean; onToggle: () => void; expanded: boolean; onToggleExpanded: () => void;
   fallbackOpen: boolean; onToggleFallback: () => void;
 }) {
-  // levity.sidebar.hiddenQuotaGroups: einzelne Kontingent-Gruppen (z. B. "claude") ausblenden
-  const groups = useMemo(() => prepareQuotaGroups(visibleQuotaGroups(state.usage, state.hiddenQuotaGroups)), [state.usage, state.hiddenQuotaGroups]);
   const totalBuckets = groups.reduce((n, g) => n + g.buckets.length, 0);
   const canCompact = totalBuckets > COMPACT_BUCKET_LIMIT;
   const compact = canCompact && !expanded;
@@ -338,10 +405,10 @@ function Fallback({ state, open, onToggle }: { state: SidebarState; open: boolea
           <div className="sb-seg" role="radiogroup" aria-label={t("When a quota runs out")}>
             {FALLBACK_MODES.map((m) => (
               <button key={m.mode} type="button" role="radio" aria-checked={mode === m.mode} className={mode === m.mode ? "on" : ""}
+                title={t(m.help)}
                 onClick={() => mode !== m.mode && send({ type: "setFallback", mode: m.mode })}>{t(m.label)}</button>
             ))}
           </div>
-          <p className="sb-fb-help">{t(label.help)}</p>
           {mode !== "off" && models.length > 0 && (
             <label className="sb-fb-row">
               <span>{t("Prefer")}</span>
@@ -555,9 +622,7 @@ function Account({ state }: { state: SidebarState }) {
   return (
     <div className="sb-account">
       <div className="sb-who">
-        <span className="sb-avatar"><Icon name="user" size={13} /></span>
         <div className="sb-who-text">
-          <span className="sb-who-name">{state.tier ?? t("agy account")}</span>
           <span className="sb-who-sub">{acc.method ? `${t("Signed in")} ${methodLabel(acc.method)}` : t("Signed in")}</span>
         </div>
         {acc.canLogout && <>
@@ -631,6 +696,8 @@ function Reserve({ r }: { r: NonNullable<SidebarState["account"]["reserve"]> }) 
   const defaultStop = bal !== undefined ? (b.stopUsd ?? Math.round(bal * 0.9 * 100) / 100) : 0;
   const [dragStop, setDragStop] = useState<number | null>(null);
   const pendingStop = useRef<number | null>(null);
+  const defaultStopRef = useRef(defaultStop);
+  defaultStopRef.current = defaultStop;
 
   useEffect(() => {
     setDragStop(null);
@@ -642,14 +709,17 @@ function Reserve({ r }: { r: NonNullable<SidebarState["account"]["reserve"]> }) 
     const next = pendingStop.current;
     pendingStop.current = null;
     setDragStop(null);
-    if (Math.abs(next - defaultStop) >= 0.005) send({ type: "reserveStop", usd: next });
+    if (Math.abs(next - defaultStopRef.current) >= 0.005) send({ type: "reserveStop", usd: next });
   };
+  const commitStopRef = useRef(commitStop);
+  commitStopRef.current = commitStop;
 
   useEffect(() => {
     if (dragStop === null) return;
-    window.addEventListener("pointerup", commitStop);
-    return () => window.removeEventListener("pointerup", commitStop);
-  });
+    const onUp = () => commitStopRef.current();
+    window.addEventListener("pointerup", onUp);
+    return () => window.removeEventListener("pointerup", onUp);
+  }, [dragStop !== null]);
 
   if (r.state === "none") {
     return (
@@ -669,7 +739,6 @@ function Reserve({ r }: { r: NonNullable<SidebarState["account"]["reserve"]> }) 
   const on = r.state === "ready";
   const stopVal = dragStop ?? defaultStop;
   const spent = b.spentUsd;
-  const left = bal !== undefined ? Math.max(0, bal - spent) : 0;
   const spentPct = bal ? Math.min(100, (spent / bal) * 100) : 0;
   const stopPct = bal ? Math.min(100, Math.max(0, (stopVal / bal) * 100)) : 0;
   const step = bal !== undefined ? (bal >= 50 ? 0.5 : bal >= 5 ? 0.1 : 0.05) : 0.1;
@@ -689,31 +758,37 @@ function Reserve({ r }: { r: NonNullable<SidebarState["account"]["reserve"]> }) 
       ? t("estimated · {0} tokens, {1}% from cache", fmtTok(b.tokens), cachePct)
       : t("estimated · {0} tokens", fmtTok(b.tokens)))
     : t("estimated");
-  const statusLine = r.paused === "key" ? null
-    : r.paused === "credit" ? null
+  const statusLine = r.paused === "key" || r.paused === "credit" ? null
     : r.paused === "limit" ? t("Stop limit reached – drag higher or enter a new balance")
     : r.paused === "error" ? `${t("Paused after an error until")} ${r.pausedUntil ? formatReset(r.pausedUntil) : ""}`.trim()
     : r.chats > 0 ? t("Active in {0} chats", r.chats)
-    : t("Ready");
+    : undefined;
+  const fullTip = [
+    t("Used when your plan's quota is used up – see \"When a quota runs out\". Billed to your own Google Cloud project; set a spending limit in AI Studio."),
+    bal !== undefined ? (setDate ? t("Balance per AI Studio: {0} ({1})", fmtUsd(bal), setDate) : t("Balance per AI Studio: {0}", fmtUsd(bal))) : "",
+    tokenNote,
+    statusLine ?? "",
+  ].filter(Boolean).join("\n");
 
   return (
-    <div className={`sb-res ${iconTone}`} title={t("Used when your plan's quota is used up – see \"When a quota runs out\". Billed to your own Google Cloud project; set a spending limit in AI Studio.")}>
+    <div className={`sb-res ${iconTone}`} title={fullTip}>
       <div className="sb-res-head">
-        <span className="sb-remote-icon"><Icon name="bolt" size={12} /></span>
-        <div className="sb-who-text">
-          <span className="sb-remote-name">
-            {t("Gemini reserve")}
-            {on && r.chats > 0 && <span className="lv-dot ok" />}
-          </span>
-          {statusLine && <span className={`sb-who-sub ${r.paused ? "sb-res-warn" : ""}`}>{statusLine}</span>}
-        </div>
+        <span className="sb-res-icon"><Icon name="bolt" size={11} /></span>
+        <span className="sb-res-title">{t("Reserve")}</span>
+        {bal !== undefined ? (
+          <span className="sb-res-inline-val">{fmtUsd(spent)} / {fmtUsd(bal)}</span>
+        ) : (
+          <span className="sb-res-inline-val">{t("~{0} this month", fmtUsd(spent))}</span>
+        )}
+        {on && r.chats > 0 && <span className="lv-dot ok" aria-hidden="true" />}
+        <span className="sb-res-spacer" />
         <div className="sb-res-actions">
           <button type="button" className="lv-btn sb-icon" title={t("Open AI Studio billing")} aria-label={t("Open AI Studio billing")}
-            onClick={() => send({ type: "reserve", action: "billing" })}><Icon name="external" size={12} /></button>
+            onClick={() => send({ type: "reserve", action: "billing" })}><Icon name="external" size={11} /></button>
           <button type="button" className="lv-btn sb-icon" title={t("Enter or update prepaid balance")} aria-label={t("Enter or update prepaid balance")}
-            onClick={() => send({ type: "reserve", action: "balance" })}><Icon name="edit" size={12} /></button>
+            onClick={() => send({ type: "reserve", action: "balance" })}><Icon name="edit" size={11} /></button>
           <button type="button" className="lv-btn sb-icon danger" title={t("Remove the Gemini reserve and its API key")} aria-label={t("Remove the Gemini reserve and its API key")}
-            onClick={() => send({ type: "reserve", action: "remove" })}><Icon name="trash" size={12} /></button>
+            onClick={() => send({ type: "reserve", action: "remove" })}><Icon name="trash" size={11} /></button>
         </div>
       </div>
 
@@ -734,11 +809,12 @@ function Reserve({ r }: { r: NonNullable<SidebarState["account"]["reserve"]> }) 
         </div>
       )}
 
+      {r.paused !== "key" && r.paused !== "credit" && statusLine && (
+        <div className={`sb-res-status ${r.paused ? "sb-res-warn" : ""}`}>{statusLine}</div>
+      )}
+
       {bal !== undefined ? (
-        <div className="sb-res-budget">
-          <div className="sb-res-bal">
-            <span>{setDate ? t("Balance per AI Studio: {0} ({1})", fmtUsd(bal), setDate) : t("Balance per AI Studio: {0}", fmtUsd(bal))}</span>
-          </div>
+        <div className="sb-res-bar-row">
           <div className={`sb-res-bar-wrap ${barTone} ${dragStop !== null ? "dragging" : ""}`} title={t("Drag to set the stop limit (currently {0})", fmtUsd(stopVal))}>
             <div className="sb-res-track">
               <div className="sb-res-fill" style={{ width: `${spentPct}%` }} />
@@ -762,18 +838,11 @@ function Reserve({ r }: { r: NonNullable<SidebarState["account"]["reserve"]> }) 
               onBlur={commitStop}
             />
           </div>
-          <div className="sb-res-nums">
-            <span>{t("~{0} spent · ~{1} left", fmtUsd(spent), fmtUsd(left))}</span>
-            <span className={`sb-res-stop ${dragStop !== null || r.paused === "limit" ? "hl" : ""}`}>{t("Stop at {0}", fmtUsd(stopVal))}</span>
-          </div>
-          <div className="sb-res-note">{tokenNote}</div>
+          <span className={`sb-res-stop ${dragStop !== null || r.paused === "limit" ? "hl" : ""}`}>{t("Stop {0}", fmtUsd(stopVal))}</span>
         </div>
       ) : r.paused !== "key" && r.paused !== "credit" && (
         <div className="sb-res-empty">
-          <div className="sb-res-empty-text">
-            <span className="sb-res-month">{t("~{0} this month", fmtUsd(spent))}</span>
-            <span className="sb-res-note">{tokenNote}</span>
-          </div>
+          <span className="sb-res-note">{tokenNote}</span>
           <button type="button" className="lv-btn secondary" onClick={() => send({ type: "reserve", action: "balance" })}>{t("Enter balance")}</button>
         </div>
       )}

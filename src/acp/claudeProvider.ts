@@ -4,7 +4,7 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { execFile } from "node:child_process";
+import { execFile, type ChildProcess } from "node:child_process";
 import { AcpConnection, type ClientRequestHandler } from "../agy/acpConnection";
 import { isUncPath } from "../util/security";
 import { parseClaudeAuth, parseClaudeQuota, type ClaudeProviderStatus } from "../shared/provider";
@@ -210,6 +210,8 @@ export class ClaudeAcpService {
   private usage?: UsageGroup[];
   private lastError?: string;
   private installing = false;
+  private installProc?: ChildProcess;
+  private refreshInFlight?: Promise<ClaudeSessionRecord[]>;
   private remoteSessions: ClaudeSessionRecord[] = [];
   private disposed = false;
 
@@ -284,20 +286,33 @@ export class ClaudeAcpService {
           env,
         },
       );
-      conn.on("notification", (method: string, params: unknown) => this.onNotification(method, params));
+      conn.on("notification", (method: string, params: unknown) => {
+        if (this.conn !== conn) return;
+        this.onNotification(method, params);
+      });
       conn.on("exit", () => {
-        if (this.conn === conn) this.conn = undefined;
+        if (this.conn !== conn) return;
+        this.conn = undefined;
         this.deps.onExit();
         this.deps.onChange();
       });
       this.conn = conn;
     }
+    const conn = this.conn;
     try {
-      await this.conn.start(this.deps.clientVersion());
+      await conn.start(this.deps.clientVersion());
+      if (this.disposed || this.conn !== conn) {
+        conn.dispose();
+        throw new Error("Claude ACP connection superseded or disposed.");
+      }
       this.lastError = undefined;
       this.deps.onChange();
-      return this.conn;
+      return conn;
     } catch (e) {
+      if (this.conn === conn) {
+        this.conn = undefined;
+        conn.dispose();
+      }
       this.lastError = e instanceof Error ? e.message : String(e);
       this.deps.onChange();
       throw e;
@@ -327,23 +342,41 @@ export class ClaudeAcpService {
     }
   }
 
+  recordSessionTitle(sessionId: string, title: string): void {
+    const existing = this.remoteSessions.find((s) => s.sessionId === sessionId);
+    if (existing) existing.title = title;
+    else this.remoteSessions.unshift({ sessionId, title, cwd: this.deps.getWorkspaceCwd(), updatedAt: new Date().toISOString() });
+  }
+
   async refreshSessions(): Promise<ClaudeSessionRecord[]> {
+    if (this.disposed) return this.remoteSessions;
     const cwd = this.deps.getWorkspaceCwd();
     if (!cwd) return this.remoteSessions;
     const status = this.status();
     if (!status.available) return [];
-    try {
-      const conn = await this.connection();
-      const res = await conn.request<{ sessions?: ClaudeSessionRecord[] }>("session/list", { cwd }, 20_000);
-      this.remoteSessions = Array.isArray(res?.sessions) ? res.sessions : [];
-      this.lastError = undefined;
-      this.deps.onChange();
-      return this.remoteSessions;
-    } catch (e) {
-      this.lastError = e instanceof Error ? e.message : String(e);
-      this.deps.onChange();
-      return this.remoteSessions;
-    }
+    if (this.refreshInFlight) return this.refreshInFlight;
+    const run = (async () => {
+      try {
+        const conn = await this.connection();
+        const res = await conn.request<{ sessions?: ClaudeSessionRecord[] }>("session/list", { cwd }, 20_000);
+        if (this.disposed) return this.remoteSessions;
+        this.remoteSessions = Array.isArray(res?.sessions) ? res.sessions : [];
+        this.lastError = undefined;
+        this.deps.onChange();
+        return this.remoteSessions;
+      } catch (e) {
+        if (!this.disposed) {
+          this.lastError = e instanceof Error ? e.message : String(e);
+          this.deps.onChange();
+        }
+        return this.remoteSessions;
+      }
+    })();
+    this.refreshInFlight = run;
+    void run.finally(() => {
+      if (this.refreshInFlight === run) this.refreshInFlight = undefined;
+    });
+    return run;
   }
 
   async deleteSession(sessionId: string): Promise<void> {
@@ -355,7 +388,7 @@ export class ClaudeAcpService {
 
   /** Installiert `@agentclientprotocol/claude-agent-acp` lokal in `<globalStorage>/acp`. */
   async installAdapter(): Promise<boolean> {
-    if (this.installing) return false;
+    if (this.disposed || this.installing) return false;
     this.installing = true;
     this.lastError = undefined;
     this.deps.onChange();
@@ -365,42 +398,60 @@ export class ClaudeAcpService {
       const runtime = resolveNodeRuntime();
       const npmCli = path.join(path.dirname(runtime.command), "node_modules", "npm", "bin", "npm-cli.js");
       const useNodeNpm = isRegularFile(npmCli);
-      const bin = useNodeNpm ? runtime.command : (process.platform === "win32" ? "npm.cmd" : "npm");
-      const args = [
-        ...(useNodeNpm ? [npmCli] : []),
-        "install", "--prefix", targetDir, "--no-audit", "--no-fund", ADAPTER_PKG,
-      ];
+      const installArgs = ["install", "--prefix", targetDir, "--no-audit", "--no-fund", "--ignore-scripts", ADAPTER_PKG];
+      const useComSpec = !useNodeNpm && process.platform === "win32";
+      const bin = useNodeNpm
+        ? runtime.command
+        : useComSpec
+          ? (process.env.ComSpec || "cmd.exe")
+          : "npm";
+      const quoteWin = (a: string) => (/[\s"&|<>^]/.test(a) ? `"${a.replace(/"/g, '""')}"` : a);
+      const args = useNodeNpm
+        ? [npmCli, ...installArgs]
+        : useComSpec
+          ? ["/d", "/s", "/c", `npm.cmd ${installArgs.map(quoteWin).join(" ")}`]
+          : installArgs;
+      const env: NodeJS.ProcessEnv = { ...process.env };
+      if (useNodeNpm) Object.assign(env, runtime.extraEnv);
+      else delete env.ELECTRON_RUN_AS_NODE;
       await new Promise<void>((resolve, reject) => {
-        execFile(
+        const proc = execFile(
           bin,
           args,
-          { windowsHide: true, timeout: 180_000, env: { ...process.env, ...runtime.extraEnv } },
+          { windowsHide: true, timeout: 180_000, env },
           (err, _stdout, stderr) => {
+            if (this.installProc === proc) this.installProc = undefined;
             if (err) reject(new Error(String(stderr || err.message).trim()));
             else resolve();
           },
         );
+        this.installProc = proc;
       });
+      if (this.disposed) return false;
       this.redetect();
       return !!this.paths.adapterEntry;
     } catch (e) {
-      this.lastError = e instanceof Error ? e.message : String(e);
+      if (!this.disposed) this.lastError = e instanceof Error ? e.message : String(e);
       return false;
     } finally {
       this.installing = false;
-      this.deps.onChange();
+      if (!this.disposed) this.deps.onChange();
     }
   }
 
   reset(): void {
-    this.conn?.dispose();
+    const old = this.conn;
     this.conn = undefined;
-    this.deps.onChange();
+    old?.dispose();
+    if (!this.disposed) this.deps.onChange();
   }
 
   dispose(): void {
     this.disposed = true;
-    this.conn?.dispose();
+    const old = this.conn;
     this.conn = undefined;
+    old?.dispose();
+    this.installProc?.kill();
+    this.installProc = undefined;
   }
 }

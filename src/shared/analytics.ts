@@ -10,7 +10,8 @@ export type SavingsKind =
   | "budget_stop"
   | "model_downgrade"
   | "quota_fallback"
-  | "gemini_handoff";
+  | "gemini_handoff"
+  | "gemini_handoff_answered";
 
 export interface TurnAnalyticsEvent {
   v: 1;
@@ -59,6 +60,7 @@ export interface SavingsSummary {
   modelDowngrades: number;
   quotaFallbacks: number;
   geminiHandoffs: number;
+  geminiHandoffsAnswered: number;
   handoffTokens: number;
 }
 
@@ -263,17 +265,25 @@ function inRange(ts: number, range: AnalyticsRange, now: number, todayKey: strin
   switch (range) {
     case "today":
       return localDateKey(ts) === todayKey;
-    case "7d":
-      return ts >= now - 7 * DAY_MS && ts <= now + DAY_MS;
-    case "30d":
-      return ts >= now - 30 * DAY_MS && ts <= now + DAY_MS;
+    case "7d": {
+      const base = new Date(now);
+      const start = new Date(base.getFullYear(), base.getMonth(), base.getDate() - 6).getTime();
+      const end = new Date(base.getFullYear(), base.getMonth(), base.getDate() + 1).getTime();
+      return ts >= start && ts < end;
+    }
+    case "30d": {
+      const base = new Date(now);
+      const start = new Date(base.getFullYear(), base.getMonth(), base.getDate() - 29).getTime();
+      const end = new Date(base.getFullYear(), base.getMonth(), base.getDate() + 1).getTime();
+      return ts >= start && ts < end;
+    }
     case "all":
       return true;
   }
 }
 
 function applySavingEvent(savings: SavingsSummary, event: SavingsAnalyticsEvent, dayPoint: DailyPoint | undefined): void {
-  savings.total += 1;
+  if (event.kind !== "gemini_handoff_answered") savings.total += 1;
   switch (event.kind) {
     case "watchdog_stop":
       savings.watchdogStops += 1;
@@ -291,8 +301,11 @@ function applySavingEvent(savings: SavingsSummary, event: SavingsAnalyticsEvent,
       savings.geminiHandoffs += 1;
       savings.handoffTokens += nonNeg(event.tokensEstimated);
       break;
+    case "gemini_handoff_answered":
+      savings.geminiHandoffsAnswered += 1;
+      break;
   }
-  if (dayPoint) dayPoint.savings += 1;
+  if (dayPoint && event.kind !== "gemini_handoff_answered") dayPoint.savings += 1;
 }
 
 interface UsageBucket {
@@ -345,6 +358,7 @@ export function aggregateAnalytics(
     modelDowngrades: 0,
     quotaFallbacks: 0,
     geminiHandoffs: 0,
+    geminiHandoffsAnswered: 0,
     handoffTokens: 0,
   };
 

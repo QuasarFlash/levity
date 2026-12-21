@@ -54,11 +54,15 @@ export function scrubber(workspace: string | undefined, home = os.homedir()): (s
   add(home, "~");
   // Secrets/Tokens in Befehlszeilen, URLs und Headern redigieren
   const secretRules: [RegExp, string][] = [
+    [/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g, "[REDACTED PRIVATE KEY]"],
     [/\b(Bearer|Basic|Token)\s+[A-Za-z0-9._~+/=-]{12,}/gi, "$1 [REDACTED]"],
-    [/\b((?:sk|ghp|gho|ghu|ghs|ghr|glpat|xox[baprs]|AIza)[A-Za-z0-9_-]{12,})\b/g, "[REDACTED]"],
+    [/\b((?:sk|ghp|gho|ghu|ghs|ghr|glpat|xox[baprs]|AIza|AKIA|ASIA|npm_|ya29\.|AQ\.)[A-Za-z0-9_.-]{12,})\b/g, "[REDACTED]"],
+    [/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g, "[REDACTED]"],
     [/([?&](?:token|api_?key|key|secret|password|auth|access_token)=)[^&\s"'<>]+/gi, "$1[REDACTED]"],
     [/(https?:\/\/[^/\s:@]+:)[^@\s/]+@/gi, "$1[REDACTED]@"],
-    [/(\b(?:TOKEN|SECRET|API_KEY|PASSWORD|AUTH_TOKEN|ACCESS_TOKEN)=)[^\s"'&;]+/gi, "$1[REDACTED]"],
+    [/(\b(?:TOKEN|SECRET|API_KEY|PASSWORD|AUTH_TOKEN|ACCESS_TOKEN)\s*[=:]\s*["']?)[^\s"'&;,}]+/gi, "$1[REDACTED]"],
+    [/("(?:api_?key|secret|password|access_?token|auth_?token|client_?secret)"\s*:\s*")[^"]+(")/gi, "$1[REDACTED]$2"],
+    [/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, "[REDACTED EMAIL]"],
   ];
   return (s: string) => {
     let out = rules.reduce((t, [re, to]) => t.replace(re, to), s);
@@ -306,7 +310,7 @@ export function replayHtml(data: ReplayData, js: string, css: string, themeVars:
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="generator" content="Levity ${esc(data.version)}">
 <title>${esc(data.title)} – Levity replay</title>
-<style>:root{${themeVars}}html,body{background:var(--vscode-editor-background);color:var(--vscode-foreground);margin:0}</style>
+<style>:root{${themeVars.replace(/<\/style/gi, "<\\/style")}}html,body{background:var(--vscode-editor-background);color:var(--vscode-foreground);margin:0}</style>
 <style>${css.replace(/<\/style/gi, "<\\/style")}</style>
 </head>
 <body>

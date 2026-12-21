@@ -347,5 +347,8 @@
   "Sidebar Fallback & Reserve Balance Bar": "侧边栏回退控制与备用余额进度条",
   "Choose what happens when a quota runs out right in the sidebar, track your AI Studio prepaid balance with a draggable stop-limit slider, and sync reserve chats reliably.": "直接在侧边栏选择配额用完时的处理方式，通过可拖动停止上限滑块跟踪 AI Studio 预付余额，并可靠同步备用会话记录。",
   "Agent Studio & Git-Native YAML Teams": "Agent Studio 与 Git 原生 YAML 团队",
-  "Store team presets as Git-friendly YAML files (.agents/teams/*.yaml), build multi-stage teams visually, and start custom subagents from 1-click templates.": "将团队预设保存为便于 Git 管理的 YAML 文件（.agents/teams/*.yaml），可视化编排多阶段团队，并从一键模板启动自定义子代理。"
+  "Store team presets as Git-friendly YAML files (.agents/teams/*.yaml), build multi-stage teams visually, and start custom subagents from 1-click templates.": "将团队预设保存为便于 Git 管理的 YAML 文件（.agents/teams/*.yaml），可视化编排多阶段团队，并从一键模板启动自定义子代理。",
+  "Ask Gemini (Web)": "询问 Gemini (Web)",
+  "Gemini package copied again": "已重新复制 Gemini (Web) 数据包",
+  "Gemini (Web) handoff:": "Gemini (Web) 交接："
 }

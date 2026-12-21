@@ -279,7 +279,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
         };
       },
       clientVersion: () => this.version,
-      onSessionUpdate: (params) => this.onNotification("session/update", params),
+      onSessionUpdate: (params) => this.onNotification("session/update", params, "claude"),
       onClientRequest: (method, params) => this.onClientRequest(method, params),
       onExit: () => {
         for (const p of this.panels) {
@@ -564,7 +564,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
       const conn = await this.connection();
       // Offene Sitzungen im frisch gestarteten agy-Prozess wieder laden, damit „Retry“ sofort funktioniert
       for (const p of this.panels) {
-        if (!p.sessionId || p.isClosed || this.reserveCoord.isInReserve(p)) continue;
+        if (!p.sessionId || p.isClosed || p.provider === "claude" || this.reserveCoord.isInReserve(p)) continue;
         try {
           const cwd = this.sessionCwd(p.sessionId);
           const res = await conn.request<any>("session/load", { sessionId: p.sessionId, cwd, mcpServers: [] }, 60_000);
@@ -598,7 +598,11 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
     this.reserveCoord.clearMainOpened();
     if (!main) return true;
     const exited = main.running
-      ? new Promise<void>((r) => { main.once("exit", () => r()); setTimeout(r, 1_500); })
+      ? new Promise<void>((r) => {
+        const done = () => { clearTimeout(t); main.off("exit", done); r(); };
+        const t = setTimeout(done, 1_500);
+        main.once("exit", done);
+      })
       : Promise.resolve();
     main.dispose();
     await exited;
@@ -703,9 +707,11 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
         (method, params) => this.onClientRequest(method, params),
         (line) => this.output.debug(line),
       );
-      conn.on("notification", (method: string, params: any) => this.onNotification(method, params));
+      conn.on("notification", (method: string, params: any) => this.onNotification(method, params, "agy"));
       conn.on("exit", () => {
-        if (this.conn === conn) this.reserveCoord.clearMainOpened();
+        if (this.conn !== conn) return;
+        this.conn = undefined;
+        this.reserveCoord.clearMainOpened();
         for (const p of this.panels) {
           if (p.provider === "claude" || this.reserveCoord.isInReserve(p)) continue; // läuft in anderem Prozess weiter
           if (p.busy) { p.busy = false; p.post({ type: "turnEnd", stopReason: "error" }); }
@@ -715,29 +721,49 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
       });
       this.conn = conn;
     }
-    if (!this.conn.initialized) await this.conn.start(this.version);
-    return this.conn;
+    const conn = this.conn;
+    if (!conn.initialized) {
+      try {
+        await conn.start(this.version);
+      } catch (e) {
+        if (this.conn === conn) {
+          this.conn = undefined;
+          conn.dispose();
+        }
+        throw e;
+      }
+    }
+    if (this.conn !== conn) throw new Error("agy connection superseded during start.");
+    return conn;
   }
 
-  private onNotification(method: string, params: any): void {
+  private onNotification(method: string, params: any, source: ProviderId = "agy"): void {
     if (method !== "session/update") return;
-    const panel = this.bySession.get(params?.sessionId);
+    const rawPanel = this.bySession.get(params?.sessionId);
+    const panel = rawPanel && rawPanel.provider === source ? rawPanel : undefined;
     let update = params?.update;
     if (!update) return;
-    // Beim Umzug lädt agy den Verlauf erneut – der steht schon im Chat, nicht doppelt zeigen
-    if (this.reserveCoord.isMuted(params.sessionId) && !["config_option_update", "current_mode_update", "available_commands_update", "usage_update"].includes(update.sessionUpdate)) return;
-    if (panel) update = this.reserveCoord.observeUpdate(panel, update);
+    if (source === "agy") {
+      // Beim Umzug lädt agy den Verlauf erneut – der steht schon im Chat, nicht doppelt zeigen
+      if (this.reserveCoord.isMuted(params.sessionId) && !["config_option_update", "current_mode_update", "available_commands_update", "usage_update"].includes(update.sessionUpdate)) return;
+      if (panel) update = this.reserveCoord.observeUpdate(panel, update);
+    }
     if (update.sessionUpdate === "session_info_update" && update.title) {
       const custom = this.customTitle(params.sessionId);
       if (panel) panel.setTitle(custom ?? update.title);
-      const rs = this.remoteSessions.find((s) => s.sessionId === params.sessionId)
-        ?? this.claudeService.sessions.find((s) => s.sessionId === params.sessionId);
-      if (rs) rs.title = update.title;
-      else if (!this.deletedSessions.has(params.sessionId)) this.remoteSessions.unshift({ sessionId: params.sessionId, title: update.title, cwd: this.workspaceCwd, updatedAt: new Date().toISOString() });
+      if (source === "claude") {
+        if (!this.deletedSessions.has(params.sessionId)) {
+          this.claudeService.recordSessionTitle(params.sessionId, update.title);
+        }
+      } else {
+        const rs = this.remoteSessions.find((s) => s.sessionId === params.sessionId);
+        if (rs) rs.title = update.title;
+        else if (!this.deletedSessions.has(params.sessionId)) this.remoteSessions.unshift({ sessionId: params.sessionId, title: update.title, cwd: this.workspaceCwd, updatedAt: new Date().toISOString() });
+      }
       this.changed.fire();
       if (custom) return; // eigener Titel hat Vorrang, auch im Chat-Kopf
     }
-    if ((update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") && update.name === "invoke_subagent") {
+    if (source === "agy" && (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") && update.name === "invoke_subagent") {
       // agy legt die Unteragenten-Dateien kurz nach dem Aufruf an → zweimal nachsehen
       const w = this.watchers.get(params.sessionId);
       w?.poke();
@@ -914,6 +940,11 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
   openAgentMap(panel: ChatPanel, viewColumn?: vscode.ViewColumn): void {
     const id = panel.sessionId;
     if (!id) return;
+    // Standardmäßig als Overlay direkt im Chat öffnen – nur bei explizitem Andocken einen Tab öffnen.
+    if (!viewColumn) {
+      panel.post({ type: "openAgentMapOverlay" });
+      return;
+    }
     const existing = this.agentMaps.get(id);
     if (existing) { existing.reveal(viewColumn); return; }
     const map = new AgentMapPanel(this.context.extensionUri, panel.title,
@@ -1063,9 +1094,9 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
       const res = await conn.request<any>("session/new", { cwd: this.workspaceCwd ?? process.cwd(), mcpServers: [] }, 60_000);
       this.setupAuth.learnTier(res);
       let configOptions: ConfigOption[] = res?.configOptions ?? [];
-      configOptions = await this.applyDefaults(res.sessionId, configOptions);
+      configOptions = await this.applyDefaults(conn, res.sessionId, configOptions);
       const wished = configOptions;
-      const auto = await this.avoidEmptyModel(res.sessionId, configOptions);
+      const auto = await this.avoidEmptyModel(conn, res.sessionId, configOptions);
       if (auto) configOptions = auto.configOptions;
       if (panel.isClosed) return panel;
       this.bySession.set(res.sessionId, panel);
@@ -1085,12 +1116,12 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
   }
 
   /** Neues Gespräch: Ist das Kontingent des Modells leer, auf ein Modell mit freiem Kontingent wechseln. */
-  private async avoidEmptyModel(sessionId: string, opts: ConfigOption[]): Promise<{ configOptions: ConfigOption[]; from: string; to: string } | undefined> {
+  private async avoidEmptyModel(conn: AcpConnection, sessionId: string, opts: ConfigOption[]): Promise<{ configOptions: ConfigOption[]; from: string; to: string } | undefined> {
     const model = opts.find((o) => o.id === "model");
     const check = checkModelQuota(model, this.usage);
     if (!model || !check?.alternative) return undefined;
     try {
-      const r = await this.conn!.request<any>("session/set_config_option", { sessionId, configId: model.id, value: check.alternative.value }, 30_000);
+      const r = await conn.request<any>("session/set_config_option", { sessionId, configId: model.id, value: check.alternative.value }, 30_000);
       const from = model.options.find((o) => o.value === model.currentValue)?.name ?? String(model.currentValue);
       return { configOptions: r?.configOptions ?? opts, from, to: check.alternative.name };
     } catch (e) {
@@ -1099,7 +1130,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
     }
   }
 
-  private async applyDefaults(sessionId: string, opts: ConfigOption[]): Promise<ConfigOption[]> {
+  private async applyDefaults(conn: AcpConnection, sessionId: string, opts: ConfigOption[]): Promise<ConfigOption[]> {
     const cfg = vscode.workspace.getConfiguration("levity");
     const wanted: [string, string | undefined][] = [
       ["model", cfg.get<string>("defaultModel") || undefined],
@@ -1112,7 +1143,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
       const value = wish && opt?.options.find((o) => o.value === wish || o.value.toLowerCase() === wish.toLowerCase() || o.name.toLowerCase() === wish.toLowerCase())?.value;
       if (!value || !opt || opt.currentValue === value) continue;
       try {
-        const r = await this.conn!.request<any>("session/set_config_option", { sessionId, configId: opt.id, value }, 30_000);
+        const r = await conn.request<any>("session/set_config_option", { sessionId, configId: opt.id, value }, 30_000);
         if (r?.configOptions) opts = r.configOptions;
       } catch (e) {
         this.output.warn(`could not set ${id}=${value}: ${errorText(e)}`);
@@ -1271,6 +1302,14 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
       const blocks = promptBlocks(text, mentions, extras, this.editorCtx.current);
       if (isClaude) {
         const c = await this.claudeService.connection();
+        if (panel.cancelRequested || panel.isClosed || panel.turnSeq !== turn) {
+          turnStopReason = "cancelled";
+          if (!panel.isClosed && panel.turnSeq === turn) {
+            showChanges();
+            panel.post({ type: "turnEnd", stopReason: "cancelled" });
+          }
+          return false;
+        }
         panel.activity.reset();
         turnExecuted = true;
         const res = await c.request<any>("session/prompt", { sessionId, prompt: blocks });
@@ -1365,7 +1404,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
         const cacheStats = turnExecuted && (input + cacheRead > 0)
           ? computeTurnCache({ input, cacheRead }, prevMeta, { atMs: nowMs, model: turnModel })
           : undefined;
-        if (turnExecuted) {
+        if (turnExecuted && (ok || input + cacheRead > 0)) {
           if (isCompact && ok && turnStopReason !== "cancelled") this.lastTurnMeta.delete(sessionId);
           else this.lastTurnMeta.set(sessionId, { atMs: nowMs, model: turnModel });
         }
@@ -1441,15 +1480,24 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
     if (!panel.sessionId) return;
     if (panel.provider === "claude") {
       const conn = this.claudeService.currentConnection;
-      if (!conn) return;
       panel.cancelPendingPermissions();
+      if (!conn) {
+        if (panel.busy) { panel.busy = false; panel.turnSeq++; panel.post({ type: "turnEnd", stopReason: "cancelled" }); this.changed.fire(); }
+        return;
+      }
       conn.notify("session/cancel", { sessionId: panel.sessionId });
     } else if (this.reserveCoord.cancelIfReserve(panel)) {
-      if (!this.reserveCoord.running) return;
       panel.cancelPendingPermissions();
+      if (!this.reserveCoord.running) {
+        if (panel.busy) { panel.busy = false; panel.turnSeq++; panel.post({ type: "turnEnd", stopReason: "cancelled" }); this.changed.fire(); }
+        return;
+      }
     } else {
-      if (!this.conn) return;
       panel.cancelPendingPermissions();
+      if (!this.conn) {
+        if (panel.busy) { panel.busy = false; panel.turnSeq++; panel.post({ type: "turnEnd", stopReason: "cancelled" }); this.changed.fire(); }
+        return;
+      }
       this.conn.notify("session/cancel", { sessionId: panel.sessionId });
     }
     // Sicherheits-Timeout: bleibt session/prompt nach cancel hängen, busy nach 5 s freigeben
@@ -1659,6 +1707,16 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
     });
   }
 
+  recordHandoffAnswered(): void {
+    this.recordAnalytics({
+      v: 1,
+      type: "saving",
+      at: new Date().toISOString(),
+      kind: "gemini_handoff_answered",
+      workspace: this.workspaceBasename(),
+    });
+  }
+
   firewallStatus(): FirewallStatus {
     const cfg = vscode.workspace.getConfiguration("levity");
     const rawBudget = cfg.get<number>("answerBudget", 0);
@@ -1677,7 +1735,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
   // ---------------- Replay, Agent Studio, „Mit agy beheben“ ----------------
 
   async openReplay(panel: ChatPanel): Promise<void> {
-    if (!panel.sessionId) return;
+    if (!panel.sessionId || panel.provider === "claude") return;
     await this.replaySession(panel.sessionId, panel.title);
   }
 
@@ -1708,10 +1766,12 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
   private listReplaySessions(): ReplaySessionChoice[] {
     const customTitles = this.context.globalState.get<Record<string, string>>(TITLES_KEY, {});
     const known = [
-      ...[...this.bySession.entries()].map(([sessionId, panel]) => ({
-        sessionId,
-        title: panel.title,
-      })),
+      ...[...this.bySession.entries()]
+        .filter(([, panel]) => panel.provider !== "claude")
+        .map(([sessionId, panel]) => ({
+          sessionId,
+          title: panel.title,
+        })),
       ...this.remoteSessions.map((s) => ({
         sessionId: s.sessionId,
         title: s.title,
@@ -1786,7 +1846,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
   async forkFromReplay(prompt: string, title: string): Promise<void> {
     if (!prompt.trim()) return;
     if (title.trim()) this.output.debug(`[replay] forkFromReplay from "${title}"`);
-    const panel = await this.newSession();
+    const panel = await this.newSession("agy");
     if (!panel.isClosed) panel.insertText(prompt);
   }
 
@@ -1827,7 +1887,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
       onChange: () => this.studioDirty(),
       theme: () => ({ type: "theme", ...this.accent() }),
       tryAgent: async (name) => {
-        const panel = await this.newSession();
+        const panel = await this.newSession("agy");
         panel.reveal();
         panel.post({ type: "insertText", text: tr("Use the \"{0}\" subagent to ", name) });
       },
@@ -1840,7 +1900,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
   }
 
   private async runTeam(team: TeamPreset, task: string): Promise<void> {
-    const panel = await this.newSession();
+    const panel = await this.newSession("agy");
     if (panel.isClosed || !panel.sessionId) return;
     panel.reveal();
     panel.post({ type: "sendPrompt", text: teamPrompt(team, task) });

@@ -40,7 +40,7 @@ test("analyzeAgentMap clusters sequential vs overlapping subagents into waves", 
   assert.ok(s.avgCacheRate !== null && Math.abs(s.avgCacheRate - 47_000 / 122_000) < 1e-6);
 });
 
-test("analyzeAgentMap defaults to timeline when a parent has > 5 direct children", () => {
+test("analyzeAgentMap keeps tree as default view even when a parent has > 5 direct children", () => {
   const root = mkNode({ id: "root", parentId: null, role: "Main", startedAt: "2026-12-17T10:00:00Z" });
   const kids = Array.from({ length: 6 }, (_, i) => mkNode({
     id: `k${i}`,
@@ -48,7 +48,7 @@ test("analyzeAgentMap defaults to timeline when a parent has > 5 direct children
     lastActivityAt: `2026-12-17T10:0${i}:30Z`,
   }));
   const s = analyzeAgentMap([root, ...kids], Date.parse("2026-12-17T10:15:00Z"));
-  assert.equal(s.defaultView, "timeline");
+  assert.equal(s.defaultView, "tree");
   assert.equal(s.waves.length, 6);
 });
 

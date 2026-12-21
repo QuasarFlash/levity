@@ -7,6 +7,7 @@
   --lv-border: var(--vscode-widget-border, var(--vscode-panel-border, rgba(128,128,128,.25)));
   --lv-subtle: color-mix(in srgb, var(--vscode-foreground) 6%, transparent);
   --lv-subtle-2: color-mix(in srgb, var(--vscode-foreground) 10%, transparent);
+  --lv-surface: var(--vscode-editorWidget-background, var(--lv-subtle-2));
   --lv-accent: var(--vscode-focusBorder);
   --lv-link: var(--vscode-textLink-foreground);
   --lv-ok: var(--vscode-testing-iconPassed, #3fb950);
@@ -32,6 +33,7 @@ body {
 }
 
 button { font: inherit; color: inherit; }
+button:focus-visible, [role="button"]:focus-visible { outline: 1px solid var(--lv-accent); outline-offset: 2px; }
 .lv-btn {
   display: inline-flex; align-items: center; gap: 6px;
   border: none; background: transparent; cursor: pointer;
@@ -76,4 +78,15 @@ button { font: inherit; color: inherit; }
     animation-duration: .01ms !important; animation-iteration-count: 1 !important;
     transition-duration: .01ms !important; scroll-behavior: auto !important;
   }
+}
+
+/* Hoher Kontrast (Windows Forced Colors): Verlaufs-Schrift und Rahmen lesbar halten */
+@media (forced-colors: active) {
+  .sb-wordmark, .rp-brand {
+    background: none !important;
+    -webkit-text-fill-color: CanvasText !important;
+    color: CanvasText !important;
+  }
+  .sb-toggle, .sb-meter, .sb-res-track { border: 1px solid CanvasText; }
+  .lv-btn.primary { border: 1px solid Highlight; }
 }

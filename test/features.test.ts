@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { forecastExhaustion, windowElapsedFraction } from "../src/shared/forecast";
-import { buildQuotaBucketView, prepareQuotaGroups, selectCompactBuckets, visibleQuotaGroups } from "../src/shared/sidebarQuota";
+import { buildQuotaBucketView, prepareQuotaGroups, selectCompactBuckets, summarizeQuotaHealth, visibleQuotaGroups } from "../src/shared/sidebarQuota";
 import { agentShares, maxUsed, quotaDelta, tokenSnapshot } from "../src/shared/receipt";
 import { Watchdog, detectLoop, isStalled } from "../src/agents/watchdog";
 import { eligibilityIssue } from "../src/shared/eligibility";
@@ -97,6 +97,34 @@ test("windowElapsedFraction and sidebarQuota: used %, disabled filtering, pace m
   // Kompaktauswahl wählt am stärksten ausgelastete aktive Buckets zuerst
   const top = selectCompactBuckets(prepared, 2);
   assert.deepEqual(top.map((e) => e.item.bucket.id), ["g-w", "c-w"]);
+
+  // Einheitliche Sortierung: 5h immer vor weekly, egal in welcher Reihenfolge die API liefert
+  const unsorted = prepareQuotaGroups([
+    {
+      name: "Gemini",
+      buckets: [
+        { id: "w", name: "Weekly", window: "weekly", remainingFraction: 0.88, resetTime: reset },
+        { id: "h", name: "5h", window: "5h", remainingFraction: 1, resetTime: reset },
+      ],
+    },
+  ], now);
+  assert.deepEqual(unsorted[0].buckets.map((b) => b.bucket.id), ["h", "w"]);
+  assert.equal(summarizeQuotaHealth(unsorted).level, "ok");
+
+  // Ein einzelner erschöpfter Bucket → empty (nie fälschlich ok)
+  const exhausted = prepareQuotaGroups([
+    {
+      name: "Claude",
+      buckets: [
+        { id: "h", name: "5h", window: "5h", remainingFraction: 1, resetTime: reset },
+        { id: "w", name: "Weekly", window: "weekly", remainingFraction: 0, resetTime: reset },
+      ],
+    },
+  ], now);
+  const exHealth = summarizeQuotaHealth(exhausted);
+  assert.equal(exHealth.level, "empty");
+  assert.equal(exHealth.worst?.bucket.id, "w");
+  assert.equal(summarizeQuotaHealth([]).level, "unknown");
 });
 
 test("receipt: quota delta per window and token shares per agent", () => {

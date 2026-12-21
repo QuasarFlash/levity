@@ -8,7 +8,9 @@ import { Bullet } from "./Blocks";
 
 const send = (m: ChatToHost) => post(m);
 
-export function ChangesCard({ set, undone, onCopyPr }: { set: ChangeSet; undone: string[]; onCopyPr?: () => void }) {
+export function ChangesCard({ set, undone, onCopyPr, onMirrorToGemini }: {
+  set: ChangeSet; undone: string[]; onCopyPr?: () => void; onMirrorToGemini?: () => void;
+}) {
   const [reviewIdx, setReviewIdx] = useState<number | null>(null);
   const [reviewed, setReviewed] = useState<string[]>([]);
   const isUndone = (p: string) => undone.includes(p);
@@ -53,6 +55,11 @@ export function ChangesCard({ set, undone, onCopyPr }: { set: ChangeSet; undone:
               <button type="button" className={`lv-btn ${reviewIdx !== null ? "primary" : "secondary"} changes-review-btn`}
                 onClick={() => (reviewIdx !== null ? setReviewIdx(null) : openAt(0))}>
                 <Icon name="eye" size={12} /> {reviewIdx !== null ? t("Done reviewing") : t("Review changes")}
+              </button>
+            )}
+            {onMirrorToGemini && (
+              <button type="button" className="lv-btn changes-mirror-btn" title={t("Mirror results, thoughts, and changes back to your Gemini (Web) chat")} onClick={onMirrorToGemini}>
+                <Icon name="sparkles" size={12} /> {t("Mirror to Gemini")}
               </button>
             )}
             {onCopyPr && (

@@ -11,6 +11,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { GitIgnore, isExcludedPath } from "../src/handoff/ignore";
 import { isSecretPath, redactSecrets, scanSecrets } from "../src/handoff/secrets";
 import { buildPackage, CUT_ORDER, estimateTokens, fenceFor, type SourcePart } from "../src/handoff/pack";
+import { extractExecutionMirror } from "../src/shared/contextText";
 import { MAX_NEEDS, parseAnswer } from "../src/handoff/answer";
 import { checkEditPath, planEdits, resolveInside } from "../src/handoff/edits";
 import { BROWSER_OPEN, GEMINI_FILTER, GEMINI_URL, openGemini, type BrowserDeps } from "../src/handoff/browser";
@@ -57,8 +58,8 @@ test("package: levels pick the right parts; the answer format and a random id ar
   assert.ok(l.parts.some((p) => p.kind === "large"));
 });
 
-test("package: budget cuts in the fixed order (map, imports, diff, knowledge, open file) – question and selection never", () => {
-  assert.deepEqual(CUT_ORDER.slice(0, 5), ["map", "import", "diff", "knowledge", "openFile"]);
+test("package: budget cuts in the fixed order (map, thoughts, import, chat, diff, knowledge, openFile) – question and selection never", () => {
+  assert.deepEqual(CUT_ORDER.slice(0, 7), ["map", "thoughts", "import", "chat", "diff", "knowledge", "openFile"]);
   const question = `Explain ${"q".repeat(3000)}`;
   const selection = big("SEL", 60);
   const sources = [
@@ -466,7 +467,9 @@ test("session: follow-ups send only new and changed parts – but only after the
   const p1 = await fx.session.prepare({ question: "first?", openFile: a, mentions: [b] });
   assert.equal(p1.canFollowUp, false);
   const c1 = await fx.session.copy(p1.id);
-  assert.deepEqual(c1, { how: "integrated", followUp: false });
+  assert.equal(c1?.how, "integrated");
+  assert.equal(c1?.followUp, false);
+  assert.ok((c1?.tokens ?? 0) > 0);
   assert.match(fx.clipboard, /export const a = 1;/);
   assert.equal((await fx.session.paste()).kind, "package", "the package itself is still in the clipboard");
   // Vor der Übernahme gilt nichts als bekannt
@@ -485,9 +488,11 @@ test("session: follow-ups send only new and changed parts – but only after the
   const byRel = Object.fromEntries(p2.parts.map((x) => [x.label, x]));
   assert.equal(byRel["src/a.ts"].known, true);
   assert.equal(byRel["src/b.ts"].known, false);
-  assert.equal(byRel["Project map"]?.known ?? byRel["map"]?.known ?? true, true);
+  assert.equal(byRel["Project map"]?.known, true);
   const c2 = await fx.session.copy(p2.id);
-  assert.deepEqual(c2, { how: "focused", followUp: true });
+  assert.equal(c2?.how, "focused");
+  assert.equal(c2?.followUp, true);
+  assert.ok((c2?.tokens ?? 0) > 0);
   assert.ok(!fx.clipboard.includes("export const a = 1;"), "unchanged file not repeated");
   assert.match(fx.clipboard, /export const b = 2;/);
   assert.match(fx.clipboard, /Already shared earlier in this conversation and unchanged[^\n]*src\/a\.ts/);
@@ -499,7 +504,8 @@ test("session: follow-ups send only new and changed parts – but only after the
   const p3b = await fx.session.update(p3.id, { newChat: true });
   assert.ok(p3b!.parts.every((x) => !x.known));
   const c3 = await fx.session.copy(p3.id);
-  assert.deepEqual(c3, { how: "integrated", followUp: false });
+  assert.equal(c3?.how, "integrated");
+  assert.equal(c3?.followUp, false);
   assert.match(fx.clipboard, /export const a = 1;/);
 });
 
@@ -546,7 +552,8 @@ test("session: edits are planned against the current file, foreign ids need conf
   assert.equal(fs.readFileSync(a, "utf8"), "const a = 1;\n", "nothing is written without confirmation");
   fs.writeFileSync(a, "const a = 5;\n");
   assert.equal(fx.session.planFile(r.answer.answerId, "src/a.ts").reason, "SEARCH text not found in the file");
-  assert.match(fx.session.toAgyText(r.answer.answerId)!, /^fix\n\nGemini \(external, via clipboard\) answered:\n\nchange it/);
+  assert.match(fx.session.toAgyText(r.answer.answerId)!, /^fix\n\nGemini \(Web\) handoff:\n\nchange it/);
+  assert.match(fx.session.toAgyText(r.answer.answerId, { brief: true })!, /Goal: fix[\s\S]*change it[\s\S]*Implement this cleanly/);
   // fremde id: erst nachfragen
   fx.clipboard = answer("deadbeef", "@@ANSWER\nother\n@@END");
   assert.deepEqual(await fx.session.paste(), { kind: "foreign", id: "deadbeef" });
@@ -615,4 +622,110 @@ test("handoff: recent chat context is included in normal/large, omitted in quest
 
   const qOnly = buildPackage("zu 3. erklär mal genauer", sources, { id: "c2", level: "question", maxTokens: 15_000 });
   assert.equal(qOnly.parts.some((p) => p.kind === "chat"), false);
+});
+
+test("handoff v2: planFile normalizes quoted/backticked paths & newChat clears sent IDs", async () => {
+  const root = mkTmp();
+  const a = write(root, "src/a.ts", "export const a = 1;\n");
+  const fx = sessionFixture(root);
+
+  const p1 = await fx.session.prepare({ question: "edit", openFile: a });
+  await fx.session.copy(p1.id);
+  fx.clipboard = answer(p1.id, "@@ANSWER\nok\n@@EDIT `src//./a.ts`\n@@SEARCH\nexport const a = 1;\n@@REPLACE\nexport const a = 2;\n@@END");
+  const r1 = await fx.session.paste();
+  assert.equal(r1.kind, "answer");
+  if (r1.kind === "answer") {
+    assert.equal(r1.answer.edits[0].ok, true);
+    const planned = fx.session.planFile(r1.answer.answerId, "src/a.ts");
+    assert.ok(planned.plan && planned.plan.applied === 1);
+  }
+  assert.ok(fx.session.knownCount > 0);
+
+  // New chat clears both known and sent IDs so old answer cannot re-poison known
+  const p2 = await fx.session.prepare({ question: "fresh", openFile: a, newChat: true });
+  await fx.session.copy(p2.id);
+  assert.equal(fx.session.knownCount, 0);
+  fx.clipboard = answer(p1.id, "@@ANSWER\nstale\n@@END");
+  const stale = await fx.session.paste();
+  assert.equal(stale.kind, "foreign");
+  assert.equal(fx.session.knownCount, 0);
+});
+
+test("handoff v2: natural chat + /handoff contract, mirror mode, secrets & ignore hardening", async () => {
+  // Chat mode allows normal Markdown replies and puts /handoff checkpoint contract in prompt
+  const pkg = buildPackage("Warum schlägt der Test fehl?", [src("question", "question", "Warum schlägt der Test fehl?")], {
+    id: "chat1234", level: "normal", mode: "chat", maxTokens: 15_000,
+  });
+  assert.match(pkg.text, /Chat naturally in normal Markdown/);
+  assert.match(pkg.text, /\/handoff/);
+  assert.match(pkg.text, /Answer in the same language as the Question/);
+  assert.match(pkg.text, /Do NOT copy `\[REDACTED \.\.\.\]`/);
+
+  // Answer parser accepts up to 3 leading spaces on markers and @@END
+  const indented = parseAnswer("  @@LEVITY id1\n  @@ANSWER\n  ok\n  @@END", { knownIds: ["id1"] });
+  assert.equal(indented.status, "ok");
+  if (indented.status === "ok") assert.equal(indented.complete, true);
+
+  // Ignore hardening: invalid regex does not crash, uppercase excluded dirs match
+  const ig = new GitIgnore();
+  assert.doesNotThrow(() => ig.add("[z-a]\n*.log\n"));
+  assert.equal(ig.ignores("debug.log"), true);
+  assert.equal(isExcludedPath("NODE_MODULES/pkg/index.js"), true);
+  assert.equal(isExcludedPath("Package-Lock.json"), true);
+
+  // Secret scanner: fewer false positives & new high-confidence prefixes
+  assert.equal(scanSecrets('fetch(url, { credentials: "same-origin" })').length, 0);
+  assert.equal(scanSecrets('const msg = { password: "Passwort zurücksetzen" }').length, 0);
+  assert.ok(scanSecrets(`token = "${["hf_", "1234567890abcdefghij"].join("")}"`).length >= 1);
+  assert.ok(scanSecrets(`Authorization: Bearer ${["eyJhbGciOi", "JIUzI1NiIsInR5cCI6"].join("")}`).length >= 1);
+
+  // Selection inside workspace nested under .docker/ is NOT falsely blocked, while .env still is
+  const parent = mkTmp();
+  const dockerRoot = path.join(parent, ".docker", "my-app");
+  const codeFile = write(dockerRoot, "src/index.ts", "export const ok = true;\n");
+  const envFile = write(dockerRoot, ".env", "API_KEY=1234567890\n");
+  const res = await collectSources(
+    { root: dockerRoot, question: "q", selection: { abs: codeFile, startLine: 1, endLine: 1, text: "export const ok = true;" } },
+    { readText: (f) => fs.readFileSync(f, "utf8"), problems: () => [], gitDiff: async () => undefined, symbols: async () => [] },
+  );
+  assert.ok(res.parts.some((p) => p.kind === "selection"));
+  const envRes = await collectSources(
+    { root: dockerRoot, question: "q", selection: { abs: envFile, startLine: 1, endLine: 1, text: "API_KEY=1234567890" } },
+    { readText: (f) => fs.readFileSync(f, "utf8"), problems: () => [], gitDiff: async () => undefined, symbols: async () => [] },
+  );
+  assert.equal(envRes.parts.some((p) => p.kind === "selection"), false);
+});
+
+test("handoff v2: extractExecutionMirror captures delta results, thoughts, plan, changes & tool errors", () => {
+  const items = [
+    { kind: "user", id: "u1", text: "old prompt" },
+    { kind: "handoffAnswer", id: "ha1" },
+    { kind: "user", id: "u2", text: "implement retry" },
+    { kind: "thought", id: "t1", text: "Using exponential backoff because rate limits reset in 2s." },
+    { kind: "plan", id: "p1", entries: [{ content: "Add retry helper", status: "completed" }, { content: "Add tests", status: "in_progress" }] },
+    { kind: "tool", id: "tl1", call: { title: "npm test", status: "failed", content: [{ type: "text", text: "AssertionError: expected 2 to equal 3" }] } },
+    { kind: "changes", id: "c1", set: { files: [{ rel: "src/retry.ts", status: "added", added: 24, removed: 0 }] }, undone: [] },
+    { kind: "text", id: "tx1", text: "Added retry helper; 1 test still failing." },
+  ];
+  const m = extractExecutionMirror(items, { sinceItemId: "ha1" });
+  assert.equal(m.turnCount, 1);
+  assert.ok(!m.summary?.includes("old prompt"));
+  assert.match(m.summary ?? "", /Added retry helper/);
+  assert.match(m.thoughts ?? "", /exponential backoff/);
+  assert.match(m.plan ?? "", /\[x\] Add retry helper/);
+  assert.match(m.changes ?? "", /src\/retry\.ts/);
+  assert.match(m.toolErrors ?? "", /AssertionError/);
+  assert.deepEqual(m.rels, ["src/retry.ts"]);
+
+  const mirrorPkg = buildPackage("Was sollen wir als Nächstes tun?", [
+    src("question", "question", "Was sollen wir als Nächstes tun?"),
+    { key: "mirror:summary", kind: "summary", label: "Execution result", text: m.summary! },
+    { key: "mirror:thoughts", kind: "thoughts", label: "Thoughts & reasoning", text: m.thoughts! },
+    { key: "mirror:plan", kind: "plan", label: "Plan status", text: m.plan! },
+    { key: "mirror:changes", kind: "changes", label: "Changed files", text: m.changes! },
+    { key: "mirror:errors", kind: "toolErrors", label: "Failed tool/test output", text: m.toolErrors! },
+  ], { id: "mir12345", level: "normal", mode: "chat", isMirror: true, maxTokens: 15_000 });
+  assert.match(mirrorPkg.text, /Update from Levity since your last handoff/);
+  assert.match(mirrorPkg.text, /Levity thoughts & reasoning/);
+  assert.match(mirrorPkg.text, /Failed tool\/test output/);
 });

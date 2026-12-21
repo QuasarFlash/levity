@@ -6,7 +6,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { isBinaryName, isExcludedPath, looksBinary, relInside, GitIgnore } from "./ignore";
 import { isSecretPath } from "./secrets";
+import { insideRoot } from "../util/security";
 import { directImports, languageOf, projectKnowledge, renderProjectMap, scanProject, type ProjectScan } from "./project";
+import type { HandoffMirror } from "../shared/protocol";
 import type { SourcePart } from "./pack";
 
 export interface Problem { line: number; severity: "error" | "warning"; message: string }
@@ -33,6 +35,8 @@ export interface CollectRequest {
   needFiles?: string[];
   /** Letzte Chat-Nachrichten aus dem laufenden Levity-Chat (für Rückfragen wie „zu 3.“). */
   chatContext?: string;
+  /** Rückspiegelung: Ergebnisse, Gedanken, Plan, Änderungen und Fehler seit dem letzten Handoff. */
+  mirror?: HandoffMirror;
 }
 
 export interface Skipped { label: string; reason: string }
@@ -74,12 +78,9 @@ export function gateFile(root: string | undefined, abs: string, readText: (abs: 
     rel = relInside(root, abs);
     if (!rel) return { ok: false, label, reason: "outside the project folder" };
     label = rel;
-    try {
-      if (fs.lstatSync(abs).isSymbolicLink()) {
-        const real = fs.realpathSync.native(abs);
-        if (!relInside(fs.realpathSync.native(root), real)) return { ok: false, label, reason: "symbolic link out of the project folder" };
-      }
-    } catch { /* ungespeichert/neu: unten über readText */ }
+    if (!insideRoot(root, abs)) {
+      return { ok: false, label, reason: "symbolic link out of the project folder" };
+    }
     if (isSecretPath(rel)) return { ok: false, label, reason: "may contain secrets – never shared" };
     if (isExcludedPath(rel)) return { ok: false, label, reason: "excluded (dependencies, build output, lockfile or binary)" };
     if ((ignore ?? ignoreFor(root, rel)).ignores(rel)) return { ok: false, label, reason: "ignored by .gitignore" };
@@ -112,9 +113,13 @@ export async function collectSources(req: CollectRequest, deps: ContextDeps): Pr
 
   if (req.selection?.text.trim()) {
     const lines = req.selection.startLine === req.selection.endLine ? `line ${req.selection.startLine}` : `lines ${req.selection.startLine}–${req.selection.endLine}`;
-    const where = req.selection.abs ? (root ? relInside(root, req.selection.abs) : undefined) ?? path.basename(req.selection.abs) : "";
-    // Auswahl aus einer Geheimnis-Datei nie mitnehmen
-    if (req.selection.abs && isSecretPath(where)) skipped.push({ label: where, reason: "may contain secrets – never shared" });
+    const relSel = req.selection.abs && root ? relInside(root, req.selection.abs) : undefined;
+    const where = req.selection.abs ? relSel ?? path.basename(req.selection.abs) : "";
+    // Auswahl aus einer Geheimnis-Datei nie mitnehmen (innerhalb des Roots nur rel prüfen, damit z. B. ein Repo unter .docker/ nicht fälschlich blockiert wird)
+    const secretSel = req.selection.abs
+      ? (relSel ? isSecretPath(relSel) : isSecretPath(req.selection.abs))
+      : false;
+    if (secretSel) skipped.push({ label: where, reason: "may contain secrets – never shared" });
     else parts.push({ key: "selection", kind: "selection", label: where ? `${where}, ${lines}` : lines, rel: where || undefined, lang: req.selection.lang ?? fenceLang(where), text: req.selection.text });
   }
 
@@ -130,7 +135,13 @@ export async function collectSources(req: CollectRequest, deps: ContextDeps): Pr
     return { parts, skipped };
   }
 
-  if (req.chatContext?.trim()) {
+  if (req.mirror) {
+    if (req.mirror.summary?.trim()) parts.push({ key: "mirror:summary", kind: "summary", label: "Execution result", text: req.mirror.summary.trim() });
+    if (req.mirror.thoughts?.trim()) parts.push({ key: "mirror:thoughts", kind: "thoughts", label: "Thoughts & reasoning", text: req.mirror.thoughts.trim() });
+    if (req.mirror.plan?.trim()) parts.push({ key: "mirror:plan", kind: "plan", label: "Plan status", text: req.mirror.plan.trim() });
+    if (req.mirror.changes?.trim()) parts.push({ key: "mirror:changes", kind: "changes", label: "Changed files", text: req.mirror.changes.trim() });
+    if (req.mirror.toolErrors?.trim()) parts.push({ key: "mirror:errors", kind: "toolErrors", label: "Failed tool/test output", text: req.mirror.toolErrors.trim() });
+  } else if (req.chatContext?.trim()) {
     parts.push({ key: "chat:recent", kind: "chat", label: "Recent chat", text: req.chatContext.trim() });
   }
 
@@ -165,9 +176,9 @@ export async function collectSources(req: CollectRequest, deps: ContextDeps): Pr
   }
   if (probs.length) parts.push({ key: "problems", kind: "problems", label: "Problems", text: probs.join("\n") });
 
-  if (root && involved.length) {
-    const rels = involved.map((g) => g.rel).filter((r): r is string => !!r);
-    const diff = await deps.gitDiff(root, rels).catch(() => undefined);
+  const diffRels = [...new Set([...involved.map((g) => g.rel).filter((r): r is string => !!r), ...(req.mirror?.rels ?? [])])];
+  if (root && diffRels.length) {
+    const diff = await deps.gitDiff(root, diffRels).catch(() => undefined);
     if (diff?.trim()) parts.push({ key: "diff", kind: "diff", label: "git diff", text: diff.trimEnd() });
   }
 

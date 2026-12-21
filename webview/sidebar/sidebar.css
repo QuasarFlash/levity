@@ -102,14 +102,21 @@ body { background: transparent; }
   .sb-cta { width: 26px; padding: 0; }
 }
 
-/* ---------- Backend-Umschalter & Claude-ACP-Karte ---------- */
+/* ---------- Backend-Umschalter & inaktive Statuszeile ----------
+   Status-Punkt-Semantik (.lv-dot):
+   - ok   = gesund & bereit (nie bei 100 % Limit!)
+   - warn = >= 80 % verbraucht, bald leer oder Setup unvollständig
+   - err  = Limit erreicht (100 %) oder Fehler
+   - run  = aktiver Vorgang (Installation, laufender Turn)
+   - ohne = normal/inaktiv (kein visuelles Rauschen) */
 .sb-provider-switch {
   display: flex;
   margin: 0 var(--sb-pad) 6px;
+  padding: 2px;
+  gap: 2px;
   border: 1px solid var(--sb-card-border);
   border-radius: 7px;
   background: var(--sb-card-bg);
-  overflow: hidden;
 }
 .sb-prov-btn {
   flex: 1 1 50%;
@@ -118,9 +125,9 @@ body { background: transparent; }
   align-items: center;
   justify-content: center;
   gap: 5px;
-  padding: 5px 8px;
-  border: none;
-  border-left: 1px solid var(--sb-divider);
+  padding: 4px 8px;
+  border: 1px solid transparent;
+  border-radius: 5px;
   background: none;
   color: var(--lv-muted);
   font: inherit;
@@ -130,25 +137,54 @@ body { background: transparent; }
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  transition: color .12s, background .12s;
+  transition: color .12s, background .12s, border-color .12s;
 }
-.sb-prov-btn:first-child { border-left: none; }
 .sb-prov-btn:hover { color: var(--lv-fg); background: var(--vscode-list-hoverBackground); }
 .sb-prov-btn.on {
-  color: var(--vscode-button-foreground, #fff);
-  background: var(--vscode-button-background);
+  color: var(--lv-fg);
+  background: var(--lv-subtle-2);
+  border-color: var(--sb-card-border);
   font-weight: 600;
-}
-.sb-prov-btn.claude.on {
-  background: color-mix(in srgb, #d97757 82%, var(--vscode-button-background));
-  color: #fff;
 }
 .sb-prov-btn:focus-visible { outline: 1px solid var(--lv-accent); outline-offset: -1px; }
 .sb-prov-btn .lv-dot { width: 6px; height: 6px; }
 
-.sb-claude {
-  border-color: color-mix(in srgb, #d97757 38%, var(--sb-card-border));
+.sb-inactive-strip {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin: 0 var(--sb-pad) 6px;
+  padding: 1px 4px 1px 2px;
+  border: 1px solid var(--sb-card-border);
+  border-radius: 7px;
+  background: var(--sb-card-bg);
 }
+.sb-inactive-btn {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border: none;
+  border-radius: 5px;
+  background: none;
+  color: var(--lv-muted);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  text-align: left;
+  transition: background .12s, color .12s;
+}
+.sb-inactive-btn:hover { background: var(--vscode-list-hoverBackground); color: var(--lv-fg); }
+.sb-inactive-btn:focus-visible { outline: 1px solid var(--lv-accent); outline-offset: -1px; }
+.sb-inactive-btn > .lv-icon { flex: none; opacity: .75; }
+.sb-inactive-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; color: var(--lv-fg); }
+.sb-inactive-sum { flex: none; font-size: 10.5px; font-variant-numeric: tabular-nums; color: var(--lv-muted); }
+.sb-inactive-sum.warn { color: var(--lv-warn); font-weight: 600; }
+.sb-inactive-sum.err { color: var(--lv-err); font-weight: 600; }
+.sb-inactive-btn .lv-dot { width: 6px; height: 6px; }
+
 .sb-claude-head {
   flex: 1;
   min-width: 0;
@@ -160,7 +196,7 @@ body { background: transparent; }
   font-weight: 600;
   color: var(--lv-fg);
 }
-.sb-claude-head > .lv-icon:first-child { color: #d97757; flex: none; }
+.sb-claude-head > .lv-icon:first-child { color: var(--lv-muted); flex: none; }
 .sb-claude-head .lv-dot { width: 6px; height: 6px; flex: none; }
 .sb-claude-actions {
   display: inline-flex;
@@ -231,11 +267,11 @@ body { background: transparent; }
   align-items: center;
   gap: 6px;
   width: 100%;
-  padding: 6px 9px;
+  padding: 5px 9px;
   border: none;
   border-top: 1px solid var(--sb-divider);
-  background: color-mix(in srgb, var(--lv-brand) 6%, transparent);
-  color: var(--lv-fg);
+  background: transparent;
+  color: var(--lv-muted);
   font: inherit;
   font-size: 11px;
   font-weight: 500;
@@ -243,12 +279,14 @@ body { background: transparent; }
   cursor: pointer;
   transition: background .12s, color .12s;
 }
-.sb-q-analytics-bar > .lv-icon:first-child { color: var(--lv-brand); flex: none; }
+.sb-q-analytics-bar > .lv-icon:first-child { color: var(--lv-muted); flex: none; }
 .sb-q-analytics-bar > .lv-icon:last-child { opacity: .6; flex: none; transition: transform .12s, opacity .12s; }
 .sb-q-analytics-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sb-q-analytics-bar:hover, .sb-q-analytics-bar:focus-visible {
-  background: color-mix(in srgb, var(--lv-brand) 14%, transparent);
+  background: var(--vscode-list-hoverBackground);
+  color: var(--lv-fg);
 }
+.sb-q-analytics-bar:hover > .lv-icon:first-child { color: var(--lv-fg); }
 .sb-q-analytics-bar:hover > .lv-icon:last-child { transform: translateX(2px); opacity: 1; }
 .sb-q-analytics-bar:focus-visible { outline: 1px solid var(--lv-accent); outline-offset: -1px; }
 
@@ -600,11 +638,10 @@ body { background: transparent; }
   border-radius: 999px;
   font-size: 9.5px;
   line-height: 15px;
-  font-weight: 600;
-  letter-spacing: .02em;
-  color: #e89174;
-  background: color-mix(in srgb, #d97757 16%, transparent);
-  border: 1px solid color-mix(in srgb, #d97757 32%, transparent);
+  font-weight: 500;
+  letter-spacing: .01em;
+  color: var(--lv-muted);
+  background: var(--lv-subtle-2);
 }
 .sb-row.open .sb-item-title,
 .sb-row.approval .sb-item-title { font-weight: 600; }
@@ -918,24 +955,47 @@ body { background: transparent; }
 .sb-remote .lv-btn { flex: none; font-size: 11.5px; }
 .sb-remote-link { display: inline-flex; align-items: center; gap: 4px; width: fit-content; margin-top: 1px; }
 
-/* Gemini-Reserve-Karte mit Prepaid-Guthaben-Balken und verschiebbarer Stoppgrenze */
+/* Gemini-Reserve-Zeile: kompakt (~44 px), Guthaben-Balken + Stoppgrenze in 2 ruhigen Zeilen */
 .sb-res {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding-top: 8px;
+  gap: 3px;
+  padding-top: 6px;
   border-top: 1px solid var(--sb-divider);
 }
-.sb-res-head { display: flex; align-items: center; gap: 8px; }
-.sb-res.on .sb-remote-icon { color: var(--lv-ok); background: color-mix(in srgb, var(--lv-ok) 16%, transparent); }
-.sb-res.warn .sb-remote-icon { color: var(--lv-warn); background: color-mix(in srgb, var(--lv-warn) 16%, transparent); }
-.sb-res.err .sb-remote-icon { color: var(--lv-err); background: color-mix(in srgb, var(--lv-err) 16%, transparent); }
+.sb-res-head { display: flex; align-items: center; gap: 5px; min-height: 20px; }
+.sb-res-icon {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--lv-muted);
+  background: var(--lv-subtle-2);
+}
+.sb-res.on .sb-res-icon { color: var(--lv-ok); background: color-mix(in srgb, var(--lv-ok) 16%, transparent); }
+.sb-res.warn .sb-res-icon { color: var(--lv-warn); background: color-mix(in srgb, var(--lv-warn) 16%, transparent); }
+.sb-res.err .sb-res-icon { color: var(--lv-err); background: color-mix(in srgb, var(--lv-err) 16%, transparent); }
+.sb-res-title { font-size: 11px; font-weight: 600; color: var(--lv-fg); flex: none; }
+.sb-res-inline-val {
+  font-size: 10.5px;
+  color: var(--lv-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sb-res-head .lv-dot { width: 6px; height: 6px; flex: none; }
+.sb-res-spacer { flex: 1; }
+.sb-res-status { font-size: 10.5px; color: var(--lv-muted); line-height: 1.25; }
 .sb-res-warn { color: var(--lv-warn); }
-.sb-res-actions { display: inline-flex; align-items: center; gap: 1px; flex: none; }
+.sb-res-actions { display: inline-flex; align-items: center; gap: 0; flex: none; }
 .sb-res-actions .sb-icon {
   display: inline-flex; align-items: center; justify-content: center;
-  width: 22px; height: 22px; padding: 0; border-radius: 5px;
-  opacity: .72; transition: opacity .12s, color .12s, background .12s;
+  width: 20px; height: 20px; padding: 0; border-radius: 4px;
+  opacity: .68; transition: opacity .12s, color .12s, background .12s;
 }
 .sb-res-actions .sb-icon:hover,
 .sb-res-actions .sb-icon:focus-visible { opacity: 1; background: var(--vscode-toolbar-hoverBackground, var(--vscode-list-hoverBackground)); }
@@ -945,25 +1005,30 @@ body { background: transparent; }
 .sb-res-alert {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
   font-size: 11px;
-  line-height: 1.35;
+  line-height: 1.3;
 }
 .sb-res-alert-btns { display: flex; flex-wrap: wrap; gap: 5px; }
 .sb-res-alert .lv-btn { align-self: flex-start; font-size: 11px; }
 
-.sb-res-budget { display: flex; flex-direction: column; gap: 4px; }
-.sb-res-bal { font-size: 11px; color: var(--lv-muted); line-height: 1.3; font-variant-numeric: tabular-nums; }
+.sb-res-bar-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
 .sb-res-bar-wrap {
   position: relative;
-  height: 16px;
+  flex: 1;
+  min-width: 0;
+  height: 12px;
   display: flex;
   align-items: center;
 }
 .sb-res-track {
   position: relative;
   width: 100%;
-  height: 5px;
+  height: 4px;
   border-radius: 999px;
   background: var(--lv-subtle-2);
   overflow: clip;
@@ -979,13 +1044,13 @@ body { background: transparent; }
 .sb-res-bar-wrap.empty .sb-res-fill { background: var(--lv-err); }
 .sb-res-stop-mark {
   position: absolute;
-  top: 2px;
-  bottom: 2px;
-  width: 3px;
+  top: 1px;
+  bottom: 1px;
+  width: 2.5px;
   border-radius: 2px;
   transform: translateX(-50%);
   background: var(--lv-fg);
-  box-shadow: 0 0 0 1.5px var(--vscode-sideBar-background, #1e1e1e);
+  box-shadow: 0 0 0 1px var(--vscode-sideBar-background, #1e1e1e);
   pointer-events: none;
   transition: transform .1s, background .12s;
 }
@@ -1010,30 +1075,23 @@ body { background: transparent; }
   outline: 1px solid var(--lv-accent);
   outline-offset: 2px;
 }
-.sb-res-nums {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 2px 8px;
-  font-size: 11px;
-  line-height: 1.3;
-  color: var(--lv-fg);
+.sb-res-stop {
+  flex: none;
+  font-size: 10.5px;
+  color: var(--lv-muted);
+  white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
-.sb-res-stop { color: var(--lv-muted); white-space: nowrap; }
 .sb-res-stop.hl { color: var(--lv-warn); font-weight: 600; }
-.sb-res-note { font-size: 10.5px; line-height: 1.3; color: var(--lv-muted); font-variant-numeric: tabular-nums; }
+.sb-res-note { font-size: 10px; line-height: 1.25; color: var(--lv-muted); font-variant-numeric: tabular-nums; }
 
 .sb-res-empty {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
 }
-.sb-res-empty-text { display: flex; flex-direction: column; min-width: 0; gap: 1px; }
-.sb-res-month { font-size: 11.5px; font-weight: 500; color: var(--lv-fg); font-variant-numeric: tabular-nums; }
-.sb-res-empty .lv-btn { flex: none; font-size: 11px; }
+.sb-res-empty .lv-btn { flex: none; font-size: 10.5px; padding: 2px 7px; }
 
 /* ---------- Einstiegs-Assistent ---------- */
 .sb-setup { display: flex; flex-direction: column; gap: 8px; padding-top: 4px; }

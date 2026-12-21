@@ -351,6 +351,16 @@ export interface ChangeSet { id: string; files: ChangedFile[] }
 // ---------- Gemini-Übergabe (src/handoff) ----------
 
 export type HandoffLevel = "question" | "normal" | "large";
+export type HandoffMode = "chat" | "review" | "edit";
+export interface HandoffMirror {
+  summary?: string;
+  thoughts?: string;
+  plan?: string;
+  changes?: string;
+  toolErrors?: string;
+  rels?: string[];
+  sinceItemId?: string;
+}
 export interface HandoffPartView {
   key: string;
   kind: string;
@@ -368,6 +378,8 @@ export interface HandoffFindingView { id: string; part: string; line: number; ki
 export interface HandoffPreview {
   id: string;
   level: HandoffLevel;
+  mode: HandoffMode;
+  isMirror?: boolean;
   question: string;
   parts: HandoffPartView[];
   totalTokens: number;
@@ -458,6 +470,8 @@ export type HostToChat =
   | { type: "handoffEditState"; answerId: string; path: string; state: "applied" | "rejected" | "failed"; reason?: string }
   /** Befehl levity.sendToGemini: Text im Eingabefeld an die Übergabe geben. */
   | { type: "handoffRequest" }
+  /** Agenten-Karte als Overlay direkt im Chat öffnen (statt neuem Tab). */
+  | { type: "openAgentMapOverlay" }
   | ThemeMessage;
 
 /** Gespeicherte Vorlage aus der Prompt-Bibliothek. */
@@ -518,13 +532,16 @@ export type ChatToHost =
   | { type: "openSponsor" }
   | { type: "openStudio"; focus?: StudioFocus }
   | { type: "runCommand"; command: LevityCommandId }
-  | { type: "handoffPrepare"; question: string; mentions?: Mention[]; extras?: PromptExtras; chatContext?: string }
-  | { type: "handoffUpdate"; id: string; level?: HandoffLevel; toggle?: string; unredact?: string; newChat?: boolean; addFiles?: boolean }
+  | { type: "handoffPrepare"; question: string; mentions?: Mention[]; extras?: PromptExtras; chatContext?: string; mode?: HandoffMode; level?: HandoffLevel; mirror?: HandoffMirror; quickCopy?: boolean; newChat?: boolean }
+  | { type: "handoffUpdate"; id: string; level?: HandoffLevel; mode?: HandoffMode; toggle?: string; unredact?: string; newChat?: boolean; addFiles?: boolean }
   | { type: "handoffCopy"; id: string }
+  | { type: "handoffRecopy"; id: string }
+  | { type: "handoffPreviewRaw"; id: string }
   | { type: "handoffPaste"; force?: boolean }
   | { type: "handoffNeed"; answerId: string }
   | { type: "handoffApply"; answerId: string; path: string }
-  | { type: "handoffToAgy"; answerId: string }
+  | { type: "handoffToAgy"; answerId: string; brief?: boolean }
+  | { type: "handoffToAgyRaw"; text: string }
   | { type: "handoffOpenExternal" }
   | { type: "continueInClaude"; pendingPrompt?: string; recentContext?: string };
 

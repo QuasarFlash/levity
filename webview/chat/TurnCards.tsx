@@ -153,9 +153,9 @@ export function BudgetCard({ used, budget, busy, autoStopped }: { used: number; 
   );
 }
 
-/** Tageslimit erreicht: vor dem Senden anhalten und Wahl zwischen Gemini-Übergabe oder Ausnahme heute anbieten. */
-export function DailyLimitCard({ usedPct, limitPct, onAllowToday, onToGemini, onCancel }: {
-  usedPct: number; limitPct: number; onAllowToday: () => void; onToGemini: () => void; onCancel: () => void;
+/** Tageslimit erreicht: vor dem Senden anhalten und Wahl zwischen Gemini (Web), Claude (ACP) oder Ausnahme heute anbieten. */
+export function DailyLimitCard({ usedPct, limitPct, onAllowToday, onToGemini, onContinueInClaude, onCancel }: {
+  usedPct: number; limitPct: number; onAllowToday: () => void; onToGemini: () => void; onContinueInClaude?: () => void; onCancel: () => void;
 }) {
   return (
     <div className="watch-card firewall daily-hold" role="alert">
@@ -168,9 +168,14 @@ export function DailyLimitCard({ usedPct, limitPct, onAllowToday, onToGemini, on
       </div>
       <div className="watch-actions">
         <button type="button" className="lv-btn primary" onClick={onToGemini}>
-          <Icon name="sparkles" size={11} /> {t("To Gemini (0 agy quota)")}
+          <Icon name="sparkles" size={11} /> {t("Gemini (Web · 0 quota)")}
         </button>
-        <button type="button" className="lv-btn secondary" onClick={onAllowToday}>
+        {onContinueInClaude && (
+          <button type="button" className="lv-btn secondary" onClick={onContinueInClaude}>
+            <Icon name="bot" size={11} /> {t("Continue in Claude")}
+          </button>
+        )}
+        <button type="button" className="lv-btn" onClick={onAllowToday}>
           {t("Send anyway today")}
         </button>
         <button type="button" className="lv-btn" onClick={onCancel}>

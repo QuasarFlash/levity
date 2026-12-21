@@ -1,7 +1,8 @@
-// Gemini-Übergabe im Chat: Vorschau des Pakets, Hinweis nach dem Kopieren, übernommene Antwort
-// ("Gemini (extern)") mit Änderungen und Nachforderungen. Levity öffnet nur die Seite – einfügen,
-// absenden und kopieren macht der Nutzer.
-import type { ChatToHost, HandoffAnswerView, HandoffLevel, HandoffOpenResult, HandoffPreview } from "../../src/shared/protocol";
+// Gemini (Web) handoff cards: package preview (with mode presets, budget bar, grouped parts,
+// execution mirror toggles), sent card, accepted/plain answers with diff review and recovery,
+// and short clipboard notices. Levity never controls or scrapes the Gemini web page.
+import { useState } from "react";
+import type { ChatToHost, HandoffAnswerView, HandoffLevel, HandoffMode, HandoffOpenResult, HandoffPreview, ProviderId } from "../../src/shared/protocol";
 import { post } from "../shared/vscode";
 import { t } from "../shared/i18n";
 import { Icon } from "../shared/Icon";
@@ -17,6 +18,12 @@ const levels = (): Array<[HandoffLevel, string, string]> => [
   ["large", t("Large"), t("Like Normal, plus whole files you choose")],
 ];
 
+const modes = (): Array<[HandoffMode, string, string]> => [
+  ["chat", t("Chat + /handoff"), t("Natural multi-round Markdown chat. Type /handoff in Gemini when you want a copyable block back for Levity.")],
+  ["review", t("Review"), t("Focused bug, edge-case, and test review in a structured block.")],
+  ["edit", t("Edit"), t("Structured @@EDIT / @@NEED block for direct diff proposals.")],
+];
+
 function kindLabel(kind: string): string {
   switch (kind) {
     case "selection": return t("selection");
@@ -28,6 +35,11 @@ function kindLabel(kind: string): string {
     case "knowledge": return t("project knowledge");
     case "map": return t("project map");
     case "chat": return t("recent chat");
+    case "summary": return t("execution result");
+    case "thoughts": return t("thoughts");
+    case "plan": return t("plan status");
+    case "changes": return t("changed files");
+    case "toolErrors": return t("tool errors");
     case "large": return t("whole file");
     case "need": return t("requested");
     default: return kind;
@@ -35,55 +47,90 @@ function kindLabel(kind: string): string {
 }
 
 export function HandoffPreviewCard({ preview: p, sent, onDismiss }: {
-  preview: HandoffPreview; sent?: { how: HandoffOpenResult; mac: boolean; followUp: boolean }; onDismiss: () => void;
+  preview: HandoffPreview;
+  sent?: { how: HandoffOpenResult; mac: boolean; followUp: boolean };
+  onDismiss: () => void;
 }) {
-  const update = (change: Omit<Extract<ChatToHost, { type: "handoffUpdate" }>, "type" | "id">) => send({ type: "handoffUpdate", id: p.id, ...change });
-  const included = p.parts.filter((x) => !x.excluded && !x.known && !x.dropped);
+  const [showOther, setShowOther] = useState(false);
+  const update = (change: Omit<Extract<ChatToHost, { type: "handoffUpdate" }>, "type" | "id">) =>
+    send({ type: "handoffUpdate", id: p.id, ...change });
+
+  const activeParts = p.parts.filter((x) => !x.known && !x.dropped);
+  const otherParts = p.parts.filter((x) => x.known || x.dropped);
+  const includedCount = activeParts.filter((x) => !x.excluded).length;
   const hidden = p.findings.filter((f) => !f.unredacted).length;
+  const pct = p.budget > 0 ? Math.min(100, Math.round((p.totalTokens / p.budget) * 100)) : 0;
+
   if (sent) {
     const keys = sent.mac ? "Cmd+V" : "Ctrl+V";
+    const showExternalBtn = sent.how !== "external" && !(sent.followUp && sent.how === "switch");
     return (
       <div className="handoff-card sent">
         <div className="handoff-head">
           <Icon name="sparkles" size={13} />
-          <span className="handoff-title">{t("Question for Gemini")}</span>
+          <span className="handoff-title">{p.isMirror ? t("Mirrored to Gemini (Web)") : t("Copied for Gemini (Web)")}</span>
           <span className="lv-muted handoff-sub">{p.needRound ? t("requested files") : p.question.slice(0, 80)}</span>
         </div>
         <div className="handoff-text">
           {sent.how === "switch"
-            ? t("Copied. Switch to your Gemini tab, paste with {0} and send. Then copy the code block there.").replace("{0}", keys)
-            : t("Copied. In Gemini, paste with {0} and send. Then copy the code block there.").replace("{0}", keys)}
+            ? t("Switch to your open Gemini (Web) chat, paste with {0} and send.").replace("{0}", keys)
+            : t("In Gemini (Web), paste with {0} and send.").replace("{0}", keys)}
+          {" "}
+          {p.mode === "chat"
+            ? t("Chat naturally — type /handoff there when you want to copy a summary back to Levity.")
+            : t("Then copy the code block of the answer back here.")}
         </div>
         <div className="handoff-actions">
           <button type="button" className="lv-btn primary" onClick={() => send({ type: "handoffPaste" })}>
             <Icon name="download" size={12} /> {t("Paste answer")}
           </button>
-          <button type="button" className="lv-btn" onClick={() => send({ type: "handoffOpenExternal" })} title={t("Sign-in problems in the built-in browser? Use your normal browser.")}>
-            <Icon name="globe" size={12} /> {t("Open in normal browser")}
+          <button type="button" className="lv-btn" onClick={() => send({ type: "handoffRecopy", id: p.id })}>
+            <Icon name="copy" size={12} /> {t("Copy again")}
           </button>
+          {showExternalBtn && (
+            <button type="button" className="lv-btn" onClick={() => send({ type: "handoffOpenExternal" })}
+              title={t("Sign-in problems in the built-in browser? Use your normal browser.")}>
+              <Icon name="globe" size={12} /> {t("Open in normal browser")}
+            </button>
+          )}
         </div>
       </div>
     );
   }
+
   return (
     <div className="handoff-card">
       <div className="handoff-head">
         <Icon name="sparkles" size={13} />
-        <span className="handoff-title">{p.needRound ? t("Gemini needs more files") : t("Ask Gemini (via clipboard)")}</span>
+        <span className="handoff-title">
+          {p.needRound ? t("Gemini (Web) needs more files") : p.isMirror ? t("Mirror to Gemini (Web)") : t("Gemini (Web) · 0 agy quota")}
+        </span>
         <span className="lv-spacer" />
         <button type="button" className="lv-btn cb-icon" title={t("Close")} onClick={onDismiss}><Icon name="x" size={11} /></button>
       </div>
       {!p.needRound && (
-        <div className="handoff-levels" role="radiogroup" aria-label={t("Context")}>
-          {levels().map(([lvl, label, tip]) => (
-            <button key={lvl} type="button" role="radio" aria-checked={p.level === lvl} className={`handoff-level ${p.level === lvl ? "on" : ""}`}
-              title={tip} onClick={() => update({ level: lvl })}>{label}</button>
-          ))}
+        <div className="handoff-controls">
+          <div className="handoff-levels" role="radiogroup" aria-label={t("Mode")}>
+            {modes().map(([m, label, tip]) => (
+              <button key={m} type="button" role="radio" aria-checked={p.mode === m}
+                className={`handoff-level ${p.mode === m ? "on" : ""}`} title={tip} onClick={() => update({ mode: m })}>
+                {label}
+              </button>
+            ))}
+          </div>
+          <div className="handoff-levels" role="radiogroup" aria-label={t("Context")}>
+            {levels().map(([lvl, label, tip]) => (
+              <button key={lvl} type="button" role="radio" aria-checked={p.level === lvl}
+                className={`handoff-level ${p.level === lvl ? "on" : ""}`} title={tip} onClick={() => update({ level: lvl })}>
+                {label}
+              </button>
+            ))}
+          </div>
         </div>
       )}
-      {p.parts.length > 0 && (
+      {activeParts.length > 0 && (
         <ul className="handoff-parts">
-          {p.parts.map((x) => (
+          {activeParts.map((x) => (
             <li key={x.key} className={`handoff-part ${x.excluded ? "off" : ""}`}>
               <label>
                 <input type="checkbox" checked={!x.excluded} disabled={!x.removable} onChange={() => update({ toggle: x.key })} />
@@ -91,26 +138,54 @@ export function HandoffPreviewCard({ preview: p, sent, onDismiss }: {
                 <span className="handoff-kind">{kindLabel(x.kind)}</span>
               </label>
               <span className="handoff-part-meta">
-                {x.known ? <span className="lv-muted">{t("already known")}</span>
-                  : x.dropped ? <span className="handoff-warn">{t("left out (size limit)")}</span>
-                  : x.excluded ? <span className="lv-muted">–</span>
+                {x.excluded ? <span className="lv-muted">–</span>
                   : <>{fmt(x.tokens)}{x.truncated && <span className="handoff-warn"> · {t("truncated")}</span>}</>}
               </span>
             </li>
           ))}
         </ul>
       )}
-      <div className={`handoff-total ${p.overBudget ? "over" : ""}`}>
-        {t("Total")}: <strong>{fmt(p.totalTokens)}</strong> {t("tokens")} · {t("limit")} {formatTokens(p.budget)}
-        {p.overBudget && <span> · {p.level === "large" ? t("over the limit – Gemini may not read everything") : t("over the limit")}</span>}
-        <span className="lv-muted"> · {included.length} {t("parts")}</span>
+      {otherParts.length > 0 && (
+        <div className="handoff-other">
+          <button type="button" className="sb-link handoff-link" onClick={() => setShowOther((v) => !v)}>
+            {showOther ? "▾" : "▸"} {t("Already known / omitted")} ({otherParts.length})
+          </button>
+          {showOther && (
+            <ul className="handoff-parts compact">
+              {otherParts.map((x) => (
+                <li key={x.key} className="handoff-part off">
+                  <span className="handoff-part-name" title={x.label}>{x.label}</span>
+                  <span className="handoff-kind">{kindLabel(x.kind)}</span>
+                  <span className="handoff-part-meta">
+                    {x.known ? <span className="lv-muted">{t("already known")}</span>
+                      : <span className="handoff-warn">{t("left out (size limit)")}</span>}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+      <div className="handoff-budget">
+        <div className={`handoff-budget-bar ${p.overBudget ? "over" : ""}`}>
+          <span style={{ width: `${pct}%` }} />
+        </div>
+        <div className={`handoff-total ${p.overBudget ? "over" : ""}`}>
+          {t("Total")}: <strong>{fmt(p.totalTokens)}</strong> / {formatTokens(p.budget)} {t("tokens")} ({pct}%)
+          {p.overBudget && <span> · {p.level === "large" ? t("over the limit – Gemini may not read everything") : t("over the limit")}</span>}
+          <span className="lv-muted"> · {includedCount} {t("parts")}</span>
+          {" · "}
+          <button type="button" className="sb-link handoff-link" onClick={() => send({ type: "handoffPreviewRaw", id: p.id })}>
+            {t("Inspect raw package")}
+          </button>
+        </div>
       </div>
       {p.findings.length > 0 && (
         <div className="handoff-secrets">
           <div className="handoff-secrets-head"><Icon name="warn" size={12} /> {t("Redacted {0} possible secrets").replace("{0}", String(hidden))}</div>
           {p.findings.map((f) => (
             <div key={f.id} className="handoff-secret">
-              <span>{f.part}:{f.line} · {f.kind} · <code>{f.sample}</code></span>
+              <span>{f.part === "question" ? t("Question") : f.part}:{f.line} · {f.kind} · <code>{f.sample}</code></span>
               <button type="button" className="sb-link handoff-link" onClick={() => update({ unredact: f.id })}>
                 {f.unredacted ? t("Redact again") : t("Send unredacted")}
               </button>
@@ -126,12 +201,12 @@ export function HandoffPreviewCard({ preview: p, sent, onDismiss }: {
       {p.canFollowUp && !p.needRound && (
         <label className="handoff-newchat">
           <input type="checkbox" checked={p.newChat} onChange={() => update({ newChat: !p.newChat })} />
-          {t("New Gemini chat (send everything again)")}
+          {t("New Gemini (Web) chat (send everything again)")}
         </label>
       )}
       <div className="handoff-actions">
         <button type="button" className="lv-btn primary" onClick={() => send({ type: "handoffCopy", id: p.id })}>
-          <Icon name="copy" size={12} /> {t("Copy & open Gemini")}
+          <Icon name="copy" size={12} /> {p.canFollowUp && !p.newChat ? t("Copy update & focus Gemini") : t("Copy & open Gemini")}
         </button>
         {!p.needRound && (
           <button type="button" className="lv-btn" onClick={() => update({ addFiles: true })} title={t("Add whole files (level Large)")}>
@@ -140,28 +215,36 @@ export function HandoffPreviewCard({ preview: p, sent, onDismiss }: {
         )}
       </div>
       <div className="handoff-privacy lv-muted">
-        {t("You paste this into the Gemini web app yourself; Google's terms apply there. Don't share confidential code.")}
+        {t("You paste this into Gemini (Web) yourself; Google's terms apply there. Don't share confidential code.")}
       </div>
     </div>
   );
 }
 
-export function HandoffAnswerCard({ answer: a, edits, onAskAgy }: {
+export function HandoffAnswerCard({ answer: a, edits, provider, onAskAgy, onAskAgyBrief }: {
   answer: HandoffAnswerView;
   edits: Record<string, { state: "applied" | "rejected" | "failed"; reason?: string }>;
+  provider?: ProviderId;
   onAskAgy: () => void;
+  onAskAgyBrief: () => void;
 }) {
   const offered = a.edits.filter((e) => e.ok);
   const refused = a.edits.filter((e) => !e.ok);
+  const agentLabel = provider === "claude" ? "Claude" : "agy";
   return (
     <div className="handoff-card answer">
       <div className="handoff-head">
         <Icon name="sparkles" size={13} />
-        <span className="handoff-title">{t("Gemini (external)")}</span>
+        <span className="handoff-title">{t("Gemini (Web)")}</span>
         {a.status === "incomplete" && <span className="handoff-badge warn">{t("incomplete – no changes offered")}</span>}
         {a.status === "foreign" && <span className="handoff-badge">{t("from another package")}</span>}
-        {a.status === "plain" && <span className="handoff-badge">{t("plain text")}</span>}
+        {a.status === "plain" && <span className="handoff-badge">{t("free reply")}</span>}
       </div>
+      {a.status === "plain" && (
+        <div className="handoff-text lv-muted">
+          {t("Free Markdown reply imported. Type /handoff in Gemini (Web) for a structured summary or diff block.")}
+        </div>
+      )}
       {a.markdown.trim() ? <Markdown text={a.markdown} /> : <div className="lv-muted handoff-text">{t("(no answer text)")}</div>}
       {offered.length > 0 && (
         <div className="handoff-edits">
@@ -176,11 +259,16 @@ export function HandoffAnswerCard({ answer: a, edits, onAskAgy }: {
                 <span className="changes-plus">+{e.added ?? 0}</span>
                 <span className="changes-minus">−{e.removed ?? 0}</span>
                 <span className="lv-spacer" />
-                {st?.state === "applied" ? <span className="handoff-ok"><Icon name="check" size={11} /> {t("Applied")}</span>
-                  : st?.state === "rejected" ? <span className="lv-muted">{t("Rejected")}</span>
-                  : <button type="button" className="lv-btn" onClick={() => send({ type: "handoffApply", answerId: a.answerId, path: e.path })}>
-                      <Icon name="diff" size={12} /> {st?.state === "failed" ? t("Try again") : t("Review diff")}
-                    </button>}
+                {st?.state === "applied" ? (
+                  <span className="handoff-ok"><Icon name="check" size={11} /> {t("Applied")}</span>
+                ) : (
+                  <>
+                    {st?.state === "rejected" && <span className="lv-muted">{t("Rejected")}</span>}
+                    <button type="button" className="lv-btn" onClick={() => send({ type: "handoffApply", answerId: a.answerId, path: e.path })}>
+                      <Icon name="diff" size={12} /> {st?.state === "failed" ? t("Try again") : st?.state === "rejected" ? t("Review again") : t("Review diff")}
+                    </button>
+                  </>
+                )}
                 {st?.state === "failed" && st.reason && <span className="handoff-warn handoff-reason">{st.reason}</span>}
               </div>
             );
@@ -194,26 +282,39 @@ export function HandoffAnswerCard({ answer: a, edits, onAskAgy }: {
               <Icon name="warn" size={12} />
               <span className="handoff-edit-path" title={e.path}>{e.path}</span>
               <span className="handoff-warn handoff-reason">{t("not offered")}: {e.reason ?? ""}</span>
+              <button
+                type="button"
+                className="sb-link handoff-link"
+                onClick={() => send({
+                  type: "handoffToAgyRaw",
+                  text: `Gemini (Web) suggested a change to ${e.path}, but it could not be applied automatically (${e.reason ?? "mismatch"}). Please inspect ${e.path} and apply the intended change cleanly.`,
+                })}
+              >
+                {t("Pass to {0}", agentLabel)}
+              </button>
             </div>
           ))}
         </div>
       )}
       {a.needs.length > 0 && (
         <div className="handoff-need">
-          <div className="handoff-sec-title">{t("Gemini needs {0} more files").replace("{0}", String(a.needs.length))}</div>
+          <div className="handoff-sec-title">{t("Gemini (Web) needs {0} more files").replace("{0}", String(a.needs.length))}</div>
           <div className="lv-muted handoff-need-list">{a.needs.join(" · ")}</div>
-          {a.suggestAgy && <div className="handoff-text">{t("Gemini asked for files a second time. agy can read the project itself – consider asking agy instead.")}</div>}
+          {a.suggestAgy && <div className="handoff-text">{t("Gemini asked for files a second time. {0} can read the project itself – consider asking {0} instead.", agentLabel)}</div>}
           <div className="handoff-actions">
             <button type="button" className="lv-btn primary" onClick={() => send({ type: "handoffNeed", answerId: a.answerId })}>
               <Icon name="plus" size={12} /> {t("Add these files")}
             </button>
-            {a.suggestAgy && <button type="button" className="lv-btn" onClick={onAskAgy}>{t("Ask agy instead")}</button>}
+            {a.suggestAgy && <button type="button" className="lv-btn" onClick={onAskAgy}>{t("Ask {0} instead", agentLabel)}</button>}
           </div>
         </div>
       )}
       <div className="handoff-actions">
+        <button type="button" className="lv-btn primary" onClick={onAskAgyBrief} title={t("Puts a concise execution briefing into the input field – nothing is sent")}>
+          <Icon name="bolt" size={12} /> {t("Send plan to {0}", agentLabel)}
+        </button>
         <button type="button" className="lv-btn" onClick={onAskAgy} title={t("Puts question and answer into the input field – nothing is sent")}>
-          <Icon name="send" size={12} /> {t("Pass to agy")}
+          <Icon name="send" size={12} /> {t("Pass to {0}", agentLabel)}
         </button>
       </div>
     </div>
@@ -225,8 +326,8 @@ export function HandoffNotice({ notice, packageId }: { notice: "empty" | "packag
     <div className="handoff-notice">
       <Icon name="info" size={12} />
       <span>
-        {notice === "empty" ? t("The clipboard is empty. In Gemini, copy the code block of the answer first.")
-          : notice === "package" ? t("The clipboard still holds the package Levity copied. Send it in Gemini, copy the code block of the answer, then click Paste answer again.")
+        {notice === "empty" ? t("The clipboard is empty. In Gemini (Web), copy the reply or /handoff block first.")
+          : notice === "package" ? t("The clipboard still holds the package Levity copied. Send it in Gemini (Web), copy the reply or /handoff block, then click Paste answer again.")
           : t("This answer belongs to another Levity package ({0}). Use it anyway?").replace("{0}", packageId ?? "?")}
       </span>
       {notice === "foreign"

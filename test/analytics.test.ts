@@ -266,6 +266,7 @@ test("aggregateAnalytics: KPIs, cacheHitRate, reserve, quotaByWindow, savings, a
     makeSaving({ at, kind: "quota_fallback" }),
     makeSaving({ at, kind: "gemini_handoff", tokensEstimated: 12_000 }),
     makeSaving({ at, kind: "gemini_handoff", tokensEstimated: 8_000 }),
+    makeSaving({ at, kind: "gemini_handoff_answered" }),
   ];
 
   const s = aggregateAnalytics(events, "today", now);
@@ -294,6 +295,7 @@ test("aggregateAnalytics: KPIs, cacheHitRate, reserve, quotaByWindow, savings, a
     modelDowngrades: 1,
     quotaFallbacks: 1,
     geminiHandoffs: 2,
+    geminiHandoffsAnswered: 1,
     handoffTokens: 20_000,
   });
 

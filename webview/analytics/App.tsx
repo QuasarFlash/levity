@@ -591,9 +591,9 @@ function SavingsChips({ savings, locale }: { savings: AnalyticsSummary["savings"
       {savings.geminiHandoffs > 0 && (
         <span
           className="lv-pill"
-          title={savings.handoffTokens > 0 ? t("~{0} tokens offloaded", formatCompactTokens(savings.handoffTokens, locale)) : undefined}
+          title={t("Copied to Gemini (Web) vs. answers pasted back into Levity")}
         >
-          {t("{0} 0-quota handoffs", savings.geminiHandoffs)}
+          {t("{0} Gemini (Web) copied · {1} answered", savings.geminiHandoffs, savings.geminiHandoffsAnswered ?? 0)}
         </span>
       )}
     </div>

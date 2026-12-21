@@ -16,7 +16,7 @@ import { ChangesCard } from "./ChangesCard";
 import { QuotaCard } from "./QuotaCard";
 import { BudgetCard, DailyLimitCard, QuotaWaitBar, ReceiptCard, WatchCard } from "./TurnCards";
 import { localDateKey } from "../../src/shared/analytics";
-import { extractRecentChatContext } from "../../src/shared/contextText";
+import { extractExecutionMirror, extractRecentChatContext } from "../../src/shared/contextText";
 import { AGE_HELP_URL, eligibilityIssue } from "../../src/shared/eligibility";
 import { checkModelQuota, isQuotaError, resetTime, type QuotaCheck } from "../../src/shared/quota";
 import { Markdown } from "./Markdown";
@@ -25,6 +25,7 @@ import { setWorkspaceRoot } from "../shared/paths";
 import { Composer } from "./Composer";
 import { HandoffAnswerCard, HandoffNotice, HandoffPreviewCard } from "./HandoffCards";
 import { AgentsIndicator, SubagentCard } from "./SubagentCard";
+import { AgentMapView } from "../agents/AgentMapView";
 import { subagentModelLabel, unavailableText } from "../shared/agentKit";
 import { parseRestartPrompt } from "../../src/shared/restart";
 
@@ -42,6 +43,36 @@ export function App() {
   const [hostSend, setHostSend] = useState<{ p: QueuedPrompt; n: number } | null>(null);
   const itemsRef = useRef(state.items);
   itemsRef.current = state.items;
+  const lastHandoffItemIdRef = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    for (let i = state.items.length - 1; i >= 0; i--) {
+      const it = state.items[i];
+      if (it.kind === "handoff" || it.kind === "handoffAnswer") {
+        lastHandoffItemIdRef.current = it.id;
+        break;
+      }
+    }
+  }, [state.items]);
+
+  function mirrorToGemini(question = "") {
+    const mirror = extractExecutionMirror(itemsRef.current, { sinceItemId: lastHandoffItemIdRef.current });
+    const hasData = !!(mirror.summary || mirror.thoughts || mirror.plan || mirror.changes || mirror.toolErrors);
+    send({
+      type: "handoffPrepare",
+      question,
+      mode: "chat",
+      level: "normal",
+      mirror: hasData ? mirror : undefined,
+      chatContext: hasData ? undefined : (extractRecentChatContext(itemsRef.current) || undefined),
+    });
+  }
+
+  function dismissHandoff(id: string, question?: string) {
+    dispatch({ type: "dismissHandoff", id });
+    if (question?.trim()) {
+      setInsert((cur) => ({ text: question, n: (cur?.n ?? 0) + 1 }));
+    }
+  }
   const titleRef = useRef(state.title);
   titleRef.current = state.title;
   const scroller = useRef<HTMLDivElement>(null);
@@ -49,20 +80,12 @@ export function App() {
   const [pinStuck, setPinStuck] = useState(false);
   const [scrolledUp, setScrolledUp] = useState(false);
   const [unread, setUnread] = useState(false);
-  const [outlineOpen, setOutlineOpen] = useState(false);
+  const [activePromptId, setActivePromptId] = useState<string | null>(null);
+  const [railHover, setRailHover] = useState<{ id: string; index: number; text: string; top: number; left: number } | null>(null);
+  const [mapOpen, setMapOpen] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const stick = useRef(true);
   const prioritizedRef = useRef(false);
-  const outlineRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!outlineOpen) return;
-    const onDown = (e: MouseEvent) => { if (!outlineRef.current?.contains(e.target as Node)) setOutlineOpen(false); };
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setOutlineOpen(false); };
-    window.addEventListener("mousedown", onDown);
-    window.addEventListener("keydown", onKey);
-    return () => { window.removeEventListener("mousedown", onDown); window.removeEventListener("keydown", onKey); };
-  }, [outlineOpen]);
 
   useEffect(() => {
     const off = onHostMessage<HostToChat>((msg) => {
@@ -71,6 +94,7 @@ export function App() {
       if (msg.type === "requestExport") exportChat();
       if (msg.type === "sendPrompt") setHostSend((cur) => ({ p: { text: msg.text, mentions: msg.mentions }, n: (cur?.n ?? 0) + 1 }));
       if (msg.type === "sound") playChime(msg.kind);
+      if (msg.type === "openAgentMapOverlay") setMapOpen(true);
       dispatch({ type: "host", msg });
     });
     send({ type: "ready" });
@@ -116,6 +140,16 @@ export function App() {
     const msg = pinMsg.current;
     const now = !!msg && msg.getBoundingClientRect().bottom < el.getBoundingClientRect().top + 2;
     if (now !== pinStuck) setPinStuck(now);
+    // Aktiven Prompt für die linke Sprungmarken-Punktliste bestimmen
+    const topLine = el.getBoundingClientRect().top + Math.min(140, el.clientHeight * 0.28);
+    const nodes = el.querySelectorAll<HTMLElement>("[data-msg-id]");
+    let current: string | null = null;
+    for (const n of nodes) {
+      if (n.getBoundingClientRect().top <= topLine) current = n.dataset.msgId ?? null;
+      else break;
+    }
+    if (!current && nodes.length) current = nodes[0].dataset.msgId ?? null;
+    if (current !== activePromptId) setActivePromptId(current);
   }
 
   function jumpBottom() {
@@ -128,7 +162,8 @@ export function App() {
   }
 
   function jumpToItem(id: string) {
-    setOutlineOpen(false);
+    setActivePromptId(id);
+    setRailHover(null);
     const el = scroller.current?.querySelector<HTMLElement>(`[data-msg-id="${id}"]`);
     el?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
@@ -173,7 +208,7 @@ export function App() {
     }
     if (mode === "toGemini") {
       const chatContext = extractRecentChatContext(itemsRef.current) || undefined;
-      send({ type: "handoffPrepare", question: hold.text, mentions: hold.mentions, extras: hold.extras, chatContext });
+      send({ type: "handoffPrepare", question: hold.text, mentions: hold.mentions, extras: hold.extras, mode: "chat", chatContext });
       return;
     }
     setDailyOverrideDate(localDateKey());
@@ -225,13 +260,22 @@ export function App() {
       case "fork": if (state.busy) return fail(t("Wait until the answer is finished.")); send({ type: "forkSession" }); return true;
       case "export": exportChat(); return true;
       case "log": send({ type: "showCommandLog" }); return true;
-      case "agents": send({ type: "openAgentMap" }); return true;
+      case "agents": setMapOpen(true); return true;
       case "prompts": setOpenPrompts((n) => n + 1); return true;
       case "save": if (!arg.trim()) return fail(t("Write the text after /save.")); send({ type: "savePrompt", text: arg }); return true;
       case "queue": if (!state.queue.length) return fail(t("The queue is empty.")); dispatch({ type: "clearQueue" }); return true;
       case "stop": if (!state.busy) return fail(t("No answer is running right now.")); send({ type: "cancel" }); return true;
       case "usage": dispatch({ type: "quotaLoading" }); send({ type: "runCommand", command: "levity.showUsage" }); return true;
       case "analytics": send({ type: "runCommand", command: "levity.openAnalytics" }); return true;
+      case "gemini": {
+        const chatContext = extractRecentChatContext(itemsRef.current) || undefined;
+        send({ type: "handoffPrepare", question: arg.trim(), mode: "chat", chatContext });
+        return true;
+      }
+      case "mirror": {
+        mirrorToGemini(arg.trim());
+        return true;
+      }
       case "mcp": send({ type: "runCommand", command: "levity.manageMcp" }); return true;
       case "plugins": send({ type: "runCommand", command: "levity.openCatalog" }); return true;
       case "login": send({ type: "runCommand", command: "levity.login" }); return true;
@@ -346,9 +390,11 @@ export function App() {
   })();
 
   const userPrompts = state.items.filter((i): i is Extract<typeof i, { kind: "user" }> => i.kind === "user" && !parseRestartPrompt(i.text));
+  const currentActivePromptId = activePromptId ?? userPrompts[userPrompts.length - 1]?.id ?? null;
   const lastTurnCacheHitRate = state.items.findLast((i): i is Extract<typeof i, { kind: "receipt" }> => i.kind === "receipt")?.receipt.cache?.hitRate;
 
   const empty = state.items.every((i) => i.kind === "notice" && i.hint);
+  const hasRail = !empty && !state.replaying && userPrompts.length >= 2;
   const pinnedItem = state.items.findLast((i): i is Extract<typeof i, { kind: "user" }> => i.kind === "user" && !parseRestartPrompt(i.text));
   const pinnedId = pinnedItem?.id;
   const pinSb = scroller.current ? scroller.current.offsetWidth - scroller.current.clientWidth : 0;
@@ -359,32 +405,6 @@ export function App() {
       {!empty && !state.replaying && (
         <div className="chat-tools" role="toolbar" aria-label={t("Session tools")}>
           <span className="cb-spacer" />
-          {userPrompts.length >= 2 && (
-            <div className="chat-outline-wrap" ref={outlineRef}>
-              <button type="button" className={`lv-btn chat-tool-btn ${outlineOpen ? "on" : ""}`} aria-expanded={outlineOpen}
-                title={t("Jump to a prompt in this chat")} onClick={() => setOutlineOpen(!outlineOpen)}>
-                <Icon name="list" size={12} /> <span>{userPrompts.length}</span>
-              </button>
-              {outlineOpen && (
-                <div className="chat-outline-pop" role="menu">
-                  <div className="chat-outline-head">
-                    <span>{t("Prompts in this chat")}</span>
-                    <button type="button" className="lv-btn cb-icon" onClick={() => setOutlineOpen(false)}><Icon name="x" size={11} /></button>
-                  </div>
-                  <ul>
-                    {userPrompts.map((u, idx) => (
-                      <li key={u.id}>
-                        <button type="button" role="menuitem" onClick={() => jumpToItem(u.id)}>
-                          <span className="chat-outline-num">{idx + 1}</span>
-                          <span className="chat-outline-txt">{u.text.replace(/\s+/g, " ").trim().slice(0, 72)}</span>
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-            </div>
-          )}
           <button type="button" className="lv-btn chat-tool-btn" title={t("Copy PR summary")} onClick={copyPrSummary}>
             <Icon name={copiedId === "pr" ? "check" : "copy"} size={12} /> <span>{copiedId === "pr" ? t("Copied") : t("PR summary")}</span>
           </button>
@@ -393,7 +413,43 @@ export function App() {
           </button>
         </div>
       )}
-      <div className="chat-stage">
+      <div className={`chat-stage ${hasRail ? "has-rail" : ""}`}>
+      {hasRail && (
+        <nav className="prompt-rail" aria-label={t("Prompts in this chat")}
+          onMouseLeave={() => setRailHover(null)}>
+          <div className="prompt-rail-track">
+            {userPrompts.map((u, idx) => {
+              const preview = u.text.replace(/\s+/g, " ").trim().slice(0, 96);
+              const isAct = u.id === currentActivePromptId;
+              const onShow = (el: HTMLElement) => {
+                const r = el.getBoundingClientRect();
+                setRailHover({ id: u.id, index: idx + 1, text: preview, top: r.top + r.height / 2, left: r.right + 10 });
+              };
+              return (
+                <button
+                  key={u.id}
+                  type="button"
+                  className={`prompt-rail-dot ${isAct ? "on" : ""}`}
+                  aria-label={`${idx + 1}: ${preview}`}
+                  aria-current={isAct ? "location" : undefined}
+                  onMouseEnter={(e) => onShow(e.currentTarget)}
+                  onFocus={(e) => onShow(e.currentTarget)}
+                  onBlur={() => setRailHover((cur) => (cur?.id === u.id ? null : cur))}
+                  onClick={() => jumpToItem(u.id)}
+                >
+                  <i aria-hidden="true" />
+                </button>
+              );
+            })}
+          </div>
+        </nav>
+      )}
+      {railHover && (
+        <div className="prompt-rail-tip" style={{ top: railHover.top, left: railHover.left }} role="tooltip">
+          <span className="prompt-rail-num">{railHover.index}</span>
+          <span className="prompt-rail-text">{railHover.text}</span>
+        </div>
+      )}
       {pinStuck && pinnedItem && (
         <div className="pin-bar-wrap" style={{ right: pinSb }}>
           <button type="button" className="pin-bar" title={t("Click to jump to the full prompt")}
@@ -513,7 +569,7 @@ export function App() {
                 return <ThoughtBlock key={it.id} text={it.text} startedAt={it.startedAt} endedAt={it.endedAt} />;
               case "tool":
                 if (it.call.name === "invoke_subagent" || /invoke_subagent/.test(it.call.title ?? ""))
-                  return <SubagentCard key={it.id} call={it.call} agents={state.agents} />;
+                  return <SubagentCard key={it.id} call={it.call} agents={state.agents} onOpenAgentMap={() => setMapOpen(true)} />;
                 return <ToolBlock key={it.id} call={it.call} startedAt={it.startedAt} endedAt={it.endedAt}
                   permission={it.call.toolCallId ? permBadges.get(it.call.toolCallId) : undefined} />;
               case "plan":
@@ -538,15 +594,26 @@ export function App() {
                           </div>
                         );
                       })()}
-                      {it.tone === "error" && isQuotaError(it.text) && (quotaAlternative && modelOption || lastUserText()) && (
+                      {it.tone === "error" && isQuotaError(it.text) && (
                         <div className="quota-fix">
                           {quotaAlternative && modelOption && (
                             <button className="lv-btn primary" onClick={() => send({ type: "setConfig", configId: modelOption.id, value: quotaAlternative.value })}>
                               {t("Switch to")} {quotaAlternative.name}
                             </button>
                           )}
+                          <button className="lv-btn secondary" onClick={() => {
+                            const chatContext = extractRecentChatContext(itemsRef.current) || undefined;
+                            send({ type: "handoffPrepare", question: lastUserText() ?? "", mode: "chat", chatContext });
+                          }}>
+                            <Icon name="sparkles" size={11} /> {t("Gemini (Web · 0 quota)")}
+                          </button>
+                          <button className="lv-btn secondary" onClick={() => {
+                            send({ type: "continueInClaude", pendingPrompt: lastUserText(), recentContext: extractRecentChatContext(itemsRef.current) || undefined });
+                          }}>
+                            <Icon name="bot" size={11} /> {t("Continue in Claude")}
+                          </button>
                           {lastUserText() && !state.quotaWait && (
-                            <button className="lv-btn secondary" onClick={() => queueForQuota({ text: lastUserText()! })}>
+                            <button className="lv-btn" onClick={() => queueForQuota({ text: lastUserText()! })}>
                               <Icon name="clock" size={11} /> {t("Retry when quota is back")}
                             </button>
                           )}
@@ -556,7 +623,7 @@ export function App() {
                   </div>
                 );
               case "changes":
-                return <ChangesCard key={it.id} set={it.set} undone={it.undone} onCopyPr={copyPrSummary} />;
+                return <ChangesCard key={it.id} set={it.set} undone={it.undone} onCopyPr={copyPrSummary} onMirrorToGemini={() => mirrorToGemini()} />;
               case "quota":
                 return <QuotaCard key={it.id} groups={it.groups} error={it.error} loading={it.loading} />;
               case "receipt":
@@ -566,9 +633,24 @@ export function App() {
               case "budget":
                 return <BudgetCard key={it.id} used={it.used} budget={it.budget} busy={state.busy} autoStopped={it.autoStopped} />;
               case "handoff":
-                return it.dismissed ? null : <HandoffPreviewCard key={it.id} preview={it.preview} sent={it.sent} onDismiss={() => dispatch({ type: "dismissHandoff", id: it.id })} />;
+                return it.dismissed ? null : <HandoffPreviewCard key={it.id} preview={it.preview} sent={it.sent} onDismiss={() => dismissHandoff(it.id, it.sent ? undefined : it.preview.question)} />;
               case "handoffAnswer":
-                return <HandoffAnswerCard key={it.id} answer={it.answer} edits={it.edits} onAskAgy={() => send({ type: "handoffToAgy", answerId: it.answer.answerId })} />;
+                return (
+                  <HandoffAnswerCard
+                    key={it.id}
+                    answer={it.answer}
+                    edits={it.edits}
+                    provider={state.provider}
+                    onAskAgy={() => {
+                      send({ type: "handoffToAgy", answerId: it.answer.answerId });
+                      setHint(t("Inserted into the input field – review and press Enter to send."));
+                    }}
+                    onAskAgyBrief={() => {
+                      send({ type: "handoffToAgy", answerId: it.answer.answerId, brief: true });
+                      setHint(t("Execution briefing inserted into the input field – review and press Enter to send."));
+                    }}
+                  />
+                );
               case "handoffNotice":
                 return <HandoffNotice key={it.id} notice={it.notice} packageId={it.packageId} />;
               case "usage":
@@ -665,7 +747,7 @@ export function App() {
           </div>
         )}
         {state.swarm && state.swarm.members.length > 0 && <SwarmPanel swarm={state.swarm} />}
-        <AgentsIndicator agents={state.agents} />
+        <AgentsIndicator agents={state.agents} onOpenAgentMap={() => setMapOpen(true)} />
         {goal && <GoalBar goal={goal} since={state.goalSince} busy={state.busy}
           onStop={() => send({ type: "cancel" })}
           onContinue={() => sendGoalPrompt(t("Continue working on the goal."))}
@@ -689,6 +771,11 @@ export function App() {
             limitPct={state.dailyGuard.limitPct}
             onAllowToday={() => releaseDailyHold("allowToday")}
             onToGemini={() => releaseDailyHold("toGemini")}
+            onContinueInClaude={() => {
+              const pending = dailyHold.text;
+              setDailyHold(null);
+              send({ type: "continueInClaude", pendingPrompt: pending, recentContext: extractRecentChatContext(itemsRef.current) || undefined });
+            }}
             onCancel={() => releaseDailyHold("cancel")}
           />
         )}
@@ -705,7 +792,14 @@ export function App() {
                   {t("Switch to")} {quotaHold.check.alternative.name} {t("and send")}
                 </button>
               )}
-              <button className="lv-btn secondary" onClick={() => releaseQuotaHold("wait")}><Icon name="clock" size={11} /> {t("Run when quota is back")}</button>
+              <button className="lv-btn secondary" onClick={() => {
+                const hold = quotaHold;
+                setQuotaHold(null);
+                const chatContext = extractRecentChatContext(itemsRef.current) || undefined;
+                send({ type: "handoffPrepare", question: hold.prompt.text, mentions: hold.prompt.mentions, extras: hold.prompt.extras, mode: "chat", chatContext });
+              }}>
+                <Icon name="sparkles" size={11} /> {t("Gemini (Web · 0 quota)")}
+              </button>
               <button className="lv-btn secondary" onClick={() => {
                 const pending = quotaHold.prompt.text;
                 setQuotaHold(null);
@@ -713,10 +807,11 @@ export function App() {
               }}>
                 <Icon name="bot" size={11} /> {t("Continue in Claude")}
               </button>
+              <button className="lv-btn" onClick={() => releaseQuotaHold("wait")}><Icon name="clock" size={11} /> {t("Run when quota is back")}</button>
               {state.reserve === "none" && (
                 <button className="lv-btn" title={t("Continue with your own Gemini API key when every quota of your plan is used up")}
                   onClick={() => send({ type: "runCommand", command: "levity.setupGeminiReserve" })}>
-                  <Icon name="bolt" size={11} /> {t("Set up Gemini reserve")}
+                  <Icon name="bolt" size={11} /> {t("Gemini Reserve (API)")}
                 </button>
               )}
               <button className="lv-btn" onClick={() => releaseQuotaHold("anyway")}>{t("Send anyway")}</button>
@@ -742,7 +837,7 @@ export function App() {
           onSend={onSend}
           onHandoff={(h) => {
             const chatContext = extractRecentChatContext(itemsRef.current) || undefined;
-            send({ type: "handoffPrepare", question: h.text, mentions: h.mentions, extras: h.extras, chatContext });
+            send({ type: "handoffPrepare", question: h.text, mentions: h.mentions, extras: h.extras, chatContext, mode: "chat", quickCopy: h.quickCopy });
           }}
           editorContext={state.editorContext}
           onFork={() => send({ type: "forkSession" })}
@@ -756,6 +851,27 @@ export function App() {
         />
         {hint && <div className="ctx-error slash-hint-line" onClick={() => setHint(null)}>{hint}</div>}
       </div>
+      {mapOpen && (
+        <div
+          className="map-overlay-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label={t("Agent map")}
+          onMouseDown={(e) => { if (e.target === e.currentTarget) setMapOpen(false); }}
+        >
+          <AgentMapView
+            nodes={state.agents}
+            title={state.title}
+            support={state.agentSupport ?? null}
+            isOverlay
+            defaultFilter="active"
+            onClose={() => setMapOpen(false)}
+            onOpenDefinition={(path) => send({ type: "openDefinition", path })}
+            onOpenFile={(path, line) => send({ type: "openLink", href: line ? `${path}#L${line}` : path })}
+            onRestart={(agentId, model) => send({ type: "restartSubagent", agentId, model })}
+          />
+        </div>
+      )}
     </div>
   );
 }

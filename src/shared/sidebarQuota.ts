@@ -29,7 +29,8 @@ export interface CompactQuotaItem {
 }
 
 export function buildQuotaBucketView(bucket: UsageBucket, now = Date.now()): QuotaBucketView {
-  const remaining = Math.max(0, Math.min(1, bucket.remainingFraction));
+  const rawRem = Number.isFinite(bucket.remainingFraction) ? bucket.remainingFraction : 1;
+  const remaining = Math.max(0, Math.min(1, rawRem));
   const usedPct = remaining <= 0
     ? 100
     : remaining >= 1
@@ -62,13 +63,17 @@ export function visibleQuotaGroups(groups: UsageGroup[] | undefined, hidden: rea
   return groups.filter((g) => !words.some((w) => g.name.toLowerCase().includes(w)));
 }
 
+const WINDOW_RANK: Record<string, number> = { "5h": 0, weekly: 1 };
+
 export function prepareQuotaGroups(groups: UsageGroup[] | undefined, now = Date.now()): QuotaGroupView[] {
   if (!groups?.length) return [];
   const out: QuotaGroupView[] = [];
   for (const g of groups) {
     if (!g.buckets.length) continue;
     const active = g.buckets.filter((b) => !b.disabled);
-    const chosen = active.length ? active : g.buckets;
+    const chosen = [...(active.length ? active : g.buckets)].sort(
+      (a, b) => (WINDOW_RANK[a.window] ?? 9) - (WINDOW_RANK[b.window] ?? 9),
+    );
     out.push({
       name: g.name,
       description: g.description,
@@ -76,6 +81,21 @@ export function prepareQuotaGroups(groups: UsageGroup[] | undefined, now = Date.
     });
   }
   return out;
+}
+
+export interface QuotaHealthSummary {
+  level: "ok" | "warn" | "empty" | "unknown";
+  worst?: QuotaBucketView;
+}
+
+/** Fasst den schlechtesten aktiven Kontingent-Status zusammen (nie grün bei 100 % Limit). */
+export function summarizeQuotaHealth(groups: QuotaGroupView[]): QuotaHealthSummary {
+  const active = groups.flatMap((g) => g.buckets).filter((b) => b.level !== "disabled");
+  if (!active.length) return { level: "unknown" };
+  const empty = active.find((b) => b.level === "empty");
+  if (empty) return { level: "empty", worst: empty };
+  const worst = [...active].sort((a, b) => b.usedPct - a.usedPct)[0];
+  return { level: worst.level === "warn" ? "warn" : "ok", worst };
 }
 
 /** Wählt bei sehr vielen Kontingenten (> COMPACT_BUCKET_LIMIT) die am stärksten ausgelasteten Einträge aus. */
@@ -88,7 +108,7 @@ export function selectCompactBuckets(groups: QuotaGroupView[], limit = 2): Compa
     if (dis !== 0) return dis;
     const pct = b.item.usedPct - a.item.usedPct;
     if (pct !== 0) return pct;
-    return (a.item.forecastAt ? 0 : 1) - (b.item.forecastAt ? 0 : 1);
+    return (a.item.forecastAt !== undefined ? 0 : 1) - (b.item.forecastAt !== undefined ? 0 : 1);
   });
   return flat.slice(0, limit);
 }

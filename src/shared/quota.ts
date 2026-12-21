@@ -25,7 +25,7 @@ export function groupForModel(modelName: string | undefined, groups: UsageGroup[
 }
 
 export function isExhausted(g: UsageGroup | undefined): boolean {
-  return !!g && g.buckets.some((b) => !b.disabled && b.remainingFraction <= 0);
+  return !!g && g.buckets.some((b) => !b.disabled && Number.isFinite(b.remainingFraction) && b.remainingFraction <= 0);
 }
 
 /**
@@ -35,7 +35,7 @@ export function isExhausted(g: UsageGroup | undefined): boolean {
 export function resetTime(g: UsageGroup): string | undefined {
   let best: { at: number; raw: string } | undefined;
   for (const b of g.buckets) {
-    if (b.disabled || b.remainingFraction > 0 || !b.resetTime) continue;
+    if (b.disabled || !Number.isFinite(b.remainingFraction) || b.remainingFraction > 0 || !b.resetTime) continue;
     const at = Date.parse(b.resetTime);
     if (!Number.isFinite(at)) continue;
     if (!best || at > best.at) best = { at, raw: b.resetTime };

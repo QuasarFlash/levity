@@ -22,7 +22,7 @@ export type ParsedAnswer =
 /** Höchstens so viele NEED-Dateien je Antwort. */
 export const MAX_NEEDS = 5;
 
-const MARKER = /^@@(LEVITY|ANSWER|EDIT|SEARCH|REPLACE|NEED|END)(?:[ \t]+(.*?))?[ \t]*$/;
+const MARKER = /^\s{0,3}@@(LEVITY|ANSWER|EDIT|SEARCH|REPLACE|NEED|END)(?:[ \t]+(.*?))?[ \t]*$/;
 
 /** Ein vollständig umschließender Codeblock (``` oder ````, auch ~~~) wird entfernt. */
 function stripOuterFence(text: string): string {
@@ -47,7 +47,7 @@ export function parseAnswer(raw: string, opts: { knownIds: readonly string[]; pa
   const id = lines[start].trim().split(/\s+/)[1];
   // Ende: das letzte "@@END" (eine "@@END"-Zeile im Inhalt müsste "@@@END" heißen)
   let end = -1;
-  for (let i = lines.length - 1; i > start; i--) if (/^@@END[ \t]*$/.test(lines[i])) { end = i; break; }
+  for (let i = lines.length - 1; i > start; i--) if (/^\s{0,3}@@END[ \t]*$/.test(lines[i])) { end = i; break; }
   const complete = end > start;
   const body = lines.slice(start + 1, complete ? end : undefined);
   // Ohne @@END: einen schließenden Zaun am Schluss nicht als Inhalt zählen

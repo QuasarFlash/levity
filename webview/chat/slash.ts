@@ -33,6 +33,8 @@ export const LEVITY_COMMANDS: Omit<SlashItem, "key" | "group">[] = [
   { name: "stop", description: "Stop the current answer" },
   { name: "usage", description: "Show account and usage" },
   { name: "analytics", description: "Open usage analytics & quota firewall" },
+  { name: "gemini", description: "Ask Gemini (Web) via the clipboard (0 agy quota)", hint: "[question]" },
+  { name: "mirror", description: "Mirror Levity results & thoughts back to Gemini (Web)" },
   { name: "mcp", description: "Manage MCP servers and plugins" },
   { name: "plugins", description: "Browse recommended plugins and MCP servers" },
   { name: "login", description: "Sign in to agy" },

@@ -31,13 +31,17 @@ function nodeFromCall(call: ToolCall): AgentNode {
   };
 }
 
-export function SubagentCard({ call, agents }: { call: ToolCall; agents: AgentNode[] }) {
+const VISIBLE_EVENTS = 3;
+
+export function SubagentCard({ call, agents, onOpenAgentMap }: { call: ToolCall; agents: AgentNode[]; onOpenAgentMap?: () => void }) {
   const found = findAgentForCall(call, agents);
   const node = found ?? nodeFromCall(call);
-  return <AgentCard node={node} agents={agents} live={!!found} depth={0} />;
+  return <AgentCard node={node} agents={agents} live={!!found} depth={0} onOpenAgentMap={onOpenAgentMap} />;
 }
 
-function AgentCard({ node, agents, live, depth }: { node: AgentNode; agents: AgentNode[]; live: boolean; depth: number }) {
+function AgentCard({ node, agents, live, depth, onOpenAgentMap }: {
+  node: AgentNode; agents: AgentNode[]; live: boolean; depth: number; onOpenAgentMap?: () => void;
+}) {
   const [open, setOpen] = useState(node.state === "running");
   const touched = useRef(false); // vom Nutzer auf-/zugeklappt → nicht mehr automatisch ändern
   // Beim ersten Anzeigen ist der Knoten oft noch ein Platzhalter (Zustand "unknown") –
@@ -46,14 +50,17 @@ function AgentCard({ node, agents, live, depth }: { node: AgentNode; agents: Age
     if (node.state === "running" && !touched.current) setOpen(true);
   }, [node.state]);
   const toggle = () => { touched.current = true; setOpen(!open); };
+  const openMap = () => { if (onOpenAgentMap) onOpenAgentMap(); else post({ type: "openAgentMap" }); };
   const now = useNow(node.state === "running");
   const children = agents.filter((a) => a.parentId === node.id);
+  const runningKids = children.filter((a) => a.state === "running").length;
   const team = node.typeName === "teamwork";
   const tone = stateTone(node.state);
   const time = elapsed(node, now);
   const tok = node.tokens.input + node.tokens.output;
   const activity = currentActivity(node);
-  const steps = node.steps.slice(-12);
+  const steps = node.steps.slice(-VISIBLE_EVENTS);
+  const hiddenCount = Math.max(0, node.stepCount - steps.length);
   const rootId = agents.find((a) => a.parentId === null)?.id;
   const onRestart = live ? (agentId: string, model: SubagentModel) => post({ type: "restartSubagent", agentId, model }) : undefined;
 
@@ -63,8 +70,10 @@ function AgentCard({ node, agents, live, depth }: { node: AgentNode; agents: Age
       <div className="tl-body">
         <div className={`sub-card ${node.state} ${team ? "team" : ""}`}>
           <div className="sub-head-wrap">
-            <button type="button" className="sub-head" aria-expanded={open} onClick={toggle}>
-              <Icon name={open ? "chev-down" : "chev-right"} size={12} />
+            <div className="sub-head">
+              <button type="button" className="lv-btn sub-toggle" aria-expanded={open} aria-label={node.role} onClick={toggle}>
+                <Icon name={open ? "chev-down" : "chev-right"} size={12} />
+              </button>
               <HoverInfo node={node} onOpenFile={(path) => post({ type: "openDefinition", path })} rootId={rootId} onRestart={onRestart}>
                 <Icon name={typeIcon(node.typeName)} size={14} />
                 <span className="sub-role">{node.role}</span>
@@ -72,36 +81,49 @@ function AgentCard({ node, agents, live, depth }: { node: AgentNode; agents: Age
                   ? <span className="lv-pill sub-type team" title={t("agy's teamwork: a lead agent plans the work and hands it to team members")}><Icon name="agents" size={10} /> {t("Team")} · {t("experimental")}</span>
                   : <span className="lv-pill sub-type">{node.typeName}</span>}
               </HoverInfo>
-              <span className="sub-meta">
-                <span className={`lv-dot ${tone}`} />
-                <span>{stateLabel(node.state)}</span>
-                {time && <span>· {time}</span>}
-                {tok > 0 && <span title={`${t("Input")} ${node.tokens.input} · ${t("Output")} ${node.tokens.output} · ${t("Cache")} ${node.tokens.cache}`}>· {tokens(tok)} tok</span>}
-                {children.length > 0 && <span title={team ? t("Team members") : t("Subagents")}>· <Icon name="agents" size={11} /> {children.length}{team ? ` ${t("members")}` : ""}</span>}
-              </span>
-            </button>
+              <button type="button" className="sub-meta-btn" aria-expanded={open} onClick={toggle}>
+                <span className="sub-meta">
+                  <span className={`lv-dot ${tone}`} />
+                  <span>{stateLabel(node.state)}</span>
+                  {time && <span>· {time}</span>}
+                  {tok > 0 && <span title={`${t("Input")} ${node.tokens.input} · ${t("Output")} ${node.tokens.output} · ${t("Cache")} ${node.tokens.cache}`}>· {tokens(tok)} tok</span>}
+                  {children.length > 0 && <span title={team ? t("Team members") : t("Subagents")}>· <Icon name="agents" size={11} /> {children.length}{team ? ` ${t("members")}` : ""}</span>}
+                </span>
+              </button>
+            </div>
           </div>
           {node.replacedBy && (
             <div className="sub-replaced"><Icon name="refresh" size={11} /> {t("Restarted with")} {subagentModelLabel(node.replacedBy.model)}</div>
           )}
           {!open && activity && !node.replacedBy && <div className="sub-activity" title={activity}>{activity}</div>}
           {!open && children.length > 0 && (
-            <div className="sub-kids" onClick={toggle}>
+            <button type="button" className="sub-kids" aria-expanded={open} onClick={toggle}>
               {children.map((c) => <ChildLine key={c.id} node={c} agents={agents} />)}
-            </div>
+            </button>
           )}
           {open && (
             <div className="sub-body">
-              {!live && <p className="lv-muted sub-hint">{t("Waiting for agent details…")}</p>}
-              {node.stepCount > steps.length && <div className="sub-more lv-muted">+{node.stepCount - steps.length} {t("earlier steps")}</div>}
-              {steps.map((s) => <StepRow key={s.index} step={s} onOpenFile={(path, line) => post({ type: "openLink", href: line ? `${path}#L${line}` : path })} />)}
-              {live && steps.length === 0 && <p className="lv-muted sub-hint">{t("No steps yet.")}</p>}
-              {children.map((c) => <AgentCard key={c.id} node={c} agents={agents} live depth={depth + 1} />)}
-              {depth === 0 && (
-                <button className="lv-btn sub-map" onClick={() => post({ type: "openAgentMap" })}>
-                  <Icon name="agents" size={12} /> {t("Open agent map")}
-                </button>
-              )}
+              <div className={`sub-events ${hiddenCount > 0 ? "has-more" : ""}`}>
+                {!live && <p className="lv-muted sub-hint">{t("Waiting for agent details…")}</p>}
+                {live && steps.length === 0 && <p className="lv-muted sub-hint">{t("No steps yet.")}</p>}
+                {steps.map((s) => <StepRow key={s.index} step={s} onOpenFile={(path, line) => post({ type: "openLink", href: line ? `${path}#L${line}` : path })} />)}
+              </div>
+              <div className="sub-foot">
+                <span className="sub-foot-meta lv-muted">
+                  {hiddenCount > 0 && <span>+{hiddenCount} {t("earlier steps")}</span>}
+                  {children.length > 0 && (
+                    <span>
+                      {hiddenCount > 0 ? " · " : ""}
+                      <Icon name="agents" size={11} /> {runningKids > 0 ? `${runningKids}/${children.length} ${t("running")}` : children.length}
+                    </span>
+                  )}
+                </span>
+                {depth === 0 && (
+                  <button type="button" className="lv-btn sub-map" onClick={openMap}>
+                    <Icon name="agents" size={12} /> {t("Open agent map")}
+                  </button>
+                )}
+              </div>
             </div>
           )}
         </div>
@@ -129,15 +151,20 @@ function ChildLine({ node, agents, depth = 0 }: { node: AgentNode; agents: Agent
   );
 }
 
-/** Kleine Anzeige über dem Eingabefeld: „2 Agenten aktiv · Agenten-Karte öffnen“. */
-export function AgentsIndicator({ agents }: { agents: AgentNode[] }) {
+/** Kleine Anzeige über dem Eingabefeld: zeigt nur aktuell laufende Unteragenten ehrlich an. */
+export function AgentsIndicator({ agents, onOpenAgentMap }: { agents: AgentNode[]; onOpenAgentMap?: () => void }) {
   const subs = agents.filter((a) => a.parentId !== null);
   if (!subs.length) return null;
   const running = subs.filter((a) => a.state === "running").length;
+  const openMap = () => { if (onOpenAgentMap) onOpenAgentMap(); else post({ type: "openAgentMap" }); };
   return (
-    <button className="agents-indicator" onClick={() => post({ type: "openAgentMap" })}>
-      <span className={`lv-dot ${running ? "run" : "ok"}`} />
-      <span>{running ? `${running} ${t(running === 1 ? "agent running" : "agents running")}` : `${subs.length} ${t(subs.length === 1 ? "subagent" : "subagents")}`}</span>
+    <button type="button" className="agents-indicator" onClick={openMap}>
+      <span className={`lv-dot ${running ? "run" : ""}`} />
+      <span>
+        {running
+          ? `${running} ${t(running === 1 ? "agent running" : "agents running")}`
+          : `${t("0 running")} · ${subs.length} ${t("total")}`}
+      </span>
       <span className="agents-indicator-link"><Icon name="agents" size={12} /> {t("Open agent map")}</span>
     </button>
   );

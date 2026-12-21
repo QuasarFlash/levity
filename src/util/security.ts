@@ -16,19 +16,19 @@ function normForCompare(p: string): string {
   return process.platform === "win32" ? resolved.toLowerCase() : resolved;
 }
 
-/** Versucht realpathSync für vorhandene Pfade (oder den nächsten vorhandenen Elternordner). */
+/** Löst realpathSync für den Pfad oder den nächsten vorhandenen Elternordner auf (wandert nach oben). */
 function resolveReal(p: string): string {
-  const abs = path.resolve(p);
-  try {
-    return fs.realpathSync(abs);
-  } catch {
-    // Ziel existiert evtl. noch nicht → vorhandenen Elternordner auflösen
-    const parent = path.dirname(abs);
-    if (parent === abs) return abs;
+  let cur = path.resolve(p);
+  const tail: string[] = [];
+  for (;;) {
     try {
-      return path.join(fs.realpathSync(parent), path.basename(abs));
+      const real = fs.realpathSync(cur);
+      return tail.length ? path.join(real, ...tail.reverse()) : real;
     } catch {
-      return abs;
+      const parent = path.dirname(cur);
+      if (parent === cur) return path.resolve(p);
+      tail.push(path.basename(cur));
+      cur = parent;
     }
   }
 }
@@ -59,15 +59,17 @@ export function isSafeExternalUrl(href: unknown): href is string {
   }
 }
 
-/** Erkennt Windows-UNC- und SMB-Netzwerkpfade (`\\host\share`, `//host/share`, `file://///host/...`). */
+/** Erkennt Windows-UNC- und SMB-Netzwerkpfade (inkl. gemischter Slashes wie `\/host/share`, `file://host/...`). */
 export function isUncPath(raw: string): boolean {
   const s = raw.trim();
-  if (/^(?:\\\\|\/\/)/.test(s)) return true;
-  if (/^file:\/\//i.test(s)) {
-    const rest = s.slice("file://".length);
+  if (/^[\\/]{2}/.test(s)) return true;
+  if (/^file:/i.test(s)) {
+    const norm = s.replace(/\\/g, "/");
+    if (!/^file:\/\//i.test(norm)) return false;
+    const rest = norm.slice("file://".length);
     // file:///C:/... (lokal) oder file:///home/... (lokal POSIX) sind ok;
     // file://host/share (nicht-leerer Host != localhost) oder file://///host/share (UNC) sind Netzwerkpfade.
-    if (/^\/\/\//.test(rest)) return true; // file://///... → UNC
+    if (/^\/\/\//.test(rest)) return true;
     if (!rest.startsWith("/")) {
       const host = rest.split("/")[0].toLowerCase();
       if (host && host !== "localhost") return true;
@@ -120,7 +122,7 @@ export function isAgyProcess(pid: number): Promise<boolean> {
     if (process.platform === "win32") {
       execFile(
         "powershell.exe",
-        ["-NoProfile", "-NonInteractive", "-Command", `(Get-CimInstance Win32_Process -Filter "ProcessId=${pid}" | Select-Object -ExpandProperty Name,CommandLine) -join ' '`],
+        ["-NoProfile", "-NonInteractive", "-Command", `Get-CimInstance Win32_Process -Filter "ProcessId=${pid}" | ForEach-Object { "$($_.Name) $($_.CommandLine)" }`],
         { timeout: 5_000, windowsHide: true },
         (err, stdout) => {
           if (err) {
