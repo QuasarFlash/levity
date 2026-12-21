@@ -1,5 +1,5 @@
 {
-  "ext.description": "Abre la caja negra de Antigravity: cada subagente en vivo, mapa de agentes, coste por agente, repetición del enjambre; cambia el modelo de un subagente y reinícialo con un clic. Mantén tu cuota bajo control: uso en vivo con previsión, cambio automático dentro de tu plan, reserva opcional con tu propia clave de API de Gemini, pregunta a Gemini por el portapapeles. Después dale forma: agentes propios con sus propios servidores MCP y skills, equipos construidos visualmente. Chat para Antigravity CLI (agy). No oficial: sin relación con Google.",
+  "ext.description": "Abre la caja negra de Antigravity y ejecuta Claude ACP local en paralelo: subagentes en vivo, línea de tiempo del mapa de agentes, Swarm Replay con viaje en el tiempo y comparativa A/B. Controla tu cuota con análisis de uso 100 % local, cortafuegos activo de cuota, diagnóstico de caché de prompt, barra de saldo de Reserva de Gemini, entrega por portapapeles y «Continuar en Claude». Equipos YAML nativos de Git en Agent Studio. Cero telemetría. No oficial: sin relación con Google ni Anthropic.",
   "view.sidebar": "Resumen",
   "cmd.newSession": "Nueva sesión",
   "cmd.refresh": "Actualizar",

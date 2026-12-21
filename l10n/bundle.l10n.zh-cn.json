@@ -335,5 +335,17 @@
   "Delete the Claude session \"{0}\"? This cannot be undone.": "确定要删除 Claude 会话“{0}”吗？此操作无法撤销。",
   "New Claude session": "新建 Claude 会话",
   "This backend cannot branch sessions.": "此后端不支持分叉会话。",
-  "Claude has finished in \"{0}\".": "Claude 已在“{0}”中完成。"
+  "Claude has finished in \"{0}\".": "Claude 已在“{0}”中完成。",
+  "Local Claude Backend (Multi-ACP)": "本地 Claude 后端（Multi-ACP）",
+  "Switch between Antigravity (agy) and local Claude ACP in the sidebar, see live Claude quotas, or click \"Continue in Claude\" when agy runs out (0 agy quota).": "在侧边栏中自由切换 Antigravity（agy）与本地 Claude ACP，实时查看 Claude 配额，或在 agy 配额用完时点击“在 Claude 中继续”（0 agy 配额）。",
+  "Usage Analytics & Active Quota Firewall": "用量分析与主动配额防火墙",
+  "Track weekly quota, cache hit rate, estimated Reserve spend, and Watchdog interventions 100% locally – with auto-stop for tool loops, answer budgets, and daily limits.": "100% 本地跟踪每周配额、缓存命中率、估算备用支出与看门狗干预记录——支持工具循环自动停止、单次回答预算与每日上限。",
+  "Time-Travel Replay & A/B Run Compare": "时间旅行回放与 A/B 运行对比",
+  "Scrub synchronized token & prompt-cache burn curves, jump to anomalies, fork from any moment, and compare two sessions side by side with KPI deltas and file diffs.": "拖动同步的 Token 与提示词缓存曲线，一键跳转异常点，从任意时刻分叉新会话，并排对比两次运行的关键指标变化与文件差异。",
+  "Prompt Cache Optimizer & Eco-Context": "提示词缓存优化器与 Eco-Context",
+  "See live per-turn cache hit rates, an honest probabilistic cache warmth indicator, smart /compact hints on 1M-token chats, and automatic Eco-Context deduplication.": "查看每轮实时缓存命中率、诚实的概率缓存热态指示器、1M Token 对话的智能 /compact 提示以及自动 Eco-Context 去重。",
+  "Sidebar Fallback & Reserve Balance Bar": "侧边栏回退控制与备用余额进度条",
+  "Choose what happens when a quota runs out right in the sidebar, track your AI Studio prepaid balance with a draggable stop-limit slider, and sync reserve chats reliably.": "直接在侧边栏选择配额用完时的处理方式，通过可拖动停止上限滑块跟踪 AI Studio 预付余额，并可靠同步备用会话记录。",
+  "Agent Studio & Git-Native YAML Teams": "Agent Studio 与 Git 原生 YAML 团队",
+  "Store team presets as Git-friendly YAML files (.agents/teams/*.yaml), build multi-stage teams visually, and start custom subagents from 1-click templates.": "将团队预设保存为便于 Git 管理的 YAML 文件（.agents/teams/*.yaml），可视化编排多阶段团队，并从一键模板启动自定义子代理。"
 }

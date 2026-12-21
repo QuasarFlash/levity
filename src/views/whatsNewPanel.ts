@@ -48,7 +48,9 @@ export class WhatsNewPanel {
       else if (action === "demo") deps.openDemoReplay();
       else if (action === "changelog") void deps.openChangelog();
       else if (action === "sponsor") void deps.openSponsor();
-      // Kontingent-Funktionen: vorhandene Befehle bzw. Ansichten öffnen
+      // Kontingent- & 0.9.0-Funktionen: vorhandene Befehle bzw. Ansichten öffnen
+      else if (action === "claude") void vscode.commands.executeCommand("levity.newClaudeSession");
+      else if (action === "analytics") void vscode.commands.executeCommand("levity.openAnalytics");
       else if (action === "usage") void vscode.commands.executeCommand("workbench.view.extension.levity");
       else if (action === "fallback") void vscode.commands.executeCommand("workbench.action.openSettings", "levity.quotaFallback");
       else if (action === "reserve") void vscode.commands.executeCommand("levity.setupGeminiReserve");
@@ -75,38 +77,38 @@ export class WhatsNewPanel {
     // Unter dem Dach „Black Box öffnen“: erst Einblick, dann Kontingent, dann Gestalten.
     const highlights = [
       {
-        title: tr("Agent Map & 1-Click Model Switch"),
-        desc: tr("Inspect live subagent trees right beside your chat, trace inter-agent messages, and restart any subagent on Flash-Lite, Flash, or Pro."),
+        title: tr("Local Claude Backend (Multi-ACP)"),
+        desc: tr("Switch between Antigravity (agy) and local Claude ACP in the sidebar, see live Claude quotas, or click \"Continue in Claude\" when agy runs out (0 agy quota)."),
+        action: "claude",
+        cta: tr("New Claude session"),
+      },
+      {
+        title: tr("Usage Analytics & Active Quota Firewall"),
+        desc: tr("Track weekly quota, cache hit rate, estimated Reserve spend, and Watchdog interventions 100% locally – with auto-stop for tool loops, answer budgets, and daily limits."),
+        action: "analytics",
+        cta: tr("Open Usage Analytics"),
+      },
+      {
+        title: tr("Time-Travel Replay & A/B Run Compare"),
+        desc: tr("Scrub synchronized token & prompt-cache burn curves, jump to anomalies, fork from any moment, and compare two sessions side by side with KPI deltas and file diffs."),
         action: "demo",
         cta: tr("Preview Swarm Replay demo"),
       },
       {
-        title: tr("Your quota, under control"),
-        desc: tr("See it coming: % used in the sidebar and status bar, a forecast of when a quota runs empty, and what each answer and agent cost."),
+        title: tr("Prompt Cache Optimizer & Eco-Context"),
+        desc: tr("See live per-turn cache hit rates, an honest probabilistic cache warmth indicator, smart /compact hints on 1M-token chats, and automatic Eco-Context deduplication."),
         action: "usage",
         cta: tr("Show usage"),
       },
       {
-        title: tr("Keep working when a quota runs out"),
-        desc: tr("The chat continues on another model of your plan and switches back by itself as soon as your model has quota again."),
-        action: "fallback",
-        cta: tr("Open setting"),
-      },
-      {
-        title: tr("Gemini reserve (opt-in)"),
-        desc: tr("When your whole plan is used up, continue on your own Gemini API key – billed to your own Google Cloud project."),
+        title: tr("Sidebar Fallback & Reserve Balance Bar"),
+        desc: tr("Choose what happens when a quota runs out right in the sidebar, track your AI Studio prepaid balance with a draggable stop-limit slider, and sync reserve chats reliably."),
         action: "reserve",
         cta: tr("Set up Gemini reserve"),
       },
       {
-        title: tr("Ask Gemini via the clipboard"),
-        desc: tr("Simple questions go with project context to the Gemini web app you use yourself – no agy quota used. Changes come back as diffs you accept."),
-        action: "gemini",
-        cta: tr("Try \"To Gemini\""),
-      },
-      {
-        title: tr("Agent Studio & Starter Templates"),
-        desc: tr("Create custom subagents with 1-click starter templates (Code Reviewer, Test Writer, Docs Writer, Bug Hunter) and visual multi-stage teams."),
+        title: tr("Agent Studio & Git-Native YAML Teams"),
+        desc: tr("Store team presets as Git-friendly YAML files (.agents/teams/*.yaml), build multi-stage teams visually, and start custom subagents from 1-click templates."),
         action: "studio",
         cta: tr("Open Agent Studio"),
       },

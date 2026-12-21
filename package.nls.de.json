@@ -1,5 +1,5 @@
 {
-  "ext.description": "Öffnen Sie die Black Box von Antigravity: jeder Subagent live, Agentenkarte, Kosten pro Agent, Swarm-Replay – Modell eines Subagenten tauschen und mit einem Klick neu starten. Behalten Sie Ihr Kontingent im Griff: Nutzung live mit Prognose, automatischer Wechsel innerhalb Ihres Abos, optionale Gemini-Reserve mit eigenem API-Schlüssel, Gemini über die Zwischenablage fragen. Dann gestalten Sie sie: eigene Agenten mit eigenen MCP-Servern & Skills, Teams visuell gebaut. Chat für die Antigravity CLI (agy). Inoffiziell – nicht mit Google verbunden.",
+  "ext.description": "Öffnen Sie die Black Box von Antigravity & nutzen Sie lokales Claude ACP parallel: Subagenten live, Agenten-Karte mit Zeitleiste, Time-Travel-Swarm-Replay & A/B-Laufvergleich. Kontingent im Griff dank lokaler Nutzungsanalyse, Aktiver Kontingent-Firewall, Prompt-Cache-Diagnose, Gemini-Reserve-Guthabenbalken, Zwischenablage-Übergabe & „In Claude fortsetzen“. Git-native YAML-Teams im Agent Studio. Ohne Telemetrie. Inoffiziell – nicht mit Google oder Anthropic verbunden.",
   "view.sidebar": "Übersicht",
   "cmd.newSession": "Neue Sitzung",
   "cmd.refresh": "Aktualisieren",

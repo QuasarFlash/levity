@@ -335,5 +335,17 @@
   "Delete the Claude session \"{0}\"? This cannot be undone.": "Die Claude-Sitzung „{0}“ löschen? Dies kann nicht rückgängig gemacht werden.",
   "New Claude session": "Neue Claude-Sitzung",
   "This backend cannot branch sessions.": "Dieses Backend kann keine Sitzungen verzweigen.",
-  "Claude has finished in \"{0}\".": "Claude ist in „{0}“ fertig."
+  "Claude has finished in \"{0}\".": "Claude ist in „{0}“ fertig.",
+  "Local Claude Backend (Multi-ACP)": "Lokales Claude-Backend (Multi-ACP)",
+  "Switch between Antigravity (agy) and local Claude ACP in the sidebar, see live Claude quotas, or click \"Continue in Claude\" when agy runs out (0 agy quota).": "Wechseln Sie in der Seitenleiste zwischen Antigravity (agy) und lokalem Claude ACP, sehen Sie Live-Claude-Kontingente oder klicken Sie bei leerem agy-Kontingent auf „In Claude fortsetzen“ (0 agy-Kontingent).",
+  "Usage Analytics & Active Quota Firewall": "Nutzungsanalyse & Aktive Kontingent-Firewall",
+  "Track weekly quota, cache hit rate, estimated Reserve spend, and Watchdog interventions 100% locally – with auto-stop for tool loops, answer budgets, and daily limits.": "Verfolgen Sie Wochenkontingent, Cache-Trefferquote, geschätzte Reserve-Kosten und Watchdog-Eingriffe 100 % lokal – mit Auto-Stopp für Werkzeug-Schleifen, Antwort-Budgets und Tageslimits.",
+  "Time-Travel Replay & A/B Run Compare": "Time-Travel-Replay & A/B-Laufvergleich",
+  "Scrub synchronized token & prompt-cache burn curves, jump to anomalies, fork from any moment, and compare two sessions side by side with KPI deltas and file diffs.": "Spulen Sie synchronisierte Token- & Prompt-Cache-Kurven, springen Sie zu Anomalien, verzweigen Sie ab jedem Moment und vergleichen Sie zwei Sitzungen nebeneinander mit KPI-Deltas und Datei-Diffs.",
+  "Prompt Cache Optimizer & Eco-Context": "Prompt-Cache-Optimierer & Eco-Context",
+  "See live per-turn cache hit rates, an honest probabilistic cache warmth indicator, smart /compact hints on 1M-token chats, and automatic Eco-Context deduplication.": "Sehen Sie Live-Cache-Trefferquoten je Zug, eine ehrliche Cache-Wärme-Anzeige, clevere /compact-Hinweise bei 1M-Token-Chats und automatische Eco-Context-Deduplizierung.",
+  "Sidebar Fallback & Reserve Balance Bar": "Seitenleisten-Fallback & Reserve-Guthabenbalken",
+  "Choose what happens when a quota runs out right in the sidebar, track your AI Studio prepaid balance with a draggable stop-limit slider, and sync reserve chats reliably.": "Wählen Sie direkt in der Seitenleiste, was bei leerem Kontingent passiert, verfolgen Sie Ihr AI-Studio-Prepaid-Guthaben mit verschiebbarer Stoppgrenze und synchronisieren Sie Reserve-Chats zuverlässig.",
+  "Agent Studio & Git-Native YAML Teams": "Agent Studio & Git-native YAML-Teams",
+  "Store team presets as Git-friendly YAML files (.agents/teams/*.yaml), build multi-stage teams visually, and start custom subagents from 1-click templates.": "Speichern Sie Team-Vorlagen als Git-freundliche YAML-Dateien (.agents/teams/*.yaml), bauen Sie mehrstufige Teams visuell und starten Sie eigene Unteragenten aus 1-Klick-Vorlagen."
 }

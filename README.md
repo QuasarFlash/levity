@@ -1,4 +1,4 @@
-# Levity – open Antigravity's black box
+# Levity – open Antigravity's black box (and run Claude ACP side by side)
 
 [![Open VSX](https://img.shields.io/open-vsx/v/Levity/levity?label=Open%20VSX&color=6c63ff)](https://open-vsx.org/extension/Levity/levity)
 [![Open VSX downloads](https://img.shields.io/open-vsx/dt/Levity/levity?label=downloads&color=6c63ff)](https://open-vsx.org/extension/Levity/levity)
@@ -10,11 +10,9 @@
 [![Support on Ko-fi](https://img.shields.io/badge/Ko--fi-Support%20Levity-ff5e5b.svg?logo=ko-fi&logoColor=white)](https://ko-fi.com/levity_youtscheen)
 
 **See what your agents do – and what they cost. Shape how they work.
-Run out of quota less often, and keep working when you do.**
+Keep your quota under control with local Analytics, an Active Quota Firewall, Prompt Cache diagnostics, and a built-in local Claude ACP backend.**
 
-Levity is a visual agent chat and observability cockpit for the Antigravity CLI (`agy`) in VS Code and editors that
-use Open VSX – fully localized in **English, Deutsch, Español and 简体中文**, with **zero telemetry**. agy hands work to
-subagents, teams and swarms – Levity shows you who does what, what it costs, and lets you change it in one click.
+Levity is a visual Multi-ACP agent chat and observability cockpit for the Antigravity CLI (`agy`) **and** local **Claude Code ACP** (`@agentclientprotocol/claude-agent-acp`) in VS Code and Open VSX editors – fully localized in **English, Deutsch, Español and 简体中文**, with **zero telemetry**. agy hands work to subagents, teams and swarms – Levity shows you who does what, what it costs, compares runs side by side, stops runaway loops automatically, and lets you switch to Claude or your Gemini Reserve when a quota runs out.
 
 ![Three subagents run in parallel: live agent cards in the chat, the agent map with a nested subagent, a hover card that restarts a subagent with another model, and the quota receipt with the cost per agent](media/screenshots/blackbox.gif)
 
@@ -28,13 +26,12 @@ Usually agy is a black box: you send a prompt, wait, and get an answer. To impro
 and to understand where your quota went – you need to see what happened under the hood.
 
 - **Subagent cards** right in the chat: live steps, status, model, tokens – nested agents included.
-- **Agent map**: a live tree of the main agent and all subagents, with the messages flowing between them.
+- **Agent map (Tree & Timeline)**: a live tree and wave-clustered timeline of the main agent and all subagents, with per-agent token/cache KPIs, quick filters (*Active*, *Latest wave*, *Most expensive*, role/model search), and the messages flowing between them.
 - **Swap the model and rerun**: hover any agent to see its model, brief and definition – and restart it with
   Flash Lite, Flash or Pro in one click.
-- **Quota receipt** after each answer: what it cost, per agent.
-- **Swarm replay**: replay a finished run as a timeline – one lane per agent, every step and message. Export it as a
-  single HTML file to share.
-- **Swarm watchdog**: warns when a subagent loops, stalls or burns tokens fast – with one click to restart it on Flash Lite.
+- **Quota & Cache receipt** after each answer: what it cost per agent, plus live prompt-cache hit rate (`⚡ 91% cached` / `❄ cache miss` with probable cause).
+- **Time-Travel Swarm Replay & A/B Run Compare**: scrub a finished run with a synchronized token & prompt-cache burn curve, jump straight to anomalies (*Errors*, *Cache drops*, *Spikes*), inspect the live cursor file trace, **Fork from here** into a new chat, or compare two runs side by side (KPI deltas, normalized burn overlay, edited-file diff matrix, Markdown benchmark copy, and offline SHA-256 CSP HTML export).
+- **Active Quota Firewall (Swarm Watchdog)**: detects looping, stalled, or high-burn subagents and can automatically stop confirmed tool loops (`levity.watchdogAction`, `levity.watchdogSensitivity`) before they drain your weekly quota.
 
 ![Swarm replay: one lane per agent, the scrubber runs through the session and shows each step](media/screenshots/replay.gif)
 
@@ -49,25 +46,39 @@ quota.** It shows where it goes, helps you spend less of it, and keeps you worki
 - **% used, live** in the sidebar and the status bar – with a time marker that shows how much of the window has
   passed, so you see at a glance whether you are ahead of the pace.
 - **Forecast**: "At this pace: empty Saturday 06:00".
-- **Quota receipt** per answer and per agent, and an optional warning when one answer uses more than a set share
-  of a weekly quota (`levity.answerBudget`).
-- **Watchdog** against subagents that loop or burn tokens.
+- **100% Local Usage Analytics** (`/analytics`, `Levity: Open Usage Analytics`, sidebar chart bar): KPI cards for
+  *Today*, *7 days*, *30 days*, and *All time* (weekly quota %, tokens & cache hit rate, estimated Gemini Reserve API spend,
+  and Levity savings interventions), daily charts, per-model / per-role / per-project breakdowns, actionable savings tips,
+  and CSV/JSON export – stored locally with zero telemetry and no prompts saved.
+- **Prompt Cache Health & Diagnostics**: live per-turn cache hit pills, an honest probabilistic cache warmth indicator
+  in the composer (`~warm`, `uncertain`, `cold`), and a miss-cause breakdown (*Idle > 5 min*, *Model switch*, *Upstream / context*)
+  in Usage Analytics.
 
 **Spend less**
-- **Ask Gemini via the clipboard** ("To Gemini" next to the input field): simple questions go with project context
-  to the Gemini web app you use yourself – no agy quota used. The answer comes back as a card; suggested changes are
-  applied only after you accept the diff.
+- **Active Quota Firewall**: automatically stop confirmed subagent tool loops (`levity.watchdogAction`, `levity.watchdogSensitivity`),
+  enforce a per-answer budget (`levity.answerBudget`, `levity.answerBudgetAction`), and set an optional daily weekly-quota
+  self-limit (`levity.dailyQuotaLimit`) with 1-click handoff or override.
+- **Eco-Context & smart compact guard**: avoids re-sending unchanged active editor files in the same chat (`levity.ecoContext`)
+  and suggests `/compact` once context crosses `levity.compactHintTokens` (default `120000`) on 1M-token windows.
+- **Ask Gemini via the clipboard** ("To Gemini" next to the input field): simple questions go with project context – and
+  optionally the last 2 chat turns (redacted by the secret scanner) – to the Gemini web app you use yourself with zero
+  agy quota used. The answer comes back as a card; suggested changes are applied only after you accept the diff.
 - **Restart a subagent on Flash Lite** in one click, and **compact** a long conversation from the context meter.
 
 ![Ask Gemini via the clipboard: the package preview with levels, parts, token estimates and a redacted key, then the "Copied" card with Paste answer](media/screenshots/gemini.gif)
 
 **Keep working**
-- **Switch within your plan**: when a model's quota is used up, the same chat continues on a model from another
-  quota group of your plan (Gemini ↔ Claude) and switches back by itself as soon as your model has quota again.
-  One note in the chat per switch; off with `levity.quotaFallback: off`.
+- **Switch within your plan – right in the sidebar**: expand *"When a quota runs out"* inside the sidebar quota card
+  to choose *Other model* (free, within your plan), *Stay on Gemini* (Gemini reserve first), or *Off*, and pick a
+  preferred fallback model. Levity automatically continues on another quota group (Gemini ↔ Claude) and switches back
+  once your model has quota again.
+- **Local Claude ACP Backend (Multi-ACP)**: switch the sidebar to **Claude** (`Antigravity | Claude`) or run
+  `Levity: New Claude Session (ACP)` to chat directly with Claude via `@agentclientprotocol/claude-agent-acp` using your
+  local Claude Code login or Anthropic API key (**0 agy quota**), with live 5h/weekly quota bars, model/mode/effort pickers,
+  1-click adapter installation, and a **Continue in Claude** button right on exhausted `agy` quota cards.
 - **Gemini reserve** (opt-in): when **every** quota of your plan is used up, the chat continues on **your own Gemini
-  API key** and moves back once your plan has quota again. Billed to your own Google Cloud project – set a spending
-  limit there.
+  API key** and moves back once your plan has quota again (syncing the reserve conversation back cleanly). Enter your
+  AI Studio prepaid balance in the sidebar to track estimated spend on a progress bar with a draggable stop-limit slider.
 - **Run when quota is back**: Levity keeps your message and sends it after the reset.
 
 ![The quota settings: switching within your plan, the preferred model and the Gemini reserve – and the reserve's setup dialog that explains costs and terms](media/screenshots/keep-working.gif)
@@ -82,8 +93,9 @@ Once you see how your agents work, take control: define your own agents and orch
 
 - **Agent Studio**: create subagents with a form instead of hand-written Markdown – model, tools, shell policy,
   instructions – and give each agent **its own MCP servers, plugins and skills**.
-- **Team builder**: members run in parallel or in stages. Build it in a form and on a visual board side by side; drag,
-  cut and re-wire connections like in a node editor.
+- **Team builder & Git-native YAML teams**: members run in parallel or in stages. Build teams in a form and on a visual
+  board side by side; drag, cut and re-wire connections like in a node editor. Teams are saved as Git-friendly YAML files
+  (`.agents/teams/*.yaml` in your workspace or `~/.gemini/config/teams/*.yaml` globally).
 - **One click to run**: a team starts in a new chat; the agent map shows it working, stage by stage.
 - Your agents and teams have their own section in the sidebar.
 
@@ -125,11 +137,12 @@ includes monthly Cloud credits you can claim in AI Studio. Set a spending limit 
 
 **Which editors are supported?**
 VS Code 1.90 or newer (VS Code Marketplace). Editors that install extensions from Open VSX can install Levity from
-there; Levity needs the Antigravity CLI (`agy`) in every case.
+there. Levity talks to the Antigravity CLI (`agy`) and/or local Claude Code over ACP (`@agentclientprotocol/claude-agent-acp`).
 
 **Does Levity send my code anywhere?**
-No. Levity has no server and collects no telemetry. Your prompts go only to agy. With "Ask Gemini via the clipboard",
-**you** paste the package into the Gemini app yourself – see [Privacy](#privacy).
+No. Levity has no server and collects no telemetry. Your prompts go only to the local ACP backend you chose (`agy` or
+Claude Code ACP). Usage Analytics (`events.jsonl`) stays 100% local and never stores prompt text. With "Ask Gemini via
+the clipboard", **you** paste the package into the Gemini app yourself – see [Privacy](#privacy).
 
 ## Screenshots
 
@@ -186,14 +199,17 @@ No. Levity has no server and collects no telemetry. Your prompts go only to agy.
 ## Requirements
 
 - VS Code 1.90 or newer.
-- The [Antigravity CLI](https://antigravity.google/docs/cli) (`agy`) 1.5 or newer, signed in.
-  Levity does **not** ship `agy`. It finds your installation (PATH, `%LOCALAPPDATA%\agy\bin`, `~/.gemini/bin`, `~/.local/bin`)
-  or uses the `levity.agyPath` setting. If agy is missing, the sidebar guides you through installing it.
+- The [Antigravity CLI](https://antigravity.google/docs/cli) (`agy`) 1.5 or newer, signed in – and/or a local **Claude Code**
+  installation (for the optional Claude ACP backend via `@agentclientprotocol/claude-agent-acp`).
+  Levity does **not** ship `agy` or Claude Code. It detects both automatically or uses `levity.agyPath`,
+  `levity.claude.acpPath`, and `levity.claude.executablePath`. If `agy` is missing, the sidebar guides you through
+  installing it; if the Claude ACP adapter is missing, the Claude card offers a 1-click install into VS Code's storage.
 
 ## How it works – and what is unofficial
 
-Levity starts `agy acp` and talks to it over the open [Agent Client Protocol](https://agentclientprotocol.com).
-Chat, tools, permissions, models and sessions all use this official interface.
+Levity starts `agy acp` – and optionally `@agentclientprotocol/claude-agent-acp` for Claude sessions – and talks to both
+over the open [Agent Client Protocol](https://agentclientprotocol.com). Chat, tools, permissions, models and sessions all
+use this official interface.
 
 **Google's Antigravity terms:** Section 6 of the [Antigravity Additional Terms](https://antigravity.google/terms)
 allows wrapping the unmodified agy with a third-party user interface via the agent client protocol. Levity is built
@@ -225,6 +241,8 @@ opened (e.g. a branch created in the reserve) are copied back into `~/.gemini/an
 ## Privacy
 
 - **No telemetry.** Levity collects no usage data and contacts no server of its own.
+- **Usage Analytics** writes only aggregate turn/token/quota/intervention metrics to a bounded local `events.jsonl` file inside VS Code's global storage – prompts and code are never stored, and you can export or clear it anytime.
+- **Local Claude ACP (optional):** runs `@agentclientprotocol/claude-agent-acp` locally using your own Claude Code login or Anthropic API key. Levity never reads or stores Claude credentials and explicitly drops email addresses and organization names from status updates.
 - Network access by Levity itself: when you open **Plugins & MCP servers**, it downloads agy's public
   plugin catalogs from `www.gstatic.com` (the same files `agy plugin install` uses). Nothing is sent along.
 - **Gemini reserve (only if you set it up):** Levity checks the key once with
@@ -253,19 +271,29 @@ opened (e.g. a branch created in the reserve) are copied back into `~/.gemini/an
 | Setting | Default | |
 |---|---|---|
 | `levity.agyPath` | – | Path to `agy`, if it is not found automatically |
+| `levity.defaultProvider` | `agy` | Default backend for new sessions: `agy` (Antigravity) or `claude` (local Claude ACP) |
+| `levity.claude.acpPath` | – | Optional path to `@agentclientprotocol/claude-agent-acp` (`dist/index.js`) |
+| `levity.claude.executablePath` | – | Optional path to the native `claude` / `claude.exe` binary |
 | `levity.defaultModel` / `levity.defaultMode` | – / `default` | Model and mode for new sessions |
 | `levity.defaultThinking` | – | Thinking level for new sessions (low, medium, high), also for team presets and "Fix with agy" |
 | `levity.openDiffOnEdit` | `false` | Also open whole-file diffs in editor tabs: Accept / Reject when agy asks to change a file, Undo after files agy changed without asking |
-| `levity.notifications` | `true` | Notify when a longer answer finishes or agy needs permission while VS Code is in the background |
+| `levity.notifications` | `true` | Notify when a longer answer finishes or permission is needed while VS Code is in the background |
+| `levity.notificationSound` | `false` | Play a gentle chime when a longer answer finishes or permission is needed |
 | `levity.accent` | `feather` | Accent colour: feather, ocean, forest, sunset, mono |
-| `levity.quotaReceipts` | `true` | Show a quota receipt after each answer |
-| `levity.answerBudget` | `0` | Warn when one answer uses more than this % of a weekly quota (0 = off) |
+| `levity.quotaReceipts` | `true` | Show a quota & cache receipt after each answer |
+| `levity.answerBudget` | `0` | Warn or auto-stop when one answer uses more than this % of a weekly quota (0 = off) |
+| `levity.answerBudgetAction` | `autoStop` | Action when `levity.answerBudget` is reached: `autoStop` or `warn` |
+| `levity.dailyQuotaLimit` | `0` | Optional daily self-imposed limit in % of a weekly quota (0 = off) |
 | `levity.quotaFallback` | `auto` | When a model's quota is used up: `auto` continues on another model of your plan, `sameModel` keeps Gemini on Gemini (Gemini reserve first, if set up), `off` asks first as before |
 | `levity.fallbackModel` | – | Preferred model to continue with (ID such as `claude-sonnet-5-5`, or its name); empty = first model with quota |
 | `levity.sidebar.hiddenQuotaGroups` | `[]` | Hide quota groups in the sidebar and status bar by part of their name, e.g. `["claude", "gpt"]`. Model switching is not affected |
 | `levity.gemini.maxTokens` | `15000` | Size limit of a "To Gemini" package at level *Normal* (tokens estimated as characters / 4). Shortened in this order: project map, imports, diff, project knowledge, open file; never the question or the selection. *Large* only warns |
 | `levity.gemini.openIn` | `integrated` | Where "Copy & open Gemini" opens the Gemini web app: VS Code's built-in browser beside the editor, or `external` (your normal browser) |
-| `levity.watchdog` | `true` | Warn about subagents that loop, stall or burn tokens fast |
+| `levity.watchdog` | `true` | Watch subagents for loops, stalls, or rapid token burn |
+| `levity.watchdogAction` | `autoStopLoops` | Watchdog enforcement: `autoStopLoops`, `autoStopAll`, or `warn` |
+| `levity.watchdogSensitivity` | `balanced` | Watchdog thresholds: `strict`, `balanced`, or `relaxed` |
+| `levity.compactHintTokens` | `120000` | Suggest `/compact` or a new session once context reaches this many tokens (0 = % threshold only) |
+| `levity.ecoContext` | `true` | Avoid re-sending the active editor file when it was already shared unchanged in the same chat |
 | `levity.highlightAgentChanges` | `true` | Mark lines agy changed in the editor gutter and scrollbar |
 | `levity.fixWithAgy` | `true` | Offer "Fix with agy" as a quick fix on problems |
 | `levity.language` | `auto` | Language of the Levity interface: auto (VS Code), en, de, es, zh-cn |

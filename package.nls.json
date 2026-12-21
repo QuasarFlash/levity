@@ -1,5 +1,5 @@
 {
-  "ext.description": "Open Antigravity's black box: every subagent live, agent map, cost per agent, swarm replay – swap a subagent's model and rerun in one click. Keep your quota under control: live usage & forecast, auto-switch within your plan, optional Gemini API-key reserve, ask Gemini via the clipboard. Then shape it: custom agents with their own MCP servers & skills, teams built visually. Chat for the Antigravity CLI (agy). Unofficial – not affiliated with Google.",
+  "ext.description": "Open Antigravity's black box & run local Claude ACP side by side: live subagents, Agent Map timeline, Time-Travel Swarm Replay & A/B Run Compare. Keep quota under control with 100% local Usage Analytics, Active Quota Firewall, Prompt Cache diagnostics, Gemini Reserve balance bar, clipboard handoff & Continue in Claude. Shape Git-native YAML teams in Agent Studio. Zero telemetry. Unofficial – not affiliated with Google or Anthropic.",
   "view.sidebar": "Overview",
   "cmd.newSession": "New Session",
   "cmd.refresh": "Refresh",
