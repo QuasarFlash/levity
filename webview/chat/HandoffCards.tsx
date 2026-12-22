@@ -1,8 +1,8 @@
 // Gemini (Web) handoff cards: package preview (with mode presets, budget bar, grouped parts,
 // execution mirror toggles), sent card, accepted/plain answers with diff review and recovery,
 // and short clipboard notices. Levity never controls or scrapes the Gemini web page.
-import { useState } from "react";
-import type { ChatToHost, HandoffAnswerView, HandoffLevel, HandoffMode, HandoffOpenResult, HandoffPreview, ProviderId } from "../../src/shared/protocol";
+import { useEffect, useState } from "react";
+import type { ChatToHost, HandoffAnswerView, HandoffLevel, HandoffMode, HandoffNotebookStatus, HandoffOpenResult, HandoffPreview, ProviderId } from "../../src/shared/protocol";
 import { post } from "../shared/vscode";
 import { t } from "../shared/i18n";
 import { Icon } from "../shared/Icon";
@@ -46,12 +46,16 @@ function kindLabel(kind: string): string {
   }
 }
 
-export function HandoffPreviewCard({ preview: p, sent, onDismiss }: {
+export function HandoffPreviewCard({ preview: p, sent, notebookState, onDismiss }: {
   preview: HandoffPreview;
   sent?: { how: HandoffOpenResult; mac: boolean; followUp: boolean };
+  notebookState?: { status: HandoffNotebookStatus | null; error?: string };
   onDismiss: () => void;
 }) {
   const [showOther, setShowOther] = useState(false);
+  useEffect(() => {
+    if (!p.needRound && !sent) send({ type: "handoffNotebookStatus" });
+  }, [p.needRound, sent]);
   const update = (change: Omit<Extract<ChatToHost, { type: "handoffUpdate" }>, "type" | "id">) =>
     send({ type: "handoffUpdate", id: p.id, ...change });
 
@@ -202,6 +206,60 @@ export function HandoffPreviewCard({ preview: p, sent, onDismiss }: {
           {t("Not included")}: {p.skipped.map((s) => `${s.label} (${s.reason})`).join(" · ")}
         </div>
       )}
+      {!p.needRound && (
+        <div className="handoff-notebook-row">
+          <label className="handoff-newchat handoff-slim-toggle" title={t("Omits static project knowledge and project map when your Levity Notebook Pack is attached to this Gemini Notebook.")}>
+            <input type="checkbox" checked={!!p.slim} onChange={() => update({ slim: !p.slim })} />
+            <span>{t("Slim handoff (use Notebook pack)")}</span>
+          </label>
+          <span className="lv-spacer" />
+          <div className="handoff-notebook-meta">
+            <Icon name="book" size={11} />
+            <span>{t("Notebook pack")}:</span>
+            {notebookState?.error ? (
+              <span className="handoff-warn" title={notebookState.error}>{notebookState.error}</span>
+            ) : notebookState?.status ? (
+              <>
+                <span className={`handoff-badge ${notebookState.status.stale ? "warn" : "ok"}`} title={notebookState.status.outputPath}>
+                  {notebookState.status.reason === "missing" ? t("missing")
+                    : notebookState.status.reason === "changed" ? t("outdated")
+                      : t("up to date")}
+                </span>
+                <span className="lv-muted">{fmt(notebookState.status.estimatedTokens)} {t("tokens")}</span>
+                {notebookState.status.external && <span className="handoff-badge">{t("external")}</span>}
+                {notebookState.status.redactionCount > 0 && (
+                  <span className="handoff-warn">{t("{0} redacted", notebookState.status.redactionCount)}</span>
+                )}
+              </>
+            ) : (
+              <span className="lv-muted">…</span>
+            )}
+            <button type="button" className="sb-link handoff-link" onClick={() => send({ type: "handoffNotebookExport" })}>
+              {t("Export Notebook pack")}
+            </button>
+            {notebookState?.status?.exists && (
+              <button type="button" className="sb-link handoff-link" onClick={() => send({ type: "handoffNotebookReveal" })}>
+                {t("Show file")}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+      {p.agentsMd?.state === "missing" && !p.needRound && (
+        <div className="handoff-agents-tip">
+          <Icon name="info" size={12} />
+          <span>{t("Tip: A lean AGENTS.md saves tokens on every handoff and agent run.")}</span>
+          <button type="button" className="sb-link handoff-link" onClick={() => send({ type: "handoffSuggestAgents" })}>
+            {t("Suggest AGENTS.md")}
+          </button>
+        </div>
+      )}
+      {p.agentsMd?.state === "large" && !p.needRound && (
+        <div className="handoff-agents-tip warn">
+          <Icon name="warn" size={12} />
+          <span>{t("{0} is ~{1} tokens – keeping it concise saves tokens every round.", p.agentsMd.file ?? "AGENTS.md", formatTokens(p.agentsMd.tokens ?? 0))}</span>
+        </div>
+      )}
       {p.canFollowUp && !p.needRound && (
         <label className="handoff-newchat">
           <input type="checkbox" checked={p.newChat} onChange={() => update({ newChat: !p.newChat })} />
@@ -229,11 +287,16 @@ export function HandoffAnswerCard({ answer: a, edits, provider, onAskAgy, onAskA
   answer: HandoffAnswerView;
   edits: Record<string, { state: "applied" | "rejected" | "failed"; reason?: string }>;
   provider?: ProviderId;
-  onAskAgy: () => void;
-  onAskAgyBrief: () => void;
+  onAskAgy: (updateAgents?: boolean) => void;
+  onAskAgyBrief: (updateAgents?: boolean) => void;
 }) {
+  const [updateAgents, setUpdateAgents] = useState(false);
   const offered = a.edits.filter((e) => e.ok);
   const refused = a.edits.filter((e) => !e.ok);
+  const openApplicable = offered.filter((e) => {
+    const st = edits[e.path];
+    return st?.state !== "applied" && st?.state !== "rejected";
+  });
   const agentLabel = provider === "claude" ? "Claude" : "agy";
   return (
     <div className="handoff-card answer">
@@ -252,7 +315,20 @@ export function HandoffAnswerCard({ answer: a, edits, provider, onAskAgy, onAskA
       {a.markdown.trim() ? <Markdown text={a.markdown} /> : <div className="lv-muted handoff-text">{t("(no answer text)")}</div>}
       {offered.length > 0 && (
         <div className="handoff-edits">
-          <div className="handoff-sec-title">{t("Suggested changes")} <span className="lv-muted">· {t("each one is shown as a diff first")}</span></div>
+          <div className="handoff-sec-head">
+            <div className="handoff-sec-title">{t("Suggested changes")} <span className="lv-muted">· {t("each one is shown as a diff first")}</span></div>
+            <span className="lv-spacer" />
+            {openApplicable.length >= 2 && (
+              <button
+                type="button"
+                className="lv-btn primary"
+                title={t("Re-plans every open change against the current files, asks once for confirmation, applies and saves them.")}
+                onClick={() => send({ type: "handoffApplyAll", answerId: a.answerId })}
+              >
+                <Icon name="check" size={12} /> {t("Apply & save all ({0})", openApplicable.length)}
+              </button>
+            )}
+          </div>
           {offered.map((e) => {
             const st = edits[e.path];
             return (
@@ -309,15 +385,19 @@ export function HandoffAnswerCard({ answer: a, edits, provider, onAskAgy, onAskA
             <button type="button" className="lv-btn primary" onClick={() => send({ type: "handoffNeed", answerId: a.answerId })}>
               <Icon name="plus" size={12} /> {t("Add these files")}
             </button>
-            {a.suggestAgy && <button type="button" className="lv-btn" onClick={onAskAgy}>{t("Ask {0} instead", agentLabel)}</button>}
+            {a.suggestAgy && <button type="button" className="lv-btn" onClick={() => onAskAgy(false)}>{t("Ask {0} instead", agentLabel)}</button>}
           </div>
         </div>
       )}
+      <label className="handoff-newchat handoff-agents-opt">
+        <input type="checkbox" checked={updateAgents} onChange={() => setUpdateAgents((v) => !v)} />
+        <span>{t("Update AGENTS.md only if architecture/rules changed")}</span>
+      </label>
       <div className="handoff-actions">
-        <button type="button" className="lv-btn primary" onClick={onAskAgyBrief} title={t("Puts a concise execution briefing into the input field – nothing is sent")}>
+        <button type="button" className="lv-btn primary" onClick={() => onAskAgyBrief(updateAgents)} title={t("Puts a concise execution briefing into the input field – nothing is sent")}>
           <Icon name="bolt" size={12} /> {t("Send plan to {0}", agentLabel)}
         </button>
-        <button type="button" className="lv-btn" onClick={onAskAgy} title={t("Puts question and answer into the input field – nothing is sent")}>
+        <button type="button" className="lv-btn" onClick={() => onAskAgy(updateAgents)} title={t("Puts question and answer into the input field – nothing is sent")}>
           <Icon name="send" size={12} /> {t("Pass to {0}", agentLabel)}
         </button>
       </div>

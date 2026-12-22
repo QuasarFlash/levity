@@ -91,6 +91,12 @@ export function buildPrSummaryFromChat(input: ChatPrInput): string {
   return lines.join("\n");
 }
 
+/** Argument aus einer Schritt-Beschriftung („<werkzeug> <argument>“, ältere Replays „<werkzeug> · <argument>“). */
+function stepArg(s: { tool?: string; label: string }): string {
+  const rest = s.tool && s.label.startsWith(s.tool) ? s.label.slice(s.tool.length) : s.label;
+  return rest.replace(/^\s*[·:]?\s*/, "").trim();
+}
+
 /** Erzeugt eine kopierfertige Markdown-PR-Zusammenfassung aus einem Swarm-Replay. */
 export function buildPrSummaryFromReplay(data: ReplayData): string {
   const lines: string[] = ["## Summary", "", `**${data.title || "Session"}**`];
@@ -101,11 +107,11 @@ export function buildPrSummaryFromReplay(data: ReplayData): string {
     for (const s of a.steps) {
       if (s.kind !== "tool" || !s.tool) continue;
       if (/edit|write|replace|create/i.test(s.tool)) {
-        const m = /[·:]\s*(.+)$/.exec(s.label);
-        if (m?.[1]) edited.add(cleanLine(m[1], 100));
+        const file = s.file ?? stepArg(s);
+        if (file) edited.add(cleanLine(file, 100));
       } else if (/command|run|exec|shell/i.test(s.tool)) {
-        const m = /[·:]\s*(.+)$/.exec(s.label);
-        if (m?.[1]) cmds.push(cleanLine(m[1], 100));
+        const cmd = stepArg(s);
+        if (cmd) cmds.push(cleanLine(cmd, 100));
       }
     }
   }

@@ -83,6 +83,8 @@ public static class LevityWin {
       if (!set.Contains(ProcName(pid))) return true;
       var t = TitleOf(h);
       if (string.IsNullOrEmpty(t)) return true;
+      // App-Fenster tragen nur den Seitentitel; normale Browserfenster enden auf den Browsernamen
+      if (titleNeedle != null && System.Text.RegularExpressions.Regex.IsMatch(t, "[-\\u2013\\u2014] (Google Chrome|Microsoft.? Edge|Brave|Chromium|Vivaldi)$")) return true;
       if (titleNeedle == null || t.IndexOf(titleNeedle, StringComparison.OrdinalIgnoreCase) >= 0) {
         found = h;
         return false;

@@ -22,7 +22,7 @@ export interface ConfigOption {
 
 export interface ToolCallContentText { type: "content"; content: { type: "text"; text: string } }
 export interface ToolCallContentDiff { type: "diff"; path: string; oldText?: string | null; newText: string }
-export type ToolCallContent = ToolCallContentText | ToolCallContentDiff | { type: string; [k: string]: unknown };
+export type ToolCallContent = ToolCallContentText | ToolCallContentDiff | { type: string;[k: string]: unknown };
 
 export type ToolStatus = "pending" | "in_progress" | "completed" | "failed";
 
@@ -52,7 +52,7 @@ export type SessionUpdate =
   | { sessionUpdate: "config_option_update"; configOptions: ConfigOption[] }
   | { sessionUpdate: "current_mode_update"; currentModeId: string }
   | { sessionUpdate: "session_info_update"; title?: string }
-  | { sessionUpdate: string; [k: string]: unknown };
+  | { sessionUpdate: string;[k: string]: unknown };
 
 export interface PermissionOption { optionId: string; name: string; kind: string }
 
@@ -352,7 +352,23 @@ export interface HandoffPreview {
   /** Es läuft schon ein Gemini-Chat aus diesem Levity-Chat. */
   canFollowUp: boolean;
   newChat: boolean;
+  /** Schlankmodus aktiv: Projektwissen und Projektkarte ausgelassen (Notebook-Pack). */
+  slim?: boolean;
   needRound: number;
+  /** Hinweis für schlanke AGENTS.md / GEMINI.md (nur wenn fehlend oder > KNOWLEDGE_WARN_TOKENS). */
+  agentsMd?: { state: "missing" | "large"; file?: string; tokens?: number };
+}
+export interface HandoffNotebookStatus {
+  exists: boolean;
+  stale: boolean;
+  reason: "missing" | "changed" | "ok";
+  outputPath: string;
+  external: boolean;
+  estimatedTokens: number;
+  fileCount: number;
+  indexedFiles: number;
+  redactionCount: number;
+  updatedAt?: string;
 }
 export type HandoffOpenResult = "app" | "integrated" | "external" | "focused" | "switch";
 export interface HandoffEditView {
@@ -431,7 +447,7 @@ export type HostToChat =
   | { type: "ecoSettings"; compactHintTokens: number; ecoContext: boolean }
   | { type: "defaultConfigs"; defaults: Record<string, string> }
   | { type: "supportBanner"; reason: "subagents" | "watchdog" | "replay"; count?: number }
-  | { type: "sendPrompt"; text: string; mentions?: Mention[] } // wie vom Nutzer abgeschickt (z. B. „Mit agy beheben“)
+  | { type: "sendPrompt"; text: string; mentions?: Mention[]; extras?: PromptExtras } // wie vom Nutzer abgeschickt (z. B. „Mit agy beheben“)
   | { type: "sound"; kind: "done" | "approval" }
   /** Gemini-Übergabe: Vorschau (neu oder ersetzt die mit derselben id). */
   | { type: "handoffPreview"; preview: HandoffPreview }
@@ -439,6 +455,7 @@ export type HostToChat =
   | { type: "handoffAnswer"; answer: HandoffAnswerView }
   | { type: "handoffNotice"; kind: "empty" | "package" | "foreign"; id?: string }
   | { type: "handoffEditState"; answerId: string; path: string; state: "applied" | "rejected" | "failed"; reason?: string }
+  | { type: "handoffNotebookState"; status: HandoffNotebookStatus | null; error?: string }
   /** Befehl levity.sendToGemini: Text im Eingabefeld an die Übergabe geben. */
   | { type: "handoffRequest" }
   /** Agenten-Karte als Overlay direkt im Chat öffnen (statt neuem Tab). */
@@ -488,7 +505,7 @@ export type ChatToHost =
   | { type: "openAgentMap" }
   | { type: "openDefinition"; path: string }
   | { type: "restartSubagent"; agentId: string; model: SubagentModel }
-  | { type: "queueForQuota"; text: string; mentions?: Mention[] } // senden, sobald das Kontingent zurück ist
+  | { type: "queueForQuota"; text: string; mentions?: Mention[]; extras?: PromptExtras } // senden, sobald das Kontingent zurück ist
   | { type: "cancelQuotaWait" }
   | { type: "openReplay" }
   | { type: "openUrl"; url: string }
@@ -506,21 +523,26 @@ export type ChatToHost =
   | { type: "openSponsor" }
   | { type: "openStudio"; focus?: StudioFocus }
   | { type: "runCommand"; command: LevityCommandId }
-  | { type: "handoffPrepare"; question: string; mentions?: Mention[]; extras?: PromptExtras; chatContext?: string; mode?: HandoffMode; level?: HandoffLevel; mirror?: HandoffMirror; quickCopy?: boolean; newChat?: boolean }
-  | { type: "handoffUpdate"; id: string; level?: HandoffLevel; mode?: HandoffMode; toggle?: string; unredact?: string; newChat?: boolean; addFiles?: boolean }
+  | { type: "handoffPrepare"; question: string; mentions?: Mention[]; extras?: PromptExtras; chatContext?: string; mode?: HandoffMode; level?: HandoffLevel; mirror?: HandoffMirror; quickCopy?: boolean; newChat?: boolean; slim?: boolean }
+  | { type: "handoffUpdate"; id: string; level?: HandoffLevel; mode?: HandoffMode; toggle?: string; unredact?: string; newChat?: boolean; slim?: boolean; addFiles?: boolean }
   | { type: "handoffCopy"; id: string }
   | { type: "handoffRecopy"; id: string }
   | { type: "handoffPreviewRaw"; id: string }
   | { type: "handoffPaste"; force?: boolean }
   | { type: "handoffNeed"; answerId: string }
   | { type: "handoffApply"; answerId: string; path: string }
-  | { type: "handoffToAgy"; answerId: string; brief?: boolean }
+  | { type: "handoffApplyAll"; answerId: string }
+  | { type: "handoffNotebookStatus" }
+  | { type: "handoffNotebookExport" }
+  | { type: "handoffNotebookReveal" }
+  | { type: "handoffToAgy"; answerId: string; brief?: boolean; updateAgents?: boolean }
   | { type: "handoffToAgyRaw"; text: string }
+  | { type: "handoffSuggestAgents" }
   | { type: "handoffOpenExternal" }
   | { type: "continueInClaude"; pendingPrompt?: string; recentContext?: string };
 
 /** Befehle, die das Slash-Menü im Host auslösen darf. */
-export type LevityCommandId = "levity.setupGeminiReserve" | "levity.newSession" | "levity.newClaudeSession" | "levity.manageMcp" | "levity.openCatalog" | "levity.whatsNew" | "levity.login" | "levity.refresh" | "levity.openSettings" | "levity.showUsage" | "levity.switchAccount" | "levity.openAnalytics";
+export type LevityCommandId = "levity.setupClaudeKey" | "levity.setupGeminiReserve" | "levity.newSession" | "levity.newClaudeSession" | "levity.manageMcp" | "levity.openCatalog" | "levity.whatsNew" | "levity.login" | "levity.refresh" | "levity.openSettings" | "levity.showUsage" | "levity.switchAccount" | "levity.openAnalytics";
 
 // ---------- Sidebar-Webview ----------
 
@@ -747,6 +769,7 @@ export type SidebarToHost =
   | { type: "setDefaultProvider"; provider: ProviderId }
   | { type: "installClaudeAcp" }
   | { type: "refreshClaude" }
+  | { type: "claudeKey"; action: "setup" | "remove" }
   | { type: "refresh" }
   | { type: "login"; methodId?: string }
   | { type: "cancelLogin" }

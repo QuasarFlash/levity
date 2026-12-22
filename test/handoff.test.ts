@@ -17,7 +17,7 @@ import { checkEditPath, planEdits, resolveInside } from "../src/handoff/edits";
 import { appLaunchCandidates, BROWSER_OPEN, GEMINI_FILTER, GEMINI_URL, openGemini, openInSetting, type BrowserDeps } from "../src/handoff/browser";
 import { buildMacDrawerScript, buildWindowsDrawerScript, computeDrawerRect } from "../src/handoff/windowDock";
 import { collectSources, type ContextDeps } from "../src/handoff/context";
-import { directImports, projectKnowledge, renderTree, scanProject } from "../src/handoff/project";
+import { agentsFileStatus, directImports, KNOWLEDGE_WARN_TOKENS, projectKnowledge, renderTree, scanProject } from "../src/handoff/project";
 import { flattenSymbols, SymbolCache } from "../src/handoff/symbols";
 import { HandoffSession, type HandoffDeps } from "../src/handoff/session";
 import { AcpConnection } from "../src/agy/acpConnection";
@@ -423,6 +423,35 @@ test("windowDock: right drawer geometry and script builders", () => {
   assert.match(mac, /set focusOnly to true/);
 });
 
+test("agentsFileStatus and smart AGENTS.md handoff hints stay opt-in and token-aware", async () => {
+  const root = mkTmp();
+  assert.deepEqual(agentsFileStatus(root), { tokens: 0 });
+  const fx = sessionFixture(root);
+  const a = write(root, "src/a.ts", "export const a = 1;\n");
+  const pMissing = await fx.session.prepare({ question: "q?", openFile: a });
+  assert.deepEqual(pMissing.agentsMd, { state: "missing" });
+
+  write(root, "AGENTS.md", "# Rules\n- Keep it lean.\n");
+  const pLean = await fx.session.prepare({ question: "q?", openFile: a });
+  assert.equal(pLean.agentsMd, undefined);
+
+  write(root, "AGENTS.md", "rule line ".repeat(KNOWLEDGE_WARN_TOKENS + 100));
+  const pLarge = await fx.session.prepare({ question: "q?", openFile: a });
+  assert.equal(pLarge.agentsMd?.state, "large");
+  assert.equal(pLarge.agentsMd?.file, "AGENTS.md");
+  assert.ok((pLarge.agentsMd?.tokens ?? 0) > KNOWLEDGE_WARN_TOKENS);
+
+  // Checkbox defaults to off: standard briefing must NOT ask to edit AGENTS.md
+  await fx.session.copy(pLarge.id);
+  fx.clipboard = answer(pLarge.id, "@@ANSWER\nPlan ready.\n@@END");
+  const pasted = await fx.session.paste();
+  assert.equal(pasted.kind, "answer");
+  const briefDefault = fx.session.toAgyText(pasted.answer.answerId, { brief: true })!;
+  assert.ok(!briefDefault.includes("AGENTS.md"));
+  const briefWithAgents = fx.session.toAgyText(pasted.answer.answerId, { brief: true, updateAgents: true })!;
+  assert.match(briefWithAgents, /Only if lasting architecture, commands, or project rules changed/);
+});
+
 // ---------- Kontext, Importe, Symbole ----------
 
 test("context: imports one level, knowledge, problems and diff of the involved files; secrets and ignored files stay out", async () => {
@@ -795,4 +824,78 @@ test("handoff v2: extractExecutionMirror captures delta results, thoughts, plan,
   assert.match(mirrorPkg.text, /Update from Levity since your last handoff/);
   assert.match(mirrorPkg.text, /Levity thoughts & reasoning/);
   assert.match(mirrorPkg.text, /Failed tool\/test output/);
+});
+
+test("pack: slim mode omits knowledge & map (and their secret findings) while keeping task files", () => {
+  const fakeKey = ["AIza", "SyD9kLmPqR7vXwZ2nBcF4jHtY8uAe3sG5mK"].join("");
+  const sources = [
+    src("question", "question", "Explain foo"),
+    src("selection", "selection", "foo()"),
+    src("file:src/a.ts", "openFile", "export function foo() { return 1; }", "src/a.ts"),
+    src("file:src/b.ts", "need", "export const b = 2;", "src/b.ts"),
+    src("knowledge", "knowledge", `# Rules\nkey=${fakeKey}`),
+    src("map", "map", `Project map\nkey=${fakeKey}`),
+  ];
+  const slim = buildPackage("Explain foo", sources, { id: "s1", level: "normal", slim: true, maxTokens: 15_000 });
+  assert.equal(slim.slim, true);
+  assert.deepEqual(slim.parts.map((p) => p.kind), ["question", "selection", "openFile", "need"]);
+  assert.equal(slim.parts.flatMap((p) => p.findings).length, 0, "skipped parts must not trigger secret findings");
+  assert.match(slim.text, /Slim handoff: static project knowledge and project map are omitted/);
+  assert.equal(slim.text.includes(fakeKey), false);
+
+  // Im NEED-Runden-Modus wird slim nicht als weglassend aktiviert
+  const need = buildPackage("Explain foo", sources, { id: "s2", level: "normal", slim: true, needRound: 1, maxTokens: 15_000 });
+  assert.equal(need.slim, false);
+  assert.ok(need.parts.some((p) => p.kind === "knowledge"));
+  assert.ok(need.parts.some((p) => p.kind === "map"));
+});
+
+test("session: prepareNeed preserves mode, incomplete answers do not poison known, and maps are capped", async () => {
+  const root = mkTmp();
+  const a = write(root, "src/a.ts", "export const a = 1;\n");
+  const b = write(root, "src/b.ts", "export const b = 2;\n");
+  const fx = sessionFixture(root);
+
+  // 1) chat mode stays chat mode across @@NEED
+  const pChat = await fx.session.prepare({ question: "discuss?", openFile: a, mode: "chat", slim: true });
+  await fx.session.copy(pChat.id);
+  fx.clipboard = answer(pChat.id, "@@ANSWER\nneed b\n@@NEED src/b.ts\n@@END");
+  const rChat = await fx.session.paste();
+  assert.ok(rChat.kind === "answer");
+  if (rChat.kind !== "answer") return;
+  const needPreview = (await fx.session.prepareNeed(rChat.answer.answerId))!;
+  assert.equal(needPreview.mode, "chat", "prepareNeed must preserve chat mode instead of forcing edit");
+  assert.equal(needPreview.needRound, 1);
+
+  // 2) incomplete answer must NOT populate known
+  const fx2 = sessionFixture(root);
+  const pInc = await fx2.session.prepare({ question: "fix?", openFile: a });
+  await fx2.session.copy(pInc.id);
+  fx2.clipboard = `\`\`\`\n@@LEVITY ${pInc.id}\n@@ANSWER\ncut off`;
+  const rInc = await fx2.session.paste();
+  assert.ok(rInc.kind === "answer" && rInc.answer.status === "incomplete");
+  assert.equal(fx2.session.knownCount, 0, "incomplete answers must not mark parts as known");
+
+  // 3) applicablePaths returns unique ok paths
+  const pEd = await fx2.session.prepare({ question: "edit both", openFile: a, mentions: [b] });
+  await fx2.session.copy(pEd.id);
+  fx2.clipboard = answer(pEd.id, "@@ANSWER\ndone\n@@EDIT src/a.ts\n@@SEARCH\nexport const a = 1;\n@@REPLACE\nexport const a = 10;\n@@EDIT src/b.ts\n@@SEARCH\nexport const b = 2;\n@@REPLACE\nexport const b = 20;\n@@END");
+  const rEd = await fx2.session.paste();
+  assert.ok(rEd.kind === "answer");
+  if (rEd.kind === "answer") {
+    assert.deepEqual(fx2.session.applicablePaths(rEd.answer.answerId), ["src/a.ts", "src/b.ts"]);
+  }
+
+  // 4) drafts, sent, and answers maps stay capped at 50
+  const fxCap = sessionFixture(root);
+  for (let i = 0; i < 60; i++) {
+    const p = await fxCap.session.prepare({ question: `d${i}`, openFile: a });
+    await fxCap.session.prepare({ question: `extra${i}`, openFile: a });
+    await fxCap.session.copy(p.id);
+    fxCap.clipboard = answer(p.id, `@@ANSWER\nok ${i}\n@@END`);
+    await fxCap.session.paste();
+  }
+  assert.ok(fxCap.session.draftCount <= 50, `draftCount=${fxCap.session.draftCount}`);
+  assert.ok(fxCap.session.sentCount <= 50, `sentCount=${fxCap.session.sentCount}`);
+  assert.ok(fxCap.session.answerCount <= 50, `answerCount=${fxCap.session.answerCount}`);
 });

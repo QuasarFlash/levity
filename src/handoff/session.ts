@@ -2,6 +2,7 @@
 // Änderungen planen, Nachforderungen (NEED) und Folgepakete. Merkt sich, was der laufende Gemini-Chat
 // schon kennt – aber erst, wenn die Antwort auf ein Paket übernommen wurde.
 // Ruft weder agy noch eine andere KI auf; Zwischenablage, Browser, Editor kommen über deps.
+import { realRelPath } from "../util/security";
 import path from "node:path";
 import { lineDiffStats } from "../editor/changes";
 import type { HandoffAnswerView, HandoffEditView, HandoffLevel, HandoffMirror, HandoffMode, HandoffPreview } from "../shared/protocol";
@@ -10,6 +11,7 @@ import { openGemini, type BrowserDeps, type OpenIn, type OpenResult } from "./br
 import { collectSources, ignoreFor, type CollectRequest, type ContextDeps, type Skipped } from "./context";
 import { checkEditPath, excludedReason, planEdits, resolveInside, type FilePlan } from "./edits";
 import { buildPackage, newPackageId, type BuiltPackage, type SourcePart } from "./pack";
+import { agentsFileStatus, KNOWLEDGE_WARN_TOKENS } from "./project";
 
 export interface HandoffDeps extends ContextDeps {
   root(): string | undefined;
@@ -33,6 +35,8 @@ export interface PrepareInput {
   mode?: HandoffMode;
   level?: HandoffLevel;
   newChat?: boolean;
+  /** Schlankmodus (Notebook-Pack liegt extern vor). */
+  slim?: boolean;
 }
 
 interface Draft {
@@ -45,14 +49,24 @@ interface Draft {
   excluded: Set<string>;
   unredacted: Set<string>;
   newChat: boolean;
+  slim: boolean;
   needRound: number;
   sources: SourcePart[];
   skipped: Skipped[];
   built: BuiltPackage;
 }
 
-interface Sent { id: string; question: string; hashes: Map<string, string>; text: string; needRound: number }
-interface AnswerRec { answerId: string; packageId?: string; question: string; parsed: ParsedAnswer; needRound: number; plans: FilePlan[] }
+const MAX_SESSION_RECORDS = 50;
+function capMap<K, V>(map: Map<K, V>, max = MAX_SESSION_RECORDS): void {
+  while (map.size > max) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+}
+
+interface Sent { id: string; question: string; mode: HandoffMode; slim: boolean; hashes: Map<string, string>; text: string; needRound: number }
+interface AnswerRec { answerId: string; packageId?: string; question: string; mode: HandoffMode; slim: boolean; parsed: ParsedAnswer; needRound: number; plans: FilePlan[] }
 
 export type PasteResult =
   | { kind: "answer"; answer: HandoffAnswerView }
@@ -71,7 +85,7 @@ export class HandoffSession {
   private lastSentText?: string;
   private answerSeq = 0;
 
-  constructor(private readonly deps: HandoffDeps) {}
+  constructor(private readonly deps: HandoffDeps) { }
 
   get followUpPossible(): boolean { return this.chatActive; }
   /** Für Tests und Anzeige: wie viele Teile der Gemini-Chat kennt. */
@@ -80,13 +94,20 @@ export class HandoffSession {
   private build(d: Draft): BuiltPackage {
     const known = d.newChat || !this.chatActive ? new Map<string, string>() : this.known;
     return buildPackage(d.question, d.sources, {
-      id: d.id, level: d.level, mode: d.mode, isMirror: d.isMirror,
+      id: d.id, level: d.level, mode: d.mode, isMirror: d.isMirror, slim: d.slim,
       maxTokens: this.deps.maxTokens(), excluded: d.excluded, unredacted: d.unredacted, known, needRound: d.needRound,
     });
   }
 
   private preview(d: Draft): HandoffPreview {
     const b = d.built;
+    const root = this.deps.root();
+    let agentsMd: HandoffPreview["agentsMd"];
+    if (root && !d.needRound && !d.isMirror && !d.slim) {
+      const status = agentsFileStatus(root);
+      if (!status.file) agentsMd = { state: "missing" };
+      else if (status.tokens > KNOWLEDGE_WARN_TOKENS) agentsMd = { state: "large", file: status.file, tokens: status.tokens };
+    }
     return {
       id: d.id,
       level: d.level,
@@ -106,7 +127,9 @@ export class HandoffSession {
       skipped: d.skipped,
       canFollowUp: this.chatActive,
       newChat: d.newChat,
+      slim: d.slim || undefined,
       needRound: d.needRound,
+      agentsMd,
     };
   }
 
@@ -130,11 +153,12 @@ export class HandoffSession {
     const { parts, skipped } = await this.collect(req);
     const d: Draft = {
       id: newPackageId(), question: input.question, req, level: chosenLevel, mode: chosenMode, isMirror,
-      excluded: new Set(), unredacted: new Set(), newChat: !!input.newChat, needRound: 0,
+      excluded: new Set(), unredacted: new Set(), newChat: !!input.newChat, slim: !!input.slim, needRound: 0,
       sources: parts, skipped, built: undefined as unknown as BuiltPackage,
     };
     d.built = this.build(d);
     this.drafts.set(d.id, d);
+    capMap(this.drafts);
     return this.preview(d);
   }
 
@@ -145,17 +169,18 @@ export class HandoffSession {
     const req: CollectRequest = { question: a.question, needFiles: a.parsed.needs };
     const { parts, skipped } = await this.collect(req);
     const d: Draft = {
-      id: newPackageId(), question: a.question, req, level: "normal", mode: "edit", isMirror: false,
-      excluded: new Set(), unredacted: new Set(), newChat: false, needRound: a.needRound + 1,
+      id: newPackageId(), question: a.question, req, level: "normal", mode: a.mode ?? "edit", isMirror: false,
+      excluded: new Set(), unredacted: new Set(), newChat: false, slim: a.slim ?? false, needRound: a.needRound + 1,
       sources: parts, skipped, built: undefined as unknown as BuiltPackage,
     };
     d.built = this.build(d);
     this.drafts.set(d.id, d);
+    capMap(this.drafts);
     return this.preview(d);
   }
 
   /** Änderung in der Vorschau: Stufe, Modus, Teil an/aus, Schwärzung aufheben (nur durch den Nutzer), neuer Gemini-Chat, ganze Dateien. */
-  async update(id: string, change: { level?: HandoffLevel; mode?: HandoffMode; toggle?: string; unredact?: string; newChat?: boolean; addLarge?: string[] }): Promise<HandoffPreview | undefined> {
+  async update(id: string, change: { level?: HandoffLevel; mode?: HandoffMode; toggle?: string; unredact?: string; newChat?: boolean; slim?: boolean; addLarge?: string[] }): Promise<HandoffPreview | undefined> {
     const d = this.drafts.get(id);
     if (!d) return undefined;
     if (change.level) d.level = change.level;
@@ -163,6 +188,7 @@ export class HandoffSession {
     if (change.toggle && change.toggle !== "question") { if (d.excluded.has(change.toggle)) d.excluded.delete(change.toggle); else d.excluded.add(change.toggle); }
     if (change.unredact) { if (d.unredacted.has(change.unredact)) d.unredacted.delete(change.unredact); else d.unredacted.add(change.unredact); }
     if (change.newChat !== undefined) d.newChat = change.newChat;
+    if (change.slim !== undefined) d.slim = change.slim;
     if (change.addLarge?.length) {
       d.req = { ...d.req, largeFiles: [...new Set([...(d.req.largeFiles ?? []), ...change.addLarge])] };
       d.level = "large";
@@ -202,7 +228,8 @@ export class HandoffSession {
     }
     const how = await openGemini(this.deps.browser, { openIn: this.deps.openIn(), followUp, tabOpen: this.deps.geminiTabOpen() });
     this.chatActive = true;
-    this.sent.set(d.id, { id: d.id, question: d.question, hashes: d.built.hashes, text: d.built.text, needRound: d.needRound });
+    this.sent.set(d.id, { id: d.id, question: d.question, mode: d.mode, slim: d.slim, hashes: d.built.hashes, text: d.built.text, needRound: d.needRound });
+    capMap(this.sent);
     this.lastSentText = d.built.text;
     this.drafts.delete(id);
     return { how, followUp, tokens: d.built.totalTokens };
@@ -218,14 +245,19 @@ export class HandoffSession {
     const answerId = `a${++this.answerSeq}`;
     const last = [...this.sent.values()].at(-1);
     if (parsed.status === "plain") {
-      const rec: AnswerRec = { answerId, question: last?.question ?? "", parsed, needRound: last?.needRound ?? 0, plans: [] };
+      const rec: AnswerRec = { answerId, question: last?.question ?? "", mode: last?.mode ?? "chat", slim: last?.slim ?? false, parsed, needRound: last?.needRound ?? 0, plans: [] };
       this.answers.set(answerId, rec);
+      capMap(this.answers);
       return { kind: "answer", answer: { answerId, status: "plain", markdown: parsed.text, edits: [], needs: [], suggestAgy: false, needRound: rec.needRound } };
     }
     const sent = this.sent.get(parsed.id);
-    // Paket gilt erst jetzt als bekannt
-    if (sent) for (const [k, h] of sent.hashes) this.known.set(k, h);
-    const rec: AnswerRec = { answerId, packageId: parsed.id, question: sent?.question ?? last?.question ?? "", parsed, needRound: sent?.needRound ?? 0, plans: [] };
+    // Paket gilt erst bei vollständiger Antwort als bekannt (nicht bei abgebrochenem incomplete)
+    if (sent && parsed.complete) for (const [k, h] of sent.hashes) this.known.set(k, h);
+    const rec: AnswerRec = {
+      answerId, packageId: parsed.id, question: sent?.question ?? last?.question ?? "",
+      mode: sent?.mode ?? last?.mode ?? "edit", slim: sent?.slim ?? last?.slim ?? false,
+      parsed, needRound: sent?.needRound ?? 0, plans: [],
+    };
     let edits: HandoffEditView[] = [];
     if (parsed.complete) {
       const { plans, invalid } = this.plan(parsed.edits);
@@ -240,6 +272,7 @@ export class HandoffSession {
       ];
     }
     this.answers.set(answerId, rec);
+    capMap(this.answers);
     return {
       kind: "answer",
       answer: {
@@ -260,7 +293,12 @@ export class HandoffSession {
       const ex = excludedReason(rel, ignoreFor(root, rel));
       if (ex) return ex;
       const r = resolveInside(root, rel);
-      return r.ok ? undefined : r.reason;
+      if (!r.ok) return r.reason;
+      // Kurznamen und Symlinks im Projekt: auch der echte Pfad muss erlaubt sein (GIT~1/hooks, ENV~1 …)
+      const real = realRelPath(root, r.abs);
+      if (!real) return "outside the project folder (via a symbolic link)";
+      if (real.split("/").some((s) => s.toLowerCase() === ".git")) return "files under .git are not allowed";
+      return real === rel ? undefined : excludedReason(real, ignoreFor(root, real));
     };
   }
 
@@ -274,7 +312,7 @@ export class HandoffSession {
   }
 
   /** Vor dem Anwenden neu planen – gegen den aktuellen Stand der Datei (auch ungespeichert). */
-  planFile(answerId: string, rel: string): { plan?: FilePlan; abs?: string; reason?: string } {
+  planFile(answerId: string, rel: string): { plan?: FilePlan; abs?: string; reason?: string; newlyRejected?: string } {
     const a = this.answers.get(answerId);
     const root = this.deps.root();
     if (!a || a.parsed.status === "plain" || a.parsed.status === "empty" || a.parsed.status === "package" || !a.parsed.complete) return { reason: "this answer offers no changes" };
@@ -286,15 +324,23 @@ export class HandoffSession {
     const { plans, invalid } = this.plan(own);
     const plan = plans.find((p) => p.rel === rel);
     if (!plan || plan.applied === 0) return { reason: plan?.rejected[0]?.reason ?? invalid[0]?.reason ?? "nothing to change" };
-    return { plan, abs: path.resolve(root, ...rel.split("/")) };
+    // Passte beim Einfügen noch, jetzt nicht mehr: Die Datei hat sich geändert, nur ein Teil würde ankommen
+    const atPaste = a.plans.find((p) => p.rel === rel)?.rejected ?? [];
+    const newlyRejected = plan.rejected.length > atPaste.length
+      ? (plan.rejected.find((r) => !atPaste.some((x) => x.reason === r.reason)) ?? plan.rejected[0]).reason
+      : undefined;
+    return { plan, abs: path.resolve(root, ...rel.split("/")), newlyRejected };
   }
 
   /** "An agy/Claude weitergeben": Frage und Antwort (oder kompaktes Briefing) fürs Eingabefeld (wird nicht gesendet). */
-  toAgyText(answerId: string, opts: { brief?: boolean; intro?: string } = {}): string | undefined {
+  toAgyText(answerId: string, opts: { brief?: boolean; intro?: string; updateAgents?: boolean } = {}): string | undefined {
     const a = this.answers.get(answerId);
     if (!a) return undefined;
     const answer = a.parsed.status === "plain" ? a.parsed.text : a.parsed.status === "empty" || a.parsed.status === "package" ? "" : a.parsed.answer;
     const intro = opts.intro ?? "Gemini (Web) handoff:";
+    const agentsNote = opts.updateAgents
+      ? "Only if lasting architecture, commands, or project rules changed, keep AGENTS.md concise (< 100 lines) and update it accordingly; otherwise leave it untouched."
+      : undefined;
     if (opts.brief) {
       return [
         intro,
@@ -303,11 +349,23 @@ export class HandoffSession {
         answer.trim(),
         "",
         "Implement this cleanly in the repository, verify with tests/checks if relevant, and summarize your decisions, changes, and any open issues.",
+        ...(agentsNote ? [agentsNote] : []),
       ].join("\n").trim() + "\n";
     }
-    return `${a.question.trim() ? `${a.question.trim()}\n\n` : ""}${intro}\n\n${answer.trim()}\n`;
+    return `${a.question.trim() ? `${a.question.trim()}\n\n` : ""}${intro}\n\n${answer.trim()}${agentsNote ? `\n\n${agentsNote}` : ""}\n`;
+  }
+
+  /** Eindeutige relative Pfade aller ursprünglich anwendbaren Änderungen dieser Antwort. */
+  applicablePaths(answerId: string): string[] {
+    const a = this.answers.get(answerId);
+    if (!a || a.parsed.status === "plain" || a.parsed.status === "empty" || a.parsed.status === "package" || !a.parsed.complete) return [];
+    return [...new Set(a.plans.filter((p) => p.applied > 0).map((p) => p.rel))];
   }
 
   /** Anzahl offener Entwürfe (Tests). */
   get draftCount(): number { return this.drafts.size; }
+  /** Anzahl gemerkter gesendeter Pakete (Tests). */
+  get sentCount(): number { return this.sent.size; }
+  /** Anzahl gemerkter Antworten (Tests). */
+  get answerCount(): number { return this.answers.size; }
 }

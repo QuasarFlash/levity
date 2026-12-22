@@ -59,7 +59,7 @@
   "cfg.defaultThinking": "Denkstufe für neue Sitzungen – auch für Sitzungen, die Levity für Sie startet (Team-Vorlagen, „Mit agy beheben“, „In neuem Chat ausprobieren“). Leer: agy-Voreinstellung. Wird ignoriert, wenn das Modell diese Stufe nicht hat.",
   "cmd.sponsor": "Levity unterstützen",
   "cmd.openSettings": "Einstellungen",
-  "cfg.startAnimation": "Beim ersten Öffnen der Seitenleiste nach dem Start von VS Code die Levity-Logo-Animation zeigen.",
+  "cfg.startAnimation": "Beim ersten Öffnen der Seitenleiste nach der Installation einmalig die Levity-Logo-Animation zeigen.",
   "cfg.language": "Sprache der Levity-Oberfläche. **Automatisch** folgt der Anzeigesprache von VS Code. Befehlsnamen und diese Einstellungen folgen immer VS Code.",
   "cfg.language.auto": "Automatisch (Sprache von VS Code)",
   "cmd.previewDemoReplay": "Swarm-Replay-Demo ansehen",
@@ -93,5 +93,10 @@
   "cfg.defaultProvider.agy": "Die Antigravity CLI (`agy`) verwenden.",
   "cfg.defaultProvider.claude": "Claude direkt über lokales ACP verwenden (`@agentclientprotocol/claude-agent-acp`, nutzt Ihren Claude-Login oder API-Schlüssel, 0 Antigravity-Kontingent).",
   "cfg.claude.acpPath": "Pfad zum Einstiegsskript von `@agentclientprotocol/claude-agent-acp` (`dist/index.js`). Leer lassen für automatische Erkennung.",
-  "cfg.claude.executablePath": "Pfad zur nativen Claude-Code-Programmdatei (`claude` / `claude.exe`). Leer lassen für automatische Erkennung (lehnt `.cmd`/`.bat`-Wrapper unter Windows ab)."
+  "cfg.claude.executablePath": "Pfad zur nativen Claude-Code-Programmdatei (`claude` / `claude.exe`). Leer lassen, um die mit dem ACP-Adapter installierte Datei zu nutzen, sonst eine vorhandene Claude-Code-Installation (lehnt `.cmd`/`.bat`-Wrapper unter Windows ab).",
+  "cmd.exportNotebookPack": "Notebook-Pack für Gemini exportieren",
+  "cfg.gemini.notebookPath": "Optionaler lokaler Zielpfad oder Ordner für das Levity-Notebook-Pack (z. B. ein lokaler Google-Drive-Ordner). Leer = `.levity/notebook-context.md`.",
+  "cfg.gemini.slimHandoff": "Statisches Projektwissen und Projektkarte bei Gemini-(Web)-Übergaben weglassen, wenn ein Levity-Notebook-Pack in Ihrem Gemini Notebook hinterlegt ist.",
+  "cmd.setupClaudeKey": "Anthropic-API-Schlüssel eingeben (Claude)",
+  "cmd.removeClaudeKey": "Anthropic-API-Schlüssel entfernen (Claude)"
 }

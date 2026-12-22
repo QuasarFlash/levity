@@ -33,6 +33,8 @@ export class AgentWatcher {
     private readonly decorate: (nodes: AgentNode[]) => void = () => {},
     private readonly agyVersion: () => string | undefined = () => undefined,
     private readonly onSupport: (support: AgentSupport) => void = () => {},
+    /** Bei jedem Durchlauf, auch ohne Änderung: Ein Hänger zeigt sich gerade daran, dass sich nichts ändert. */
+    private readonly onTick: (nodes: AgentNode[]) => void = () => {},
   ) {
     this.attachFsWatch();
     this.tick();
@@ -129,6 +131,7 @@ export class AgentWatcher {
         changed = true;
         this.onChange(nodes);
       }
+      if (busy) this.onTick(nodes);
     } catch (e) {
       this.readErrors++;
       this.log(`[agents] ${String(e)}`);

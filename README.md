@@ -199,8 +199,10 @@ the clipboard", **you** paste the package into the Gemini app yourself – see [
 ## Requirements
 
 - VS Code 1.90 or newer.
-- The [Antigravity CLI](https://antigravity.google/docs/cli) (`agy`) 1.5 or newer, signed in – and/or a local **Claude Code**
-  installation (for the optional Claude ACP backend via `@agentclientprotocol/claude-agent-acp`).
+- The [Antigravity CLI](https://antigravity.google/docs/cli) (`agy`) 1.5 or newer, signed in – and/or the
+  optional Claude ACP backend (`@agentclientprotocol/claude-agent-acp`). The Claude Code extension is **not** required:
+  the adapter's npm install brings Anthropic's unmodified Claude Code program along. Claude needs your own Anthropic API key
+  (`Levity: Enter Anthropic API key (Claude)`, billed to your Console account) or an existing Claude Code sign-in; Levity has no Claude login of its own.
   Levity does **not** ship `agy` or Claude Code. It detects both automatically or uses `levity.agyPath`,
   `levity.claude.acpPath`, and `levity.claude.executablePath`. If `agy` is missing, the sidebar guides you through
   installing it; if the Claude ACP adapter is missing, the Claude card offers a 1-click install into VS Code's storage.
@@ -242,7 +244,8 @@ opened (e.g. a branch created in the reserve) are copied back into `~/.gemini/an
 
 - **No telemetry.** Levity collects no usage data and contacts no server of its own.
 - **Usage Analytics** writes only aggregate turn/token/quota/intervention metrics to a bounded local `events.jsonl` file inside VS Code's global storage – prompts and code are never stored, and you can export or clear it anytime.
-- **Local Claude ACP (optional):** runs `@agentclientprotocol/claude-agent-acp` locally using your own Claude Code login or Anthropic API key. Levity never reads or stores Claude credentials and explicitly drops email addresses and organization names from status updates.
+- **Local Claude ACP (optional):** runs `@agentclientprotocol/claude-agent-acp` locally using your own Anthropic API key or an existing Claude Code sign-in. If you enter a key, Levity checks it once with
+  `GET https://api.anthropic.com/v1/models`, keeps it in VS Code's secret storage, and passes it only to the local Claude process (commands Claude runs can read it from their environment). Levity never reads Claude sign-in tokens, does not accept subscription tokens, and drops email addresses and organization names from status updates.
 - Network access by Levity itself: when you open **Plugins & MCP servers**, it downloads agy's public
   plugin catalogs from `www.gstatic.com` (the same files `agy plugin install` uses). Nothing is sent along.
 - **Gemini reserve (only if you set it up):** Levity checks the key once with
@@ -288,7 +291,7 @@ opened (e.g. a branch created in the reserve) are copied back into `~/.gemini/an
 | `levity.fallbackModel` | – | Preferred model to continue with (ID such as `claude-sonnet-5-5`, or its name); empty = first model with quota |
 | `levity.sidebar.hiddenQuotaGroups` | `[]` | Hide quota groups in the sidebar and status bar by part of their name, e.g. `["claude", "gpt"]`. Model switching is not affected |
 | `levity.gemini.maxTokens` | `15000` | Size limit of a "Gemini (Web)" package at level *Normal* (tokens estimated as characters / 4). Shortened in this order: project map, thoughts, imports, recent chat context, diff, project knowledge, open file; never the question or the selection. *Large* only warns |
-| `levity.gemini.openIn` | `integrated` | Where "Copy & open Gemini" opens the Gemini web app: VS Code's built-in browser beside the editor, or `external` (your normal browser) |
+| `levity.gemini.openIn` | `app` | Where "Copy & open Gemini" opens the Gemini web app: `app` (a separate Chrome/Edge app window), `integrated` (VS Code's built-in browser beside the editor), or `external` (your normal browser) |
 | `levity.watchdog` | `true` | Watch subagents for loops, stalls, or rapid token burn |
 | `levity.watchdogAction` | `autoStopLoops` | Watchdog enforcement: `autoStopLoops`, `autoStopAll`, or `warn` |
 | `levity.watchdogSensitivity` | `balanced` | Watchdog thresholds: `strict`, `balanced`, or `relaxed` |

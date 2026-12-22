@@ -158,10 +158,17 @@ export function mcpDefinitions(workspace: string | undefined, home = os.homedir(
   return out;
 }
 
+export const INVALID_FRONTMATTER = "The header of this agent file is not valid YAML. Open the file and fix it first – saving here would lose settings.";
+
 /** Inhalt der Agentendatei beim Speichern: MCP-Definitionen und unbekannte Felder aus der bisherigen Datei übernehmen. */
 export function agentFileContent(a: StudioAgent, target: string, previousPath: string | undefined, workspace: string | undefined, home = os.homedir()): string {
   let prev: Record<string, unknown> = {};
-  try { if (previousPath) prev = readFrontmatter(fs.readFileSync(previousPath, "utf8"))?.data ?? {}; } catch { /* neu */ }
+  let before = "";
+  try { if (previousPath) before = fs.readFileSync(previousPath, "utf8"); } catch { /* neu */ }
+  const parsed = before ? readFrontmatter(before) : null;
+  // Kopf vorhanden, aber kein gültiges YAML: Überschreiben würde unbekannte Felder und MCP-Einträge löschen
+  if (!parsed && /^---\r?\n[\s\S]*?\S[\s\S]*?\r?\n---/.test(before)) throw new Error(INVALID_FRONTMATTER);
+  if (parsed) prev = parsed.data;
   const old = new Map<string, Record<string, unknown>>();
   if (Array.isArray(prev.mcpServers)) {
     for (const e of prev.mcpServers) {

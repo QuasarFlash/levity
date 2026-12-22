@@ -7,6 +7,7 @@ import * as path from "node:path";
 import { execFile, type ChildProcess } from "node:child_process";
 import { AcpConnection, type ClientRequestHandler } from "../agy/acpConnection";
 import { isUncPath } from "../util/security";
+import { redactClaudeKey } from "./claudeKey";
 import { parseClaudeAuth, parseClaudeQuota, type ClaudeProviderStatus } from "../shared/provider";
 import type { UsageGroup } from "../shared/protocol";
 
@@ -20,6 +21,9 @@ export interface ClaudeLocateOptions {
   homeDir?: string;
   env?: NodeJS.ProcessEnv;
   platform?: NodeJS.Platform;
+  arch?: string;
+  /** Gefundener Adapter; seine mitgelieferte Binary hat Vorrang vor fremden Installationen. */
+  adapterEntry?: string;
 }
 
 export interface ClaudePaths {
@@ -106,7 +110,45 @@ export function findClaudeAcpEntry(opts: ClaudeLocateOptions): string | undefine
   return cached[0]?.file;
 }
 
-/** Sucht eine native Claude-Code-Executable (auf Windows zwingend `.exe`, niemals `.cmd`/`.bat`). */
+function isMusl(): boolean {
+  const report = process.report?.getReport() as { header?: { glibcVersionRuntime?: string } } | undefined;
+  return !report?.header?.glibcVersionRuntime;
+}
+
+/**
+ * Sucht die unveränderte Claude-Binary, die npm als Plattformpaket des Agent SDK mit dem Adapter installiert.
+ * Verlangt auch die `package.json` des Pakets: Bei einer abgebrochenen npm-Installation fehlt sie,
+ * während eine unvollständige, nicht startbare `claude.exe` schon daliegt.
+ */
+export function findBundledClaudeExecutable(
+  adapterEntry: string | undefined,
+  platform: NodeJS.Platform = process.platform,
+  arch: string = process.arch,
+): string | undefined {
+  if (!adapterEntry) return undefined;
+  const base = `claude-agent-sdk-${platform}-${arch}`;
+  const names = platform !== "linux" ? [base] : isMusl() ? [`${base}-musl`, base] : [base, `${base}-musl`];
+  const bin = platform === "win32" ? "claude.exe" : "claude";
+  // Wie die Node-Auflösung: node_modules in jedem Elternordner (npm legt Pakete flach oder verschachtelt ab)
+  for (let dir = path.dirname(adapterEntry); ; dir = path.dirname(dir)) {
+    const scopes = [
+      path.join(dir, "node_modules", "@anthropic-ai"),
+      path.join(dir, "node_modules", "@anthropic-ai", "claude-agent-sdk", "node_modules", "@anthropic-ai"),
+    ];
+    for (const scope of scopes) {
+      for (const name of names) {
+        const file = path.join(scope, name, bin);
+        if (isRegularFile(file) && isRegularFile(path.join(scope, name, "package.json"))) return file;
+      }
+    }
+    if (path.dirname(dir) === dir) return undefined;
+  }
+}
+
+/**
+ * Sucht eine native Claude-Code-Executable (auf Windows zwingend `.exe`, niemals `.cmd`/`.bat`).
+ * Reihenfolge: ausdrücklich gesetzt → Binary des Adapters → vorhandene Claude-Code-Installationen.
+ */
 export function findClaudeExecutable(opts: ClaudeLocateOptions): string | undefined {
   const platform = opts.platform ?? process.platform;
   const home = opts.homeDir ?? os.homedir();
@@ -121,6 +163,9 @@ export function findClaudeExecutable(opts: ClaudeLocateOptions): string | undefi
 
   if (acceptable(opts.configuredExePath?.trim())) return opts.configuredExePath!.trim();
   if (acceptable(env.CLAUDE_CODE_EXECUTABLE?.trim())) return env.CLAUDE_CODE_EXECUTABLE!.trim();
+
+  const bundled = findBundledClaudeExecutable(opts.adapterEntry, platform, opts.arch);
+  if (bundled) return bundled;
 
   // VS Code Extensions (~/.vscode/extensions/anthropic.claude-code-*/resources/native-binary/claude[.exe])
   const extRoots = [
@@ -190,6 +235,10 @@ export interface ClaudeServiceDeps {
   globalStoragePath: string;
   getWorkspaceCwd: () => string | undefined;
   getConfig: () => { acpPath?: string; executablePath?: string };
+  /** Eigener Anthropic-API-Schlüssel aus dem SecretStorage; geht nur in die Umgebung des Adapter-Prozesses. */
+  /** Läuft gerade eine Antwort? Dann den Prozess nicht wegen eines neuen Schlüssels beenden. */
+  isBusy?: () => boolean;
+  apiKey?: () => Promise<string | undefined>;
   clientVersion: () => string;
   onSessionUpdate: (params: unknown) => void;
   onClientRequest: ClientRequestHandler;
@@ -204,11 +253,14 @@ export interface ClaudeServiceDeps {
  */
 export class ClaudeAcpService {
   private conn?: AcpConnection;
+  /** API-Schlüssel, mit dem der laufende Prozess gestartet wurde. */
+  private connKey?: string;
   private paths: ClaudePaths = {};
   private authenticated?: boolean;
   private accountLabel?: string;
   private usage?: UsageGroup[];
   private lastError?: string;
+  private needsAuth = false;
   private installing = false;
   private installProc?: ChildProcess;
   private refreshInFlight?: Promise<ClaudeSessionRecord[]>;
@@ -226,10 +278,8 @@ export class ClaudeAcpService {
       configuredAcpPath: cfg.acpPath,
       configuredExePath: cfg.executablePath,
     };
-    this.paths = {
-      adapterEntry: findClaudeAcpEntry(opts),
-      executablePath: findClaudeExecutable(opts),
-    };
+    const adapterEntry = findClaudeAcpEntry(opts);
+    this.paths = { adapterEntry, executablePath: findClaudeExecutable({ ...opts, adapterEntry }) };
     return this.paths;
   }
 
@@ -256,30 +306,58 @@ export class ClaudeAcpService {
       installing: this.installing || undefined,
       authenticated: this.authenticated,
       accountLabel: this.accountLabel,
+      needsAuth: this.needsAuth || undefined,
       usage: this.usage,
       error: this.lastError,
     };
   }
 
+  /** Meldet, dass Claude keine gültige Anmeldung hat (die Karte zeigt dann die Schlüssel-Eingabe). */
+  noteAuthRequired(): void {
+    this.needsAuth = true;
+    this.deps.onChange();
+  }
+
+  /** Eine Anfrage ist durchgelaufen: Die Anmeldung funktioniert (wieder). */
+  noteAuthOk(): void {
+    this.needsAuth = false;
+  }
+
+  /** Nach Eingabe oder Entfernen des Schlüssels: Kontodaten verwerfen und den Prozess neu starten lassen. */
+  credentialsChanged(): void {
+    this.needsAuth = false;
+    this.authenticated = undefined;
+    this.accountLabel = undefined;
+    this.usage = undefined;
+    this.lastError = undefined;
+    this.reset();
+  }
+
   async connection(): Promise<AcpConnection> {
+    // Vor allen Prüfungen lesen: Danach läuft alles bis zum Prozessstart synchron, parallele Aufrufe teilen sich ihn
+    const apiKey = await this.deps.apiKey?.();
     if (this.disposed) throw new Error("Claude ACP service disposed");
+    if (this.installing) throw new Error("The Claude ACP adapter is being installed. Please try again in a moment.");
+    // Schlüssel (auch in einem anderen VS-Code-Fenster) geändert: Der laufende Prozess hätte noch den alten
+    if (this.conn?.running && this.connKey !== apiKey && !this.deps.isBusy?.()) this.reset();
     if (this.conn?.initialized && this.conn.running) return this.conn;
     this.redetect();
     if (!this.paths.adapterEntry) {
       throw new Error("Claude ACP adapter (@agentclientprotocol/claude-agent-acp) is not installed yet.");
     }
     if (process.platform === "win32" && !this.paths.executablePath) {
-      throw new Error("Native claude.exe not found. Install Claude Code or set levity.claude.executablePath.");
+      throw new Error("Native claude.exe not found or incomplete. Reinstall the Claude ACP adapter or set levity.claude.executablePath.");
     }
     if (!this.conn || !this.conn.running) {
       const runtime = resolveNodeRuntime();
       const env: Record<string, string> = { ...runtime.extraEnv };
       if (this.paths.executablePath) env.CLAUDE_CODE_EXECUTABLE = this.paths.executablePath;
+      if (apiKey) env.ANTHROPIC_API_KEY = apiKey;
       const conn = new AcpConnection(
         runtime.command,
         this.deps.getWorkspaceCwd(),
         (method, params) => this.deps.onClientRequest(method, params),
-        (line) => this.deps.log(line),
+        (line) => this.deps.log(redactClaudeKey(line, apiKey)),
         {
           args: [this.paths.adapterEntry],
           label: "claude",
@@ -297,6 +375,7 @@ export class ClaudeAcpService {
         this.deps.onChange();
       });
       this.conn = conn;
+      this.connKey = apiKey;
     }
     const conn = this.conn;
     try {
@@ -349,7 +428,7 @@ export class ClaudeAcpService {
   }
 
   async refreshSessions(): Promise<ClaudeSessionRecord[]> {
-    if (this.disposed) return this.remoteSessions;
+    if (this.disposed || this.installing) return this.remoteSessions;
     const cwd = this.deps.getWorkspaceCwd();
     if (!cwd) return this.remoteSessions;
     const status = this.status();
@@ -386,11 +465,15 @@ export class ClaudeAcpService {
     this.deps.onChange();
   }
 
-  /** Installiert `@agentclientprotocol/claude-agent-acp` lokal in `<globalStorage>/acp`. */
+  /**
+   * Installiert oder aktualisiert `@agentclientprotocol/claude-agent-acp` samt Claude-Binary in `<globalStorage>/acp`.
+   * Trennt vorher die Verbindung: Windows sperrt die laufende `claude.exe`.
+   */
   async installAdapter(): Promise<boolean> {
     if (this.disposed || this.installing) return false;
     this.installing = true;
     this.lastError = undefined;
+    this.reset();
     this.deps.onChange();
     const targetDir = path.join(this.deps.globalStoragePath, "acp");
     try {
@@ -398,7 +481,7 @@ export class ClaudeAcpService {
       const runtime = resolveNodeRuntime();
       const npmCli = path.join(path.dirname(runtime.command), "node_modules", "npm", "bin", "npm-cli.js");
       const useNodeNpm = isRegularFile(npmCli);
-      const installArgs = ["install", "--prefix", targetDir, "--no-audit", "--no-fund", "--ignore-scripts", ADAPTER_PKG];
+      const installArgs = ["install", "--prefix", targetDir, "--no-audit", "--no-fund", "--ignore-scripts", `${ADAPTER_PKG}@latest`];
       const useComSpec = !useNodeNpm && process.platform === "win32";
       const bin = useNodeNpm
         ? runtime.command
@@ -418,7 +501,7 @@ export class ClaudeAcpService {
         const proc = execFile(
           bin,
           args,
-          { windowsHide: true, timeout: 180_000, env },
+          { windowsHide: true, timeout: 600_000, env },
           (err, _stdout, stderr) => {
             if (this.installProc === proc) this.installProc = undefined;
             if (err) reject(new Error(String(stderr || err.message).trim()));

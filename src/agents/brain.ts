@@ -44,7 +44,8 @@ function systemMessageText(content: string): { sender?: string; text: string } {
 
 export interface TranscriptState {
   offset: number;
-  rest: string;
+  /** Bytes der noch unvollständigen letzten Zeile (nicht als Text: ein Umlaut kann mitten im Zeichen enden). */
+  rest: Buffer;
   steps: AgentStep[];
   stepCount: number;
   tokens: { input: number; output: number; cache: number };
@@ -63,7 +64,7 @@ export interface TranscriptState {
 }
 
 export function emptyTranscript(maxSteps?: number): TranscriptState {
-  return { offset: 0, rest: "", steps: [], stepCount: 0, tokens: { input: 0, output: 0, cache: 0 }, lastOpen: false, maxSteps };
+  return { offset: 0, rest: Buffer.alloc(0), steps: [], stepCount: 0, tokens: { input: 0, output: 0, cache: 0 }, lastOpen: false, maxSteps };
 }
 
 const ERROR_RESULT_PATTERNS: readonly RegExp[] = [
@@ -141,9 +142,10 @@ export function readTranscriptIncremental(file: string, st: TranscriptState): Tr
     const buf = Buffer.alloc(len);
     fs.readSync(fd, buf, 0, len, st.offset);
     st.offset = size;
-    const text = st.rest + buf.toString("utf8");
-    const lines = text.split("\n");
-    st.rest = lines.pop() ?? "";
+    const data = Buffer.concat([st.rest, buf]);
+    const end = data.lastIndexOf(0x0a) + 1;
+    st.rest = data.subarray(end);
+    const lines = data.toString("utf8", 0, end).split("\n");
     for (const l of lines) {
       const s = l.trim();
       if (!s) continue;
@@ -236,16 +238,23 @@ export function readMessages(dir: string, cache?: Map<string, { mtimeMs: number;
   return out.sort((a, b) => a.at.localeCompare(b.at));
 }
 
-export function mapState(raw: string | undefined, lastAt: string | undefined, lastOpen: boolean, now = Date.now(), turnDone = false, lastWasTool = false): AgentState {
+/** So lange gilt ein nicht abgeschlossener Schritt ohne arbeitende Hauptsitzung noch als laufend. */
+const OPEN_STEP_MAX_MS = 30 * 60_000;
+
+export function mapState(raw: string | undefined, lastAt: string | undefined, lastOpen: boolean, now = Date.now(), turnDone = false, lastWasTool = false, parentBusy = false): AgentState {
   const r = (raw ?? "").toUpperCase();
   if (/FAIL|ERROR/.test(r)) return "failed";
   if (/KILL/.test(r)) return "killed";
   if (/DEAD|TERMINAT|DONE|COMPLETE|FINISH|STOP/.test(r)) return "done";
   // agy lässt Unteragenten dauerhaft auf ALIVE; das Ende erkennt man an der letzten Transcript-Zeile.
   if (turnDone && !lastOpen) return r.includes("ALIVE") ? "idle" : "done";
+  // Werkzeugaufruf ohne Ergebnis, während die Sitzung arbeitet: läuft noch (langer Build) oder hängt
+  if (lastWasTool && parentBusy) return "running";
   const win = lastWasTool ? TOOL_RUNNING_WINDOW_MS : RUNNING_WINDOW_MS;
   const recent = lastAt ? now - new Date(lastAt).getTime() < win : false;
-  if (lastOpen || recent) return "running";
+  // Offener letzter Schritt: nach einem Absturz bliebe er ewig offen
+  const openRecent = lastOpen && (parentBusy || !lastAt || now - new Date(lastAt).getTime() < OPEN_STEP_MAX_MS);
+  if (openRecent || recent) return "running";
   return r.includes("ALIVE") ? "idle" : "unknown";
 }
 
@@ -313,7 +322,7 @@ export class BrainReader {
         nodes.push({
           id: sub.id, parentId, toolCallId: spawn?.toolCallId,
           typeName: sub.typeName, role: sub.role,
-          state: mapState(sub.rawState, t.lastAt, t.lastOpen, now, t.turnDone, t.lastWasTool), rawState: sub.rawState,
+          state: mapState(sub.rawState, t.lastAt, t.lastOpen, now, t.turnDone, t.lastWasTool, opts.rootBusy), rawState: sub.rawState,
           prompt,
           requestedModel: spawn?.model, workspaceMode: spawn?.workspace,
           startedAt: t.firstAt ?? spawn?.at, lastActivityAt: t.lastAt, model: t.model,

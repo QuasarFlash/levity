@@ -16,7 +16,7 @@ import { USAGE_JSON } from "./fixtures";
 const groups: UsageGroup[] = [
   { name: "Gemini Models", description: "Models within this group: Gemini 4 Neon, Gemini 4 Carbon, Orchestrator (Neon)",
     buckets: [
-      { id: "g-w", name: "w", window: "weekly", remainingFraction: 0, resetTime: "2026-12-13T19:52:03Z" },
+      { id: "g-w", name: "w", window: "weekly", remainingFraction: 0, resetTime: "2099-12-13T19:52:03Z" },
       { id: "g-5", name: "5", window: "5h", remainingFraction: 1, disabled: true },
     ] },
   { name: "Claude and GPT models", description: "Models within this group: Claude Opus 5.5, Claude Sonnet 5.5",
@@ -42,14 +42,15 @@ test("checkModelQuota warns for an exhausted group and suggests a model with quo
   const c = checkModelQuota(modelOpt("gemini-4-neon"), groups);
   assert.equal(c?.group.name, "Gemini Models");
   assert.deepEqual(c?.alternative, { value: "claude-sonnet-5-5", name: "Claude Sonnet 5.5" });
-  assert.equal(resetTime(c!.group), "2026-12-13T19:52:03Z");
+  assert.equal(resetTime(c!.group), "2099-12-13T19:52:03Z");
   assert.equal(checkModelQuota(modelOpt("claude-sonnet-5-5"), groups), undefined);
   assert.equal(checkModelQuota(modelOpt("gemini-4-neon"), undefined), undefined);
 });
 
 test("disabled buckets do not count as exhausted; real usage JSON parses", () => {
   assert.ok(!isExhausted({ name: "x", buckets: [{ id: "a", name: "a", window: "5h", remainingFraction: 0, disabled: true }] }));
-  assert.ok(isExhausted(parseUsage(USAGE_JSON)[0]));
+  assert.ok(isExhausted(parseUsage(USAGE_JSON)[0], Date.parse("2026-12-01T00:00:00Z")));
+  assert.ok(!isExhausted(groups[0], Date.parse("2099-12-14T00:00:00Z")), "past reset time: data is stale");
 });
 
 test("isQuotaError", () => {

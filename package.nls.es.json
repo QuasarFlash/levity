@@ -59,7 +59,7 @@
   "cfg.defaultThinking": "Nivel de razonamiento para sesiones nuevas, incluidas las que Levity inicia por ti (plantillas de equipo, \"Corregir con agy\", \"Probar en un chat nuevo\"). Vacío: el predeterminado de agy. Se ignora si el modelo no tiene ese nivel.",
   "cmd.sponsor": "Apoyar a Levity",
   "cmd.openSettings": "Configuración",
-  "cfg.startAnimation": "Mostrar la animación del logotipo de Levity cuando la barra lateral se abre por primera vez tras iniciar VS Code.",
+  "cfg.startAnimation": "Mostrar la animación del logotipo de Levity cuando la barra lateral se abre por primera vez tras instalar Levity (solo una vez).",
   "cfg.language": "Idioma de la interfaz de Levity. **Automático** sigue el idioma de visualización de VS Code. Los nombres de comandos y esta configuración siempre siguen a VS Code.",
   "cfg.language.auto": "Automático (idioma de VS Code)",
   "cmd.previewDemoReplay": "Ver demo de Swarm Replay",
@@ -93,5 +93,10 @@
   "cfg.defaultProvider.agy": "Usar la CLI Antigravity (`agy`).",
   "cfg.defaultProvider.claude": "Usar Claude directamente mediante ACP local (`@agentclientprotocol/claude-agent-acp`, usa tu inicio de sesión de Claude o clave de API, cero cuota de Antigravity).",
   "cfg.claude.acpPath": "Ruta al script de entrada de `@agentclientprotocol/claude-agent-acp` (`dist/index.js`). Déjala vacía para detectarlo automáticamente.",
-  "cfg.claude.executablePath": "Ruta al ejecutable nativo de Claude Code (`claude` / `claude.exe`). Déjala vacía para detectarlo automáticamente (rechaza wrappers `.cmd`/`.bat` en Windows)."
+  "cfg.claude.executablePath": "Ruta al ejecutable nativo de Claude Code (`claude` / `claude.exe`). Déjala vacía para usar el que se instala con el adaptador ACP o, si no, una instalación existente de Claude Code (rechaza wrappers `.cmd`/`.bat` en Windows).",
+  "cmd.exportNotebookPack": "Exportar paquete Notebook para Gemini",
+  "cfg.gemini.notebookPath": "Ruta o carpeta local opcional para el paquete Notebook de Levity (p. ej., una carpeta local de Google Drive). Vacío = `.levity/notebook-context.md`.",
+  "cfg.gemini.slimHandoff": "Omitir el conocimiento estático y el mapa del proyecto en las entregas a Gemini (Web) cuando uses un paquete Notebook de Levity en tu Gemini Notebook.",
+  "cmd.setupClaudeKey": "Introducir clave de API de Anthropic (Claude)",
+  "cmd.removeClaudeKey": "Quitar clave de API de Anthropic (Claude)"
 }

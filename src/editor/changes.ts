@@ -16,11 +16,24 @@ const FILE_KINDS = new Set(["edit", "delete", "move"]);
 /** undefined = Ausgangsstand unbekannt, null = Datei gab es nicht. */
 type Snapshot = string | null | undefined;
 
+/**
+ * UTF-8 (BOM bleibt als Zeichen erhalten); alles andere (z. B. Windows-1252) als latin1, also ein Zeichen je Byte.
+ * So geht beim Zurückschreiben kein Byte verloren.
+ */
+function decode(buf: Buffer): { text: string; encoding: "utf8" | "latin1" } {
+  try { return { text: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(buf), encoding: "utf8" }; }
+  catch { return { text: buf.toString("latin1"), encoding: "latin1" }; }
+}
+
+function encodingOf(file: string): "utf8" | "latin1" {
+  try { return decode(fs.readFileSync(file)).encoding; } catch { return "utf8"; }
+}
+
 export function readSnapshot(file: string): Snapshot {
   try {
     const st = fs.statSync(file);
     if (!st.isFile() || st.size > MAX_BYTES) return undefined;
-    const text = fs.readFileSync(file, "utf8");
+    const text = decode(fs.readFileSync(file)).text;
     return text.includes("\u0000") ? undefined : text; // Binärdateien nicht verfolgen
   } catch (e: any) {
     return e?.code === "ENOENT" ? null : undefined;
@@ -69,8 +82,12 @@ export function canonicalPath(file: string): string {
   try { return path.join(fs.realpathSync.native(path.dirname(file)), path.basename(file)); } catch { return file; }
 }
 
-interface Entry { file: string; before: Snapshot }
-export interface RecordedChange { file: string; before: Snapshot; after: string | null }
+interface Entry { file: string; before: Snapshot; encoding?: "utf8" | "latin1" }
+export interface RecordedChange {
+  file: string; before: Snapshot; after: string | null;
+  /** Kodierung, in der `before` gelesen wurde (für restoreFile). */
+  encoding?: "utf8" | "latin1";
+}
 
 let setSeq = 0;
 
@@ -98,7 +115,7 @@ export class ChangeTracker {
       if (!known) {
         // Zu spät gesehen (schon geschrieben)? Dann nur der oldText aus dem Diff.
         const before: Snapshot = late ? (typeof diff?.oldText === "string" ? diff.oldText : undefined) : this.read(file);
-        this.entries.set(key, { file, before });
+        this.entries.set(key, { file, before, encoding: !late && typeof before === "string" ? encodingOf(file) : "utf8" });
       } else if (known.before === undefined && typeof diff?.oldText === "string") {
         known.before = diff.oldText;
       }
@@ -109,13 +126,13 @@ export class ChangeTracker {
   finish(rel: (file: string) => string): { set: ChangeSet; records: Map<string, RecordedChange> } | undefined {
     const files: ChangedFile[] = [];
     const records = new Map<string, RecordedChange>();
-    for (const { file, before } of this.entries.values()) {
+    for (const { file, before, encoding } of this.entries.values()) {
       const after = this.read(file);
       if (after === undefined || before === after) continue; // nicht lesbar (zu groß/binär) oder unverändert
       const status: ChangedFile["status"] = after === null ? "deleted" : before === null ? "added" : "modified";
       const stats = before === undefined ? { added: 0, removed: 0 } : lineDiffStats(before, after);
       files.push({ path: file, rel: rel(file), status, ...stats, undoable: before !== undefined });
-      records.set(pathKey(file), { file, before, after });
+      records.set(pathKey(file), { file, before, after, encoding });
     }
     this.entries.clear();
     if (!files.length) return undefined;
@@ -124,11 +141,11 @@ export class ChangeTracker {
 }
 
 /** Setzt eine Datei auf ihren Ausgangsstand zurück (null = Datei entfernen). */
-export function restoreFile(file: string, before: string | null): void {
+export function restoreFile(file: string, before: string | null, encoding: "utf8" | "latin1" = "utf8"): void {
   if (before === null) {
     try { fs.unlinkSync(file); } catch (e: any) { if (e?.code !== "ENOENT") throw e; }
     return;
   }
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, before, "utf8");
+  fs.writeFileSync(file, before, encoding);
 }

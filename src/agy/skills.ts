@@ -54,18 +54,19 @@ export function parseGithubUrl(url: string): { repo: string; branch?: string; su
   const [, owner, repo, branch, rawSub] = m;
   if (hasLeadingDash(owner) || hasLeadingDash(repo) || owner === "." || owner === ".." || repo === "." || repo === "..") return undefined;
   if (branch && (hasLeadingDash(branch) || branch === "." || branch === "..")) return undefined;
-  const sub = (rawSub ?? "").replace(/\/SKILL\.md$/i, "");
+  const sub = (rawSub ?? "").replace(/(^|\/)SKILL\.md$/i, "");
   // Keine Pfadausbrüche (`..`) oder Nullbytes im Unterpfad zulassen
   if (sub && sub.split(/[\\/]/).some((seg) => seg === ".." || seg.includes("\0"))) return undefined;
   return { repo: `https://github.com/${owner}/${repo}.git`, branch, sub };
 }
 
 /** Skill-Ordner in das Ziel kopieren. Vorhandene werden nicht überschrieben. */
-export function copySkills(dirs: string[], destRoot: string): { added: string[]; skipped: string[] } {
+export function copySkills(dirs: string[], destRoot: string, rootName?: { dir: string; name: string }): { added: string[]; skipped: string[] } {
   fs.mkdirSync(destRoot, { recursive: true });
   const added: string[] = [], skipped: string[] = [];
   for (const d of dirs) {
-    const name = path.basename(d);
+    // Liegt SKILL.md direkt im Klon, wäre der Ordnername ein zufälliger Temp-Name
+    const name = rootName && path.resolve(d) === path.resolve(rootName.dir) ? rootName.name : path.basename(d);
     const target = path.join(destRoot, name);
     if (fs.existsSync(target)) { skipped.push(name); continue; }
     fs.cpSync(d, target, { recursive: true, filter: (src) => !/[\\/]\.git([\\/]|$)/.test(src) });
@@ -96,7 +97,7 @@ export async function installSkills(source: string, destRoot: string): Promise<{
     if (!insideRoot(tmp, base, { allowEqual: true })) throw new Error("Invalid path in the address.");
     const dirs = findSkillDirs(base);
     if (!dirs.length) throw new Error("No SKILL.md found at this address.");
-    return copySkills(dirs, destRoot);
+    return copySkills(dirs, destRoot, { dir: tmp, name: path.posix.basename(gh.repo, ".git") });
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

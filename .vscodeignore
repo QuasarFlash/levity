@@ -26,3 +26,7 @@ media/**
 !media/activity.svg
 !media/agent-line.svg
 !media/walkthrough/**
+
+.levity/**
+AGENTS.md
+tsconfig.test.json

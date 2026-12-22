@@ -51,6 +51,12 @@ export function isMarkdownPath(p: string): boolean {
   return /\.(md|markdown|mdx)$/i.test(s);
 }
 
+/** Dekodiert den Pfad eines Markdown-Links (`%C3%9C` → `Ü`). URLs mit Schema und kodierte `#`/`?` bleiben unverändert. */
+export function decodeFileHref(href: string): string {
+  if (/^[a-z][a-z0-9+.-]+:/i.test(href)) return href;
+  try { return decodeURI(href); } catch { return href; }
+}
+
 /** Zerlegt "file:///C:/a.ts#L12" bzw. "...#L12-L20" in Pfad + Zeile. */
 export function parseFileLink(href: string): { path: string; line?: number } {
   const hashIdx = href.indexOf("#");

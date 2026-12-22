@@ -84,6 +84,11 @@ function globToRegex(glob: string): string {
   return out;
 }
 
+// Windows und macOS unterscheiden Groß-/Kleinschreibung nicht (Git dort auch nicht: core.ignorecase)
+const FOLD_CASE = process.platform === "win32" || process.platform === "darwin";
+const IGNORE_FLAGS = FOLD_CASE ? "i" : "";
+const fold = (s: string) => (FOLD_CASE ? s.toLowerCase() : s);
+
 /** Einfacher .gitignore-Abgleich (Negation, Ordner-Regeln, verankerte Muster, **, verschachtelte Dateien). */
 export class GitIgnore {
   private rules: Rule[] = [];
@@ -104,7 +109,7 @@ export class GitIgnore {
       if (line.startsWith("/")) line = line.slice(1);
       const body = globToRegex(line);
       try {
-        this.rules.push({ re: new RegExp(`^${body}$`), negate, dirOnly, base: base.replace(/\/+$/, ""), basename: !anchored });
+        this.rules.push({ re: new RegExp(`^${body}$`, IGNORE_FLAGS), negate, dirOnly, base: base.replace(/\/+$/, ""), basename: !anchored });
       } catch { /* ignore invalid regex patterns from .gitignore (e.g. [z-a]) */ }
     }
   }
@@ -117,7 +122,7 @@ export class GitIgnore {
       if (r.dirOnly && !isDir) continue;
       let sub = rel;
       if (r.base) {
-        if (!rel.startsWith(r.base + "/")) continue;
+        if (!fold(rel).startsWith(fold(r.base) + "/")) continue;
         sub = rel.slice(r.base.length + 1);
       }
       const target = r.basename ? sub.slice(sub.lastIndexOf("/") + 1) : sub;

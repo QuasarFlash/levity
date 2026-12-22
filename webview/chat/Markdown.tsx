@@ -1,3 +1,4 @@
+import { decodeFileHref } from "../../src/shared/paths";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import MarkdownIt from "markdown-it";
 import { post } from "../shared/vscode";
@@ -78,7 +79,7 @@ function handleClick(e: React.MouseEvent<HTMLDivElement>, basePath?: string) {
     e.preventDefault();
     const href = a.dataset.href ?? "";
     if (href.startsWith("#")) {
-      const slug = slugifyHeading(decodeURIComponent(href.slice(1)));
+      const slug = slugifyHeading(decodeFileHref(href.slice(1)));
       if (slug) {
         const root = e.currentTarget;
         const heading = Array.from(root.querySelectorAll<HTMLElement>("[data-heading-slug]"))
@@ -87,7 +88,8 @@ function handleClick(e: React.MouseEvent<HTMLDivElement>, basePath?: string) {
       }
       return;
     }
-    post<ChatToHost>({ type: "openLink", href, basePath });
+    // markdown-it kodiert Umlaute, Leerzeichen und Backslashes; Dateipfade braucht der Host im Klartext (URLs bleiben)
+    post<ChatToHost>({ type: "openLink", href: decodeFileHref(href), basePath });
     return;
   }
   const btn = target.closest("button[data-copy]") as HTMLButtonElement | null;

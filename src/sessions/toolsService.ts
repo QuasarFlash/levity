@@ -82,10 +82,15 @@ export class ToolsCatalogService {
     this.catalogPanel?.post({ type: "customResult", kind, ok, message });
   }
 
+  /** `agy mcp add` überschreibt gleichnamige Server samt Schlüsseln wortlos – deshalb frisch von der Platte prüfen. */
+  private mcpExists(name: string): boolean {
+    return readMcpServers().some((s) => s.name === name.trim());
+  }
+
   private async addCustomMcp(name: string, target: string, headers: string[], env: string[]): Promise<void> {
     const args = mcpAddArgs(name, target, { headers, env });
     if (!args) return this.customResult("mcp", false, tr("Check name and URL or command."));
-    if (this.state?.mcp.some((s) => s.name === name.trim())) return this.customResult("mcp", false, tr("An MCP server named \"{0}\" already exists.", name.trim()));
+    if (this.mcpExists(name)) return this.customResult("mcp", false, tr("An MCP server named \"{0}\" already exists.", name.trim()));
     const ok = tr("Add");
     const detail = `agy ${redactCliArgs(args).join(" ")}`;
     if (await vscode.window.showInformationMessage(tr("Add the MCP server \"{0}\"?", name.trim()), { modal: true, detail }, ok) !== ok) return;
@@ -97,8 +102,8 @@ export class ToolsCatalogService {
     const src = source.trim();
     if (!src || hasLeadingDash(src)) return this.customResult("plugin", false, tr("Invalid plugin source."));
     const ok = tr("Install");
-    if (await vscode.window.showInformationMessage(tr("Install the plugin \"{0}\"?", src), { modal: true, detail: `agy plugin install -- ${src}` }, ok) !== ok) return;
-    const r = await this.toolCommand(src, ["plugin", "install", "--", src], true);
+    if (await vscode.window.showInformationMessage(tr("Install the plugin \"{0}\"?", src), { modal: true, detail: `agy plugin install ${src}` }, ok) !== ok) return;
+    const r = await this.toolCommand(src, ["plugin", "install", src], true);
     this.customResult("plugin", r.ok, r.ok ? tr("Plugin installed. New chats can use it.") : r.message);
   }
 
@@ -158,7 +163,8 @@ export class ToolsCatalogService {
     const name = await vscode.window.showInputBox({
       title: tr("Add MCP server (1/2)"),
       prompt: tr("Unique name, e.g. github"),
-      validateInput: (v) => (/^[\w.-]+$/.test(v.trim()) && !hasLeadingDash(v) ? undefined : tr("Letters, digits, dot, dash and underscore only.")),
+      validateInput: (v) => (!/^[\w.-]+$/.test(v.trim()) || hasLeadingDash(v) ? tr("Letters, digits, dot, dash and underscore only.")
+        : this.mcpExists(v) ? tr("An MCP server named \"{0}\" already exists.", v.trim()) : undefined),
     });
     if (!name) return;
     const target = await vscode.window.showInputBox({
@@ -220,7 +226,7 @@ export class ToolsCatalogService {
       validateInput: (v) => (v.trim() && hasLeadingDash(v) ? tr("Invalid plugin source.") : undefined),
     });
     const src = target?.trim();
-    if (src && !hasLeadingDash(src)) await this.toolCommand(src, ["plugin", "install", "--", src]);
+    if (src && !hasLeadingDash(src)) await this.toolCommand(src, ["plugin", "install", src]);
   }
 
   async pluginRemove(name: string): Promise<void> {
@@ -285,7 +291,7 @@ export class ToolsCatalogService {
   private async addCatalogMcp(name: string): Promise<void> {
     const m = RECOMMENDED_MCP.find((x) => x.name === name);
     if (!m) return;
-    if (this.state?.mcp.some((s) => s.name === name)) {
+    if (await this.mcpExists(name)) {
       void vscode.window.showInformationMessage(tr("An MCP server named \"{0}\" already exists.", name));
       return;
     }

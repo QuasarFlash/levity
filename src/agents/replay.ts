@@ -39,6 +39,9 @@ export function scrubber(workspace: string | undefined, home = os.homedir()): (s
         out.push(shortBase, shortBase.replace(/\//g, "\\"), shortBase.replace(/\//g, "\\\\"));
       }
     }
+    // Git-Bash-Schreibweise: C:/Users/x → /c/Users/x
+    const drive = /^([A-Za-z]):(\/.*)$/.exec(f);
+    if (drive) out.push(`/${drive[1].toLowerCase()}${drive[2]}`);
     return [...new Set(out)];
   };
   const rules: [RegExp, string][] = [];
@@ -47,20 +50,22 @@ export function scrubber(workspace: string | undefined, home = os.homedir()): (s
     for (const v of variants(p).sort((a, b) => b.length - a.length)) {
       const escaped = v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
       const suffix = v.endsWith("~") ? "\\d+(?=[\\\\/'\"\\s,;:|)\\]]|$)" : "(?=[\\\\/'\"\\s,;:|)\\]]|$)";
-      rules.push([new RegExp(escaped + suffix, /^[A-Za-z]:/.test(v) || /^\/[A-Za-z]:/.test(v) ? "gi" : "g"), to]);
+      rules.push([new RegExp(escaped + suffix, /^[A-Za-z]:/.test(v) || /^\/[A-Za-z][:/]/.test(v) ? "gi" : "g"), to]);
     }
   };
   add(workspace, ".");
   add(home, "~");
   // Secrets/Tokens in Befehlszeilen, URLs und Headern redigieren
   const secretRules: [RegExp, string][] = [
-    [/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g, "[REDACTED PRIVATE KEY]"],
+    // Ohne END-Zeile (gekürzter Text) bis zum Schluss redigieren
+    [/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/g, "[REDACTED PRIVATE KEY]"],
     [/\b(Bearer|Basic|Token)\s+[A-Za-z0-9._~+/=-]{12,}/gi, "$1 [REDACTED]"],
-    [/\b((?:sk|ghp|gho|ghu|ghs|ghr|glpat|xox[baprs]|AIza|AKIA|ASIA|npm_|ya29\.|AQ\.)[A-Za-z0-9_.-]{12,})\b/g, "[REDACTED]"],
+    [/\b((?:sk|github_pat_|ghp|gho|ghu|ghs|ghr|glpat|xox[baprs]|AIza|AKIA|ASIA|npm_|ya29\.|AQ\.)[A-Za-z0-9_.-]{12,})\b/g, "[REDACTED]"],
     [/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g, "[REDACTED]"],
     [/([?&](?:token|api_?key|key|secret|password|auth|access_token)=)[^&\s"'<>]+/gi, "$1[REDACTED]"],
     [/(https?:\/\/[^/\s:@]+:)[^@\s/]+@/gi, "$1[REDACTED]@"],
-    [/(\b(?:TOKEN|SECRET|API_KEY|PASSWORD|AUTH_TOKEN|ACCESS_TOKEN)\s*[=:]\s*["']?)[^\s"'&;,}]+/gi, "$1[REDACTED]"],
+    // Auch mit Vor- und Nachsilbe (GITHUB_TOKEN, AWS_SECRET_ACCESS_KEY); Zählwerte wie max_tokens bleiben
+    [/(\b[A-Z0-9_]{0,40}(?:TOKEN(?!S)|SECRET|API_?KEY|ACCESS_KEY|PASSWORD|PASSWD)[A-Z0-9_]{0,40}\s*[=:]\s*["']?)[^\s"'&;,}]+/gi, "$1[REDACTED]"],
     [/("(?:api_?key|secret|password|access_?token|auth_?token|client_?secret)"\s*:\s*")[^"]+(")/gi, "$1[REDACTED]$2"],
     [/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, "[REDACTED EMAIL]"],
   ];

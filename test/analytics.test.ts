@@ -108,12 +108,12 @@ test("estimateReserveUsd: pricing tiers ordering, Gemini 4 rates, thought tokens
     thought: 100_000,
     cacheRead: 0,
   });
-  // 1M * 3.00 + 0.2M * 15.00 = 6.00
-  assert.equal(withThought, 6.0);
+  // thought ist in output enthalten: 1M * 3.00 + 0.1M * 15.00 = 4.50
+  assert.equal(withThought, 4.5);
 
   // Discounted cacheRead reduces cost compared to uncached input
   const cached = estimateReserveUsd("gemini-3.8-flash", {
-    input: 1_000_000,
+    input: 200_000,
     output: 100_000,
     cacheRead: 800_000,
   });
@@ -123,7 +123,7 @@ test("estimateReserveUsd: pricing tiers ordering, Gemini 4 rates, thought tokens
 
   // Neon cacheRead uses 10% input rate ($0.30/1M)
   const neonCached = estimateReserveUsd("gemini-4-neon", {
-    input: 1_000_000,
+    input: 200_000,
     output: 100_000,
     cacheRead: 800_000,
   });

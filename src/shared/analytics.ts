@@ -218,11 +218,11 @@ export function estimateReserveUsd(
   model: string | undefined,
   tokens: { input: number; output: number; cacheRead?: number; thought?: number },
 ): number {
-  const input = nonNeg(tokens.input);
-  // Denk-Tokens rechnet Google als Ausgabe ab
-  const output = nonNeg(tokens.output) + nonNeg(tokens.thought);
+  // agy meldet getrennt: input ohne Cache-Treffer, output einschließlich Denk-Tokens
+  // (gemessen: input + output + cacheRead = total). Nichts abziehen und nichts doppelt zählen.
+  const uncachedInput = nonNeg(tokens.input);
+  const output = nonNeg(tokens.output);
   const cacheRead = nonNeg(tokens.cacheRead);
-  const uncachedInput = Math.max(0, input - cacheRead);
   const rate = ratesForModel(model);
   const usd = (uncachedInput * rate.input + cacheRead * rate.cacheRead + output * rate.output) / 1_000_000;
   return Math.max(0, round4(usd));

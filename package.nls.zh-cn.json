@@ -59,7 +59,7 @@
   "cfg.defaultThinking": "新会话的思考程度，也包括 Levity 为你启动的会话（团队预设、“用 agy 修复”、“在新聊天中试用”）。留空：使用 agy 的默认值。如果模型没有此级别，则忽略。",
   "cmd.sponsor": "支持 Levity",
   "cmd.openSettings": "设置",
-  "cfg.startAnimation": "启动 VS Code 后首次打开侧边栏时，显示 Levity 标志动画。",
+  "cfg.startAnimation": "安装后首次打开侧边栏时，显示一次 Levity 标志动画。",
   "cfg.language": "Levity 界面的语言。**自动** 跟随 VS Code 的显示语言。命令名称和这些设置始终跟随 VS Code。",
   "cfg.language.auto": "自动（VS Code 语言）",
   "cmd.previewDemoReplay": "预览群体回放演示",
@@ -93,5 +93,10 @@
   "cfg.defaultProvider.agy": "使用 Antigravity CLI（`agy`）。",
   "cfg.defaultProvider.claude": "通过本地 ACP 直接使用 Claude（`@agentclientprotocol/claude-agent-acp`，使用你的 Claude 登录或 API 密钥，零 Antigravity 配额）。",
   "cfg.claude.acpPath": "`@agentclientprotocol/claude-agent-acp` 入口脚本（`dist/index.js`）的路径。留空则自动检测。",
-  "cfg.claude.executablePath": "原生 Claude Code 可执行文件（`claude` / `claude.exe`）的路径。留空则自动检测（在 Windows 上排除 `.cmd`/`.bat` 包装脚本）。"
+  "cfg.claude.executablePath": "原生 Claude Code 可执行文件（`claude` / `claude.exe`）的路径。留空则使用随 ACP 适配器安装的文件，否则使用已有的 Claude Code 安装（在 Windows 上排除 `.cmd`/`.bat` 包装脚本）。",
+  "cmd.exportNotebookPack": "导出适用于 Gemini 的 Notebook 包",
+  "cfg.gemini.notebookPath": "Levity Notebook 包的可选本地输出路径或文件夹（例如本地 Google Drive 同步文件夹）。留空 = `.levity/notebook-context.md`。",
+  "cfg.gemini.slimHandoff": "在 Gemini Notebook 中已附加 Levity Notebook 包时，在 Gemini (Web) 交接中省略静态项目知识与项目地图。",
+  "cmd.setupClaudeKey": "输入 Anthropic API 密钥（Claude）",
+  "cmd.removeClaudeKey": "移除 Anthropic API 密钥（Claude）"
 }

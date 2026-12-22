@@ -1,5 +1,5 @@
 // Übersetzt den Strom aus ACP-Updates in eine Zeitleiste für die Chat-Ansicht.
-import type { AgentNode, AgentSupport, AvailableCommand, ChangeSet, ConfigOption, EditorContext, HandoffAnswerView, HandoffOpenResult, HandoffPreview, HostToChat, Mention, PermissionOption, PromptExtras, PromptUsage, ProviderId, QuotaWait, SavedPrompt, SessionUpdate, ToolCall, TurnReceipt, UsageGroup, WatchAlert } from "../../src/shared/protocol";
+import type { AgentNode, AgentSupport, AvailableCommand, ChangeSet, ConfigOption, EditorContext, HandoffAnswerView, HandoffNotebookStatus, HandoffOpenResult, HandoffPreview, HostToChat, Mention, PermissionOption, PromptExtras, PromptUsage, ProviderId, QuotaWait, SavedPrompt, SessionUpdate, ToolCall, TurnReceipt, UsageGroup, WatchAlert } from "../../src/shared/protocol";
 import { defaultConfigKey } from "../../src/shared/defaultConfig";
 import { unpackAgentPayload } from "../../src/shared/agentPayload";
 import { isCompactCommand } from "../../src/shared/cacheHealth";
@@ -58,6 +58,7 @@ export interface ChatState {
   lastTurnEndAt?: number;
   ecoSettings?: { compactHintTokens: number; ecoContext: boolean };
   defaultConfigs: Record<string, string>;
+  notebookState?: { status: HandoffNotebookStatus | null; error?: string };
   compactingTurn?: boolean;
   compacted?: boolean;
   compactCount?: number;
@@ -279,6 +280,8 @@ function hostReducer(state: ChatState, msg: HostToChat, now: number): ChatState 
         items: state.items.map((it) => it.kind === "handoffAnswer" && it.answer.answerId === msg.answerId
           ? { ...it, edits: { ...it.edits, [msg.path]: { state: msg.state, reason: msg.reason } } } : it),
       };
+    case "handoffNotebookState":
+      return { ...state, notebookState: { status: msg.status, error: msg.error } };
     case "handoffRequest": // Composer gibt seinen Text an die Übergabe
     case "openAgentMapOverlay": // Agenten-Karte als Overlay in Chat App
     case "openMarkdownOverlay": // Markdown-Lese-Overlay in Chat App

@@ -55,6 +55,8 @@ export interface BuildOptions {
   known?: ReadonlyMap<string, string>;
   /** Nachforderung (NEED): Hinweis im Paket. */
   needRound?: number;
+  /** Schlankmodus: statisches Projektwissen & Projektkarte weglassen (Notebook-Pack liegt extern vor). */
+  slim?: boolean;
 }
 
 export interface BuiltPackage {
@@ -68,6 +70,8 @@ export interface BuiltPackage {
   /** Hashes der gesendeten Teile – gelten erst als bekannt, wenn die Antwort übernommen wurde. */
   hashes: Map<string, string>;
   followUp: boolean;
+  /** true, wenn Projektwissen & Projektkarte im Schlankmodus weggelassen wurden. */
+  slim?: boolean;
 }
 
 export const estimateTokens = (s: string) => Math.ceil(s.length / 4);
@@ -182,12 +186,14 @@ export function buildPackage(question: string, sources: SourcePart[], o: BuildOp
   const unredacted = o.unredacted ?? new Set<string>();
   const known = o.known ?? new Map<string, string>();
   const followUp = known.size > 0;
+  const slimActive = !!(o.slim && !o.needRound);
   const budget = o.maxTokens;
 
   interface Work { src: SourcePart; text: string; findings: SecretFinding[]; truncated: boolean; excluded: boolean; known: boolean; dropped: boolean; hash: string }
   const work: Work[] = [];
   for (const src of sources) {
     if (!inLevel(src.kind, o.level)) continue;
+    if (slimActive && (src.kind === "knowledge" || src.kind === "map")) continue;
     const findings = scanSecrets(src.text, src.key);
     const text = redactSecrets(src.text, findings, unredacted);
     const isExcluded = src.kind !== "question" && excluded.has(src.key);
@@ -211,6 +217,9 @@ export function buildPackage(question: string, sources: SourcePart[], o: BuildOp
     if (o.needRound) {
       lines.push("");
       lines.push("The files you asked for with @@NEED are included below. Now answer the question above.");
+    } else if (slimActive) {
+      lines.push("");
+      lines.push("Slim handoff: static project knowledge and project map are omitted because the Levity Notebook Pack is attached to this Gemini Notebook. Always rely on the live files below for exact @@SEARCH / @@REPLACE blocks.");
     }
     lines.push("");
     lines.push(mode === "chat" ? "## Conversation & /handoff format" : "## Answer format (required)");
@@ -280,5 +289,6 @@ export function buildPackage(question: string, sources: SourcePart[], o: BuildOp
     overBudget: total > budget,
     hashes,
     followUp,
+    slim: slimActive,
   };
 }

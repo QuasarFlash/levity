@@ -5,11 +5,23 @@
 // außer Änderungen, die der Nutzer je Datei im Diff bestätigt (über WorkspaceEdit, rückgängig machbar).
 import * as vscode from "vscode";
 import fs from "node:fs";
+import path from "node:path";
 import { execFile, spawn } from "node:child_process";
-import type { ChatToHost, EditorContext, HandoffAnswerView, HandoffPreview, HostToChat } from "../shared/protocol";
+import type { ChatToHost, EditorContext, HandoffAnswerView, HandoffNotebookStatus, HandoffPreview, HostToChat } from "../shared/protocol";
 import type { DiffContentProvider } from "../editor/diff";
 import { HandoffSession, type HandoffDeps } from "../handoff/session";
 import { appLaunchCandidates, GEMINI_URL, openInSetting } from "../handoff/browser";
+import { GitIgnore } from "../handoff/ignore";
+import {
+  buildNotebookPack,
+  checkNotebookPack,
+  DEFAULT_NOTEBOOK_REL,
+  readNotebookState,
+  resolveNotebookOutputPath,
+  writeNotebookPackFile,
+  writeNotebookState,
+} from "../handoff/notebook";
+import { SUGGEST_AGENTS_QUESTION } from "../handoff/project";
 import { buildMacDrawerScript, buildWindowsDrawerScript } from "../handoff/windowDock";
 import { SymbolCache, type SymbolLike } from "../handoff/symbols";
 import type { Problem } from "../handoff/context";
@@ -54,10 +66,13 @@ export function reasonText(r: string): string {
     case "this file is ignored by .gitignore": return tr("this file is ignored by .gitignore");
     case "the project folder is not available": return tr("the project folder is not available");
     case "symbolic link that points outside the project folder": return tr("symbolic link that points outside the project folder");
+    case "the Notebook pack must be a .md or .txt file": return tr("the Notebook pack must be a .md or .txt file");
+    case "a different file already exists there": return tr("a different file already exists there");
     case "not a file": return tr("not a file");
     case "outside the project folder (via a symbolic link)": return tr("outside the project folder (via a symbolic link)");
     case "empty SEARCH only creates new files, but this file already exists": return tr("empty SEARCH only creates new files, but this file already exists");
     case "the file does not exist": return tr("the file does not exist");
+    case "the file's encoding could not be read safely": return tr("the file's encoding could not be read safely");
     case "SEARCH text not found in the file": return tr("SEARCH text not found in the file");
     case "missing @@SEARCH": return tr("missing @@SEARCH");
     case "missing @@REPLACE": return tr("missing @@REPLACE");
@@ -77,7 +92,7 @@ function readText(abs: string): string | undefined {
   try {
     const st = fs.statSync(abs);
     if (!st.isFile() || st.size > MAX_READ) return undefined;
-    return fs.readFileSync(abs, "utf8");
+    return fs.readFileSync(abs, "utf8").replace(/^\uFEFF/, "");
   } catch { return undefined; }
 }
 
@@ -198,9 +213,137 @@ export interface HandoffPanel {
   onAnswered?: () => void;
 }
 
+function primaryFileFolder(): vscode.WorkspaceFolder | undefined {
+  return vscode.workspace.workspaceFolders?.find((f) => f.uri.scheme === "file");
+}
+
+function configuredNotebookPath(): string {
+  return vscode.workspace.getConfiguration("levity").get<string>("gemini.notebookPath", "");
+}
+
+function isLevityGitignored(root: string): boolean {
+  try {
+    const raw = fs.readFileSync(path.join(root, ".gitignore"), "utf8");
+    const ig = new GitIgnore();
+    ig.add(raw);
+    return ig.ignores(DEFAULT_NOTEBOOK_REL);
+  } catch {
+    return false;
+  }
+}
+
+export function getNotebookPackStatus(): { status: HandoffNotebookStatus | null; error?: string } {
+  const root = primaryFileFolder()?.uri.fsPath;
+  if (!root) return { status: null, error: tr("Open a folder to export the Notebook pack") };
+  try {
+    const configured = configuredNotebookPath();
+    const state = readNotebookState(root);
+    const check = checkNotebookPack(root, state, configured);
+    if (!check.target.ok) return { status: null, error: reasonText(check.target.reason) };
+    const exists = fs.existsSync(check.target.abs);
+    return {
+      status: {
+        exists,
+        stale: check.stale,
+        reason: check.reason,
+        outputPath: check.target.external ? check.target.abs : (check.target.rel ?? check.target.abs),
+        external: check.target.external,
+        estimatedTokens: check.pack.estimatedTokens,
+        fileCount: check.pack.fileCount,
+        indexedFiles: check.pack.indexedFiles,
+        redactionCount: check.pack.redactions.length,
+        updatedAt: state?.updatedAt || undefined,
+      },
+    };
+  } catch (e) {
+    return { status: null, error: String((e as Error)?.message ?? e) };
+  }
+}
+
+/** Exportiert das Notebook-Pack (auch ohne offenen Chat-Tab über levity.exportNotebookPack nutzbar). */
+export async function exportNotebookPackCommand(interactive = true): Promise<{ status: HandoffNotebookStatus | null; error?: string }> {
+  const root = primaryFileFolder()?.uri.fsPath;
+  if (!root) {
+    const error = tr("Open a folder to export the Notebook pack");
+    if (interactive) void vscode.window.showWarningMessage(error);
+    return { status: null, error };
+  }
+  const configured = configuredNotebookPath();
+  try {
+    const target = resolveNotebookOutputPath(root, configured);
+    if (!target.ok) {
+      const error = reasonText(target.reason);
+      if (interactive) void vscode.window.showWarningMessage(tr("Notebook pack export failed: {0}", error));
+      return { status: null, error };
+    }
+    const pack = await vscode.window.withProgress(
+      { location: vscode.ProgressLocation.Window, title: tr("Preparing the Gemini package…") },
+      async () => buildNotebookPack(root, target.rel ? { excludeRel: target.rel } : {}),
+    );
+    const written = writeNotebookPackFile(root, pack, configured);
+    if (!written.ok) {
+      const error = reasonText(written.reason);
+      if (interactive) void vscode.window.showWarningMessage(tr("Notebook pack export failed: {0}", error));
+      return { status: null, error };
+    }
+    const updatedAt = new Date().toISOString();
+    writeNotebookState(root, {
+      version: pack.version,
+      hash: pack.hash,
+      outputPath: written.abs,
+      updatedAt,
+      fileCount: pack.fileCount,
+      estimatedTokens: pack.estimatedTokens,
+    });
+    const status: HandoffNotebookStatus = {
+      exists: true,
+      stale: false,
+      reason: "ok",
+      outputPath: written.external ? written.abs : (written.rel ?? written.abs),
+      external: written.external,
+      estimatedTokens: pack.estimatedTokens,
+      fileCount: pack.fileCount,
+      indexedFiles: pack.indexedFiles,
+      redactionCount: pack.redactions.length,
+      updatedAt,
+    };
+    const parts = [tr("Notebook pack exported ({0} files, ~{1} tokens).", String(pack.fileCount), String(pack.estimatedTokens))];
+    if (pack.redactions.length > 0) parts.push(tr("{0} possible secrets redacted.", String(pack.redactions.length)));
+    if (written.external) parts.push(tr("Saved outside the repository: {0}", written.abs));
+    else if (written.rel?.startsWith(".levity/") && !isLevityGitignored(root)) {
+      parts.push(tr("Tip: add .levity/ to .gitignore so this local file stays out of Git."));
+    }
+    const showBtn = tr("Show file");
+    const openBtn = tr("Open");
+    void vscode.window.showInformationMessage(parts.join(" "), showBtn, openBtn).then((pick) => {
+      if (pick === showBtn) void vscode.commands.executeCommand("revealFileInOS", vscode.Uri.file(written.abs));
+      else if (pick === openBtn) {
+        void vscode.workspace.openTextDocument(vscode.Uri.file(written.abs))
+          .then((doc) => vscode.window.showTextDocument(doc, { preview: true }));
+      }
+    });
+    return { status };
+  } catch (e) {
+    const error = String((e as Error)?.message ?? e);
+    if (interactive) void vscode.window.showWarningMessage(tr("Notebook pack export failed: {0}", error));
+    return { status: null, error };
+  }
+}
+
+export async function revealNotebookPack(): Promise<string | undefined> {
+  const root = primaryFileFolder()?.uri.fsPath;
+  if (!root) return tr("Open a folder to export the Notebook pack");
+  const target = resolveNotebookOutputPath(root, configuredNotebookPath());
+  if (!target.ok) return reasonText(target.reason);
+  if (!fs.existsSync(target.abs)) return tr("Notebook pack file does not exist yet");
+  await vscode.commands.executeCommand("revealFileInOS", vscode.Uri.file(target.abs));
+  return undefined;
+}
+
 export class GeminiHandoff {
   private readonly session: HandoffSession;
   private readonly previewTokens = new Map<string, number>();
+  private readonly decidedEdits = new Map<string, Set<string>>();
 
   constructor(
     private readonly panel: HandoffPanel,
@@ -211,7 +354,7 @@ export class GeminiHandoff {
     const cfg = () => vscode.workspace.getConfiguration("levity");
     const includeProblems = () => this.allowProblems;
     const deps: HandoffDeps = {
-      root: () => vscode.workspace.workspaceFolders?.find((f) => f.uri.scheme === "file")?.uri.fsPath,
+      root: () => primaryFileFolder()?.uri.fsPath,
       readText,
       problems: (abs) => (includeProblems() ? problems(abs) : []),
       gitDiff,
@@ -233,6 +376,34 @@ export class GeminiHandoff {
   }
 
   private allowProblems = true;
+  /** Im Editor eingefügt, aber nicht gespeichert (Text danach): beim nächsten Versuch nur noch speichern. */
+  private readonly unsaved = new Map<string, string>();
+
+  /**
+   * Planen gegen den Text, wie VS Code ihn liest (Kodierung, BOM): Die Datei wird dafür geöffnet.
+   * Von der Platte als UTF-8 gelesen gingen sonst Umlaute in Windows-1252-Dateien verloren.
+   */
+  private async planFresh(answerId: string, rel: string): Promise<ReturnType<HandoffSession["planFile"]>> {
+    const first = this.session.planFile(answerId, rel);
+    if (!first.plan || !first.abs || first.plan.isNew) return first;
+    const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(first.abs));
+    if (doc.getText().includes("\uFFFD")) return { reason: "the file's encoding could not be read safely" };
+    return this.session.planFile(answerId, rel);
+  }
+
+  private markDecided(answerId: string, rel: string): void {
+    let set = this.decidedEdits.get(answerId);
+    if (!set) {
+      while (this.decidedEdits.size >= 50) {
+        const oldest = this.decidedEdits.keys().next().value;
+        if (oldest === undefined) break;
+        this.decidedEdits.delete(oldest);
+      }
+      set = new Set<string>();
+      this.decidedEdits.set(answerId, set);
+    }
+    set.add(rel);
+  }
 
   private postPreview(p: HandoffPreview | undefined): void {
     if (!p) return;
@@ -254,13 +425,13 @@ export class GeminiHandoff {
       case "handoffPrepare": return this.prepare(m);
       case "handoffUpdate": {
         if (m.addFiles) {
-          const root = vscode.workspace.workspaceFolders?.[0]?.uri;
+          const root = primaryFileFolder()?.uri;
           const picked = await vscode.window.showOpenDialog({ canSelectMany: true, canSelectFolders: false, defaultUri: root, openLabel: tr("Add to the Gemini package") });
           const files = (picked ?? []).filter((u) => u.scheme === "file").map((u) => u.fsPath);
           if (files.length) this.postPreview(await this.session.update(m.id, { addLarge: files }));
           return;
         }
-        this.postPreview(await this.session.update(m.id, { level: m.level, mode: m.mode, toggle: m.toggle, unredact: m.unredact, newChat: m.newChat }));
+        this.postPreview(await this.session.update(m.id, { level: m.level, mode: m.mode, toggle: m.toggle, unredact: m.unredact, newChat: m.newChat, slim: m.slim }));
         return;
       }
       case "handoffCopy": {
@@ -302,8 +473,25 @@ export class GeminiHandoff {
         return;
       case "handoffApply":
         return this.apply(m.answerId, m.path);
+      case "handoffApplyAll":
+        return this.applyAll(m.answerId);
+      case "handoffNotebookStatus": {
+        const res = getNotebookPackStatus();
+        this.panel.post({ type: "handoffNotebookState", status: res.status, error: res.error });
+        return;
+      }
+      case "handoffNotebookExport": {
+        const res = await exportNotebookPackCommand(true);
+        this.panel.post({ type: "handoffNotebookState", status: res.status, error: res.error });
+        return;
+      }
+      case "handoffNotebookReveal": {
+        const error = await revealNotebookPack();
+        if (error) void vscode.window.showWarningMessage(error);
+        return;
+      }
       case "handoffToAgy": {
-        const text = this.session.toAgyText(m.answerId, { brief: m.brief, intro: tr("Gemini (Web) handoff:") });
+        const text = this.session.toAgyText(m.answerId, { brief: m.brief, intro: tr("Gemini (Web) handoff:"), updateAgents: m.updateAgents });
         if (text) this.panel.insertText(text);
         return;
       }
@@ -311,6 +499,13 @@ export class GeminiHandoff {
         if (typeof m.text === "string" && m.text.trim()) this.panel.insertText(m.text.trim() + "\n");
         return;
       }
+      case "handoffSuggestAgents":
+        return this.prepare({
+          type: "handoffPrepare",
+          question: SUGGEST_AGENTS_QUESTION,
+          mode: "edit",
+          level: "normal",
+        });
       case "handoffOpenExternal":
         await vscode.env.openExternal(vscode.Uri.parse(GEMINI_URL));
         return;
@@ -338,6 +533,7 @@ export class GeminiHandoff {
         mode: m.mode,
         level: m.level,
         newChat: m.newChat,
+        slim: m.slim ?? vscode.workspace.getConfiguration("levity").get<boolean>("gemini.slimHandoff", false),
       }),
     );
     this.postPreview(preview);
@@ -355,16 +551,20 @@ export class GeminiHandoff {
   /** Änderung zeigen (Diff mit Übernehmen/Ablehnen); erst nach Bestätigung über WorkspaceEdit anwenden. */
   private async apply(answerId: string, rel: string): Promise<void> {
     const fail = (reason: string) => this.panel.post({ type: "handoffEditState", answerId, path: rel, state: "failed", reason });
-    const first = this.session.planFile(answerId, rel);
+    const first = await this.planFresh(answerId, rel);
     if (!first.plan || !first.abs) { fail(reasonText(first.reason ?? "nothing to change")); return; }
     const key = `handoff:${this.panel.uid}:${answerId}:${rel}`;
     const shown = first.plan;
     await this.diff.proposeSides(key, first.abs, shown.before ?? "", shown.after, tr("{0} – Gemini's suggested change", rel), this.panel.viewColumn(), (accept) => {
       this.diff.closeProposal(key);
-      if (!accept) { this.panel.post({ type: "handoffEditState", answerId, path: rel, state: "rejected" }); return; }
+      if (!accept) {
+        this.markDecided(answerId, rel);
+        this.panel.post({ type: "handoffEditState", answerId, path: rel, state: "rejected" });
+        return;
+      }
       void (async () => {
         // Seit der Anzeige geändert? Dann nicht blind anwenden.
-        const now = this.session.planFile(answerId, rel);
+        const now = await this.planFresh(answerId, rel);
         if (!now.plan || now.plan.before !== shown.before || now.plan.after !== shown.after) { fail(tr("the file changed in the meantime – review the diff again")); return; }
         const uri = vscode.Uri.file(now.abs!);
         const edit = new vscode.WorkspaceEdit();
@@ -376,10 +576,86 @@ export class GeminiHandoff {
         }
         const ok = await vscode.workspace.applyEdit(edit);
         if (!ok) { fail(tr("the change could not be applied")); return; }
+        this.markDecided(answerId, rel);
         this.panel.post({ type: "handoffEditState", answerId, path: rel, state: "applied" });
         const targetCol = geminiTabOpen() ? this.panel.viewColumn() : vscode.ViewColumn.Beside;
         await vscode.window.showTextDocument(uri, { preview: true, preserveFocus: true, viewColumn: targetCol });
       })().catch((e) => fail(String((e as Error)?.message ?? e)));
     });
+  }
+
+  /** Alle noch offenen Änderungen frisch gegen den aktuellen Stand planen, einmal bestätigen, anwenden und speichern. */
+  private async applyAll(answerId: string): Promise<void> {
+    const decided = this.decidedEdits.get(answerId);
+    const rels = this.session.applicablePaths(answerId).filter((rel) => !decided?.has(rel));
+    if (!rels.length) {
+      void vscode.window.showInformationMessage(tr("No suggested changes are left to apply."));
+      return;
+    }
+    const confirm = tr("Apply & save all");
+    const detail = [
+      rels.map((rel) => `• ${rel}`).join("\n"),
+      tr("All listed files will be updated and saved directly on disk (undoable via Ctrl+Z or Git)."),
+    ].join("\n\n");
+    const picked = await vscode.window.showWarningMessage(
+      tr("Apply and save {0} suggested changes?", rels.length),
+      { modal: true, detail },
+      confirm,
+    );
+    if (picked !== confirm) return;
+
+    for (const rel of rels) {
+      const fail = (reason: string) => this.panel.post({ type: "handoffEditState", answerId, path: rel, state: "failed", reason });
+      try {
+        // Letztes Mal eingefügt, aber nicht gespeichert: nicht noch einmal einfügen
+        const key = `${answerId}\n${rel}`;
+        const waiting = this.unsaved.get(key);
+        const root = primaryFileFolder()?.uri.fsPath;
+        if (waiting !== undefined && root) {
+          const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(path.resolve(root, ...rel.split("/"))));
+          if (doc.getText() === waiting) {
+            if (doc.isDirty && !(await doc.save())) { fail(tr("the change could not be saved")); continue; }
+            this.unsaved.delete(key);
+            this.markDecided(answerId, rel);
+            this.panel.post({ type: "handoffEditState", answerId, path: rel, state: "applied" });
+            continue;
+          }
+          this.unsaved.delete(key);
+        }
+        const now = await this.planFresh(answerId, rel);
+        if (now.newlyRejected) {
+          fail(tr("the file changed in the meantime – review the diff again"));
+          continue;
+        }
+        if (!now.plan || !now.abs || now.plan.applied === 0) {
+          fail(reasonText(now.reason ?? "nothing to change"));
+          continue;
+        }
+        const uri = vscode.Uri.file(now.abs);
+        const edit = new vscode.WorkspaceEdit();
+        if (now.plan.isNew) {
+          edit.createFile(uri, { ignoreIfExists: false, contents: Buffer.from(now.plan.after, "utf8") });
+        } else {
+          const doc = await vscode.workspace.openTextDocument(uri);
+          edit.replace(uri, new vscode.Range(doc.positionAt(0), doc.positionAt(doc.getText().length)), now.plan.after);
+        }
+        const ok = await vscode.workspace.applyEdit(edit);
+        if (!ok) {
+          fail(tr("the change could not be applied"));
+          continue;
+        }
+        const doc = await vscode.workspace.openTextDocument(uri);
+        const saved = await doc.save();
+        if (!saved) {
+          this.unsaved.set(key, doc.getText());
+          fail(tr("the change could not be saved"));
+          continue;
+        }
+        this.markDecided(answerId, rel);
+        this.panel.post({ type: "handoffEditState", answerId, path: rel, state: "applied" });
+      } catch (e) {
+        fail(String((e as Error)?.message ?? e));
+      }
+    }
   }
 }

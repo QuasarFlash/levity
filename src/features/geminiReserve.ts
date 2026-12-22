@@ -144,6 +144,43 @@ export async function copySessionFilesWithRetry(
   throw lastErr;
 }
 
+// ---------- Mehrere VS-Code-Fenster ----------
+
+const WINDOWS_DIR = "levity-windows";
+const WINDOW_MAX_AGE_MS = 24 * 60 * 60_000;
+
+/** Merkt sich auf der Platte, welche Sitzungen dieses Fenster gerade in der Reserve offen hat (leer = Datei weg). */
+export function claimReserveSessions(reserveHome: string, ids: Iterable<string>, pid = process.pid): void {
+  const file = path.join(reserveHome, WINDOWS_DIR, `${pid}.json`);
+  const list = [...ids];
+  try {
+    if (!list.length) { fs.rmSync(file, { force: true }); return; }
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify(list), "utf8");
+  } catch { /* nur ein Schutz, kein Hindernis */ }
+}
+
+/** Sitzungen, die ein anderes laufendes VS-Code-Fenster in der Reserve offen hat: deren Dateien nicht anfassen. */
+export function sessionsInOtherWindows(reserveHome: string, ownPid = process.pid): Set<string> {
+  const out = new Set<string>();
+  const dir = path.join(reserveHome, WINDOWS_DIR);
+  let files: string[];
+  try { files = fs.readdirSync(dir); } catch { return out; }
+  for (const f of files) {
+    const pid = Number(/^(\d+)\.json$/.exec(f)?.[1]);
+    if (!pid || pid === ownPid) continue;
+    const full = path.join(dir, f);
+    try {
+      let alive = Date.now() - fs.statSync(full).mtimeMs < WINDOW_MAX_AGE_MS;
+      if (alive) { try { process.kill(pid, 0); } catch (e) { alive = (e as NodeJS.ErrnoException).code === "EPERM"; } }
+      if (!alive) { fs.rmSync(full, { force: true }); continue; }
+      const ids: unknown = JSON.parse(fs.readFileSync(full, "utf8"));
+      if (Array.isArray(ids)) for (const id of ids) if (typeof id === "string") out.add(id);
+    } catch { /* gerade geschrieben oder gelöscht */ }
+  }
+  return out;
+}
+
 export interface ReserveSyncResult {
   synced: string[];
   skipped: string[];
@@ -176,7 +213,13 @@ export function syncNewerReserveSessions(
       opts?.log?.(`[reserve] could not scan reserve conversations: ${errMsg(e)}`);
     }
   }
+  const elsewhere = sessionsInOtherWindows(reserveHome);
   for (const id of ids) {
+    if (elsewhere.has(id)) {
+      opts?.log?.(`[reserve] ${id} is open in another window – not synced now`);
+      result.skipped.push(id);
+      continue;
+    }
     if (!isReserveSessionNewer(id, reserveHome, realHome)) {
       result.skipped.push(id);
       continue;
@@ -358,6 +401,7 @@ export class GeminiReserve {
       this.open.clear();
       this.touched.clear();
       this.busy.clear();
+      this.claim();
       this.deps.onExit();
     });
     this.conn = conn;
@@ -402,6 +446,7 @@ export class GeminiReserve {
     res ??= await conn.request("session/load", params, 120_000);
     this.open.add(r.sessionId);
     this.touched.add(r.sessionId);
+    this.claim();
     let opts = res?.configOptions ?? [];
     this.learn(opts);
     // 1. Modus zuerst – Sicherheitsrelevant, muss bestätigt sein
@@ -428,6 +473,7 @@ export class GeminiReserve {
   async enter(r: EnterRequest): Promise<ConfigOption[]> {
     if (!isValidSessionId(r.sessionId)) throw new ReserveAbort("invalid session id", "open");
     if (r.mode && this.modes && !this.modes.includes(r.mode)) throw new ReserveAbort(`mode ${r.mode} is not available in the reserve`, "mode");
+    if (sessionsInOtherWindows(this.deps.reserveHome).has(r.sessionId)) throw new ReserveAbort("this chat is open in the reserve of another window", "busy");
     let conn = await this.connection();
     // Alte Kopie im laufenden Prozess gesperrt → Reserve neu starten (nur wenn dort gerade nichts läuft)
     if (this.touched.has(r.sessionId)) {
@@ -492,7 +538,9 @@ export class GeminiReserve {
   }
 
   /** Eine in der Reserve neu entstandene Sitzung (Verzweigung) als geöffnet führen. */
-  adopt(sessionId: string): void { this.open.add(sessionId); this.touched.add(sessionId); }
+  adopt(sessionId: string): void { this.open.add(sessionId); this.touched.add(sessionId); this.claim(); }
+
+  private claim(): void { claimReserveSessions(this.deps.reserveHome, this.touched); }
 
   /**
    * Chat-Tab in der Reserve geschlossen: dort schließen; kennt der Abo-Prozess die Sitzung nicht
@@ -518,7 +566,16 @@ export class GeminiReserve {
     this.open.clear();
     this.touched.clear();
     this.busy.clear();
+    this.claim();
     if (c) { c.dispose(); this.guard.check(); }
+  }
+
+  private async stopProcess(timeoutMs: number): Promise<void> {
+    const c = this.conn;
+    const exited = c?.disposeAndWait(timeoutMs);
+    this.stop();
+    await exited;
+    this.guard.check();
   }
 
   /** Reserve-Prozess geordnet schließen (session/close + Exit abwarten), damit SQLite flusht und Handles freigibt. */
@@ -529,20 +586,13 @@ export class GeminiReserve {
     if (ids.length && c.initialized) {
       await Promise.allSettled(ids.map((sessionId) => c.request("session/close", { sessionId }, 1_000)));
     }
-    const exited = c.running
-      ? new Promise<void>((r) => { c.once("exit", () => r()); setTimeout(r, timeoutMs); })
-      : Promise.resolve();
-    this.stop();
-    await exited;
+    await this.stopProcess(timeoutMs);
   }
 
   /** Reserve entfernen: Prozess beenden und das eigene HOME (Sitzungskopien) löschen. */
   async remove(): Promise<void> {
-    const c = this.conn;
     // Windows gibt die Dateien erst frei, wenn der Prozess wirklich beendet ist
-    const exited = c ? new Promise<void>((r) => { c.once("exit", () => r()); setTimeout(r, 3_000); }) : Promise.resolve();
-    this.stop();
-    await exited;
+    await this.stopProcess(3_000);
     this.key = undefined;
     this.modes = this.models = this.thoughtLevels = undefined;
     this.defaultModel = undefined;

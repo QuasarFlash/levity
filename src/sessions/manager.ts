@@ -23,6 +23,7 @@ import { PromptLibraryService } from "./promptsService";
 import { SetupAuthService } from "./setupAuthService";
 import { ReserveCoordinator, waitFor } from "./reserveCoordinator";
 import { ClaudeAcpService } from "../acp/claudeProvider";
+import { checkClaudeKey, CLAUDE_CONSOLE_KEYS_URL, CLAUDE_KEY_SECRET, isClaudeApiKey, isClaudeAuthError } from "../acp/claudeKey";
 import { buildClaudeContinueDraft, normalizeProvider, type ProviderId } from "../shared/provider";
 import { demoReplayData } from "../agents/demoReplay";
 import { WhatsNewPanel } from "../views/whatsNewPanel";
@@ -44,7 +45,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { TurnMeter } from "../features/turnMeter";
 import { QuotaQueue } from "../features/quotaQueue";
-import { QuotaFallback, type FallbackHint } from "../features/quotaFallback";
+import { QuotaFallback, ReserveStuckError, type FallbackHint } from "../features/quotaFallback";
 import { AnalyticsStore } from "../features/analyticsStore";
 import { estimateReserveUsd, localDateKey, sessionAnalyticsMeta, type AnalyticsEvent } from "../shared/analytics";
 import { computeTurnCache, DEFAULT_COMPACT_HINT_TOKENS, isCompactCommand } from "../shared/cacheHealth";
@@ -94,6 +95,13 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
   /** Gestartete Teams (je Vorlage der letzte Lauf) für die Live-Ansicht im Studio. */
   private teamRuns = new Map<string, { team: TeamPreset; sessionId: string; startedAt: string }>();
   private lastLive = "";
+  /** Sitzungen, die der jeweilige Claude-Prozess geladen hat (bei agy führt das der ReserveCoordinator). */
+  private readonly claudeLoaded = new WeakMap<AcpConnection, Set<string>>();
+  private readonly loads = new Map<string, { conn: AcpConnection; done: Promise<void> }>();
+  private readonly closing = new Map<string, Promise<void>>();
+  /** Befehlslisten, die vor der Zuordnung ihrer Sitzung eingetroffen sind. */
+  private readonly earlyCommands = new Map<string, any>();
+  private claudeTurns = 0;
   readonly onDidChange = this.changed.event;
   readonly onDidChangeAgents = this.agentsChanged.event;
   private usageInFlight?: Promise<void>;
@@ -115,11 +123,12 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
   private readonly remoteService: RemoteControlService;
   private readonly setupAuth: SetupAuthService;
   private readonly claudeService: ClaudeAcpService;
+  private claudeKeySet = false;
   readonly analytics: AnalyticsStore;
   private readonly analyticsChanged = new vscode.EventEmitter<void>();
   readonly onDidChangeAnalytics = this.analyticsChanged.event;
   openAnalyticsPage: () => void = () => {};
-  private dailyUsageCache?: { date: string; usedPct: number };
+  private dailyUsageCache?: { date: string; stamp: string; usedPct: number };
   private lastTurnMeta = new Map<string, { atMs: number; model?: string }>();
   private countedSubagentSessions = new Set<string>();
   private supportPromptShownThisRun = false;
@@ -137,7 +146,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
       output,
       connection: () => this.connection(),
       currentConn: () => this.conn,
-      resetMainConn: () => { this.conn?.dispose(); this.conn = undefined; },
+      resetMainConn: () => this.resetMain(),
       stopReserve: () => this.reserveCoord.stop(),
       cancelAllRunning: () => {
         for (const p of this.panels) {
@@ -230,7 +239,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
       setOption: async (target, configId, value) => {
         const panel = target as ChatPanel;
         if (!panel.sessionId) return undefined;
-        const conn = await this.reserveCoord.sessionConn(panel);
+        const conn = await this.panelConn(panel);
         const r = await conn.request<any>("session/set_config_option", { sessionId: panel.sessionId, configId, value }, 30_000);
         if (r?.configOptions) panel.onUpdate({ sessionUpdate: "config_option_update", configOptions: this.reserveCoord.forPanel(panel, r.configOptions) });
         return r?.configOptions;
@@ -282,6 +291,8 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
           executablePath: cfg.get<string>("claude.executablePath") || undefined,
         };
       },
+      apiKey: () => Promise.resolve(context.secrets.get(CLAUDE_KEY_SECRET)),
+      isBusy: () => this.claudeTurns > 0,
       clientVersion: () => this.version,
       onSessionUpdate: (params) => this.onNotification("session/update", params, "claude"),
       onClientRequest: (method, params) => this.onClientRequest(method, params),
@@ -303,6 +314,14 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
       },
       log: (line) => this.output.debug(line),
     });
+    const readClaudeKey = () => void Promise.resolve(context.secrets.get(CLAUDE_KEY_SECRET)).then((k) => {
+      this.claudeKeySet = !!k;
+      this.changed.fire();
+    }, (e) => this.output.warn(`claude key: ${errorText(e)}`));
+    readClaudeKey();
+    context.subscriptions.push(context.secrets.onDidChange((e) => { if (e.key === CLAUDE_KEY_SECRET) readClaudeKey(); }));
+    // Andere Fenster können inzwischen Kontingent verbraucht haben
+    context.subscriptions.push(vscode.window.onDidChangeWindowState((w) => { if (w.focused) this.pushDailyGuardAll(); }));
     context.subscriptions.push(vscode.window.onDidCloseTerminal((t) => this.setupAuth.onTerminalClosed(t)));
     this.onDidChange(() => this.syncContext());
     // Agenten- und Team-Dateien im Arbeitsbereich und global beobachten
@@ -396,7 +415,12 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
   }
 
   async installClaudeAcp(): Promise<void> {
+    if ([...this.panels].some((p) => p.provider === "claude" && p.busy)) {
+      void vscode.window.showInformationMessage(tr("Wait until Claude has finished, then update the adapter."));
+      return;
+    }
     const ok = await this.claudeService.installAdapter();
+    if (this.claudeService.status().available) await this.reattach(this.openPanels("claude"));
     if (ok) {
       void vscode.window.showInformationMessage(tr("Claude ACP adapter installed."));
       await this.refreshClaude();
@@ -404,6 +428,84 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
       const err = this.claudeService.status().error ?? tr("Installation failed.");
       void vscode.window.showErrorMessage(tr("Could not install Claude ACP adapter: {0}", err));
     }
+  }
+
+  /** Fehlertext für Claude-Chats; bei fehlender Anmeldung mit Weg zur Schlüssel-Eingabe. */
+  private claudeErrorText(e: unknown): string {
+    if (!isClaudeAuthError(e)) return errorText(e);
+    this.claudeService.noteAuthRequired();
+    const text = this.claudeKeySet
+      ? tr("Anthropic did not accept the saved API key. Enter a valid key to continue.")
+      : tr("Claude is not signed in. Enter your own Anthropic API key to use Claude in Levity.");
+    const enter = tr("Enter API key");
+    void vscode.window.showWarningMessage(text, enter).then((c) => { if (c === enter) void this.setupClaudeKey(); });
+    return text;
+  }
+
+  private claudeBusy(): boolean {
+    if (![...this.panels].some((p) => p.provider === "claude" && p.busy)) return false;
+    void vscode.window.showInformationMessage(tr("Wait until Claude has finished, then try again."));
+    return true;
+  }
+
+  /** Befehl „Anthropic-API-Schlüssel eingeben“: erklärt Kosten, prüft den Schlüssel einmal, speichert ihn im SecretStorage. */
+  async setupClaudeKey(): Promise<void> {
+    if (this.claudeBusy()) return;
+    const detail = [
+      tr("• Costs: Claude requests are billed to your own Anthropic Console account. Set a spending limit there."),
+      tr("• Priority: the key is used instead of an existing Claude Code sign-in."),
+      tr("• Security: commands that Claude runs (terminal, scripts) can read the key from their environment."),
+      tr("• Levity keeps the key in VS Code's secret storage and passes it only to the local Claude process."),
+    ].join("\n\n");
+    const open = tr("Open Anthropic Console");
+    const enter = tr("Enter API key");
+    const choice = await vscode.window.showInformationMessage(tr("Use Claude with your own Anthropic API key?"), { modal: true, detail }, enter, open);
+    if (!choice) return;
+    if (choice === open) await vscode.env.openExternal(vscode.Uri.parse(CLAUDE_CONSOLE_KEYS_URL));
+    const key = (await vscode.window.showInputBox({
+      title: tr("Anthropic API key"),
+      prompt: tr("Paste your API key from {0}", CLAUDE_CONSOLE_KEYS_URL),
+      password: true,
+      ignoreFocusOut: true,
+      validateInput: (v) => (isClaudeApiKey(v) ? undefined : tr("Enter an Anthropic API key (sk-ant-api…). Subscription tokens and admin keys are not accepted.")),
+    }))?.trim();
+    if (!key) return;
+    const check = await vscode.window.withProgress(
+      { location: vscode.ProgressLocation.Notification, title: tr("Checking the API key…") },
+      () => checkClaudeKey(key),
+    );
+    if (check.verdict === "rejected") {
+      void vscode.window.showErrorMessage(tr("Anthropic rejected this API key (HTTP {0}). Nothing was saved.", String(check.status)));
+      return;
+    }
+    if (this.claudeBusy()) return;
+    await this.context.secrets.store(CLAUDE_KEY_SECRET, key);
+    this.claudeKeySet = true;
+    this.output.info(`[claude] API key saved (${check.verdict})`);
+    if (check.verdict === "ok") void vscode.window.showInformationMessage(tr("API key saved. Claude is ready."));
+    else void vscode.window.showWarningMessage(tr("The API key could not be checked right now ({0}). It was saved anyway – Levity will see at the first use whether it works.", check.error ?? `HTTP ${check.status}`));
+    await this.restartClaude();
+  }
+
+  /** Befehl „Anthropic-API-Schlüssel entfernen“. */
+  async removeClaudeKey(): Promise<void> {
+    if (!this.claudeKeySet) { void vscode.window.showInformationMessage(tr("No Anthropic API key is saved.")); return; }
+    if (this.claudeBusy()) return;
+    const ok = tr("Remove");
+    if (await vscode.window.showWarningMessage(tr("Delete the Anthropic API key from VS Code?"), { modal: true }, ok) !== ok) return;
+    if (this.claudeBusy()) return;
+    await this.context.secrets.delete(CLAUDE_KEY_SECRET);
+    this.claudeKeySet = false;
+    this.output.info("[claude] API key removed");
+    await this.restartClaude();
+  }
+
+  /** Startet Claude mit den neuen Zugangsdaten und holt offene (auch zuvor gescheiterte) Chats zurück. */
+  private async restartClaude(): Promise<void> {
+    this.claudeService.credentialsChanged();
+    this.changed.fire();
+    await this.reattach(this.openPanels("claude"));
+    await this.refreshClaude();
   }
 
   async refreshClaude(): Promise<void> {
@@ -536,31 +638,143 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
     });
   }
 
-  /** 1-Klick-Neuverbindung nach agy-Prozessabbruch (inkl. Wiederanbinden offener Sitzungen). */
-  async reconnect(panel: ChatPanel): Promise<void> {
-    if (panel.provider === "claude") {
-      this.claudeService.reset();
-      try {
-        const conn = await this.claudeService.connection();
-        for (const p of this.panels) {
-          if (p.provider !== "claude" || !p.sessionId || p.isClosed) continue;
-          try {
-            const cwd = this.sessionCwd(p.sessionId, "claude");
-            const res = await conn.request<any>("session/load", { sessionId: p.sessionId, cwd, mcpServers: [] }, 60_000);
-            p.attachSession(p.sessionId, res?.configOptions ?? p.configOptions);
-            p.post({ type: "replayDone" });
-          } catch (err) {
-            this.output.warn(`reconnect claude session/load ${p.sessionId}: ${errorText(err)}`);
-          }
-          p.lastError = false;
-        }
-        panel.post({ type: "hint", message: tr("Reconnected to Claude.") });
-        this.changed.fire();
-      } catch (e) {
-        panel.post({ type: "error", message: errorText(e) });
-      }
+  // ---------------- Sitzung in den laufenden Prozess laden ----------------
+
+  private resetMain(): void {
+    this.conn?.dispose();
+    this.conn = undefined;
+    this.reserveCoord.clearMainOpened();
+  }
+
+  /** Offene Chats eines Anbieters (ohne die, die gerade in der Reserve laufen). */
+  private openPanels(provider: ProviderId): ChatPanel[] {
+    return [...this.panels].filter((p) => p.provider === provider && !p.isClosed && !this.reserveCoord.isInReserve(p));
+  }
+
+  private isLoaded(provider: ProviderId, sessionId: string, conn: AcpConnection): boolean {
+    return provider === "claude" ? !!this.claudeLoaded.get(conn)?.has(sessionId) : this.reserveCoord.hasMainOpened(sessionId);
+  }
+
+  private markLoaded(provider: ProviderId, sessionId: string, conn: AcpConnection): void {
+    if (provider !== "claude") { this.reserveCoord.recordMainOpened(sessionId); return; }
+    const set = this.claudeLoaded.get(conn) ?? new Set<string>();
+    set.add(sessionId);
+    this.claudeLoaded.set(conn, set);
+  }
+
+  /** Updates dieser Sitzung ab jetzt an diesen Chat geben. */
+  private register(sessionId: string, panel: ChatPanel): void {
+    this.bySession.set(sessionId, panel);
+    const early = this.earlyCommands.get(sessionId);
+    if (early) { this.earlyCommands.delete(sessionId); panel.onUpdate(early); }
+  }
+
+  /** Verbindung für diesen Chat; seine Sitzung ist dort geladen (auch nach einem Neustart des Prozesses). */
+  private async panelConn(panel: ChatPanel): Promise<AcpConnection> {
+    const conn = panel.provider === "claude" ? await this.claudeService.connection() : await this.reserveCoord.sessionConn(panel);
+    if (!this.reserveCoord.isInReserve(panel)) await this.ensureLoaded(panel, conn);
+    return conn;
+  }
+
+  /** Sitzung still in diesen Prozess laden, falls er sie noch nicht hat. force = in jedem Fall schließen und neu laden. */
+  private ensureLoaded(panel: ChatPanel, conn: AcpConnection, force = false): Promise<void> {
+    const id = panel.sessionId;
+    if (!id || (!force && this.isLoaded(panel.provider, id, conn))) return Promise.resolve();
+    const running = this.loads.get(id);
+    if (running?.conn === conn) return running.done;
+    const done: Promise<void> = this.reloadSession(panel, id, conn, force).finally(() => {
+      if (this.loads.get(id)?.done === done) this.loads.delete(id);
+    });
+    this.loads.set(id, { conn, done });
+    return done;
+  }
+
+  private async reloadSession(panel: ChatPanel, id: string, conn: AcpConnection, force: boolean): Promise<void> {
+    const before = panel.configOptions;
+    await this.closing.get(id);
+    if (force) await conn.request("session/close", { sessionId: id }, 10_000).catch(() => undefined);
+    // Der Verlauf steht schon im Chat: Wiedergabe nicht noch einmal zeigen
+    this.reserveCoord.muteSession(id, true);
+    try {
+      const res = await conn.request<any>("session/load", { sessionId: id, cwd: this.sessionCwd(id, panel.provider), mcpServers: [] }, 120_000);
+      this.markLoaded(panel.provider, id, conn);
+      const opts = await this.restoreOptions(conn, id, before, res?.configOptions ?? []);
+      if (opts.length) panel.onUpdate({ sessionUpdate: "config_option_update", configOptions: opts });
       return;
+    } catch (e) {
+      // Eine nie benutzte Sitzung ist nirgends gespeichert und lässt sich nicht laden → frische Sitzung
+      if (panel.hasHistory || panel.isClosed || !conn.running) throw e;
+      this.output.debug(`empty session ${id} is gone, starting a new one: ${errorText(e)}`);
+    } finally {
+      this.reserveCoord.muteSession(id, false);
     }
+    const res = await conn.request<any>("session/new", { cwd: this.workspaceCwd ?? process.cwd(), mcpServers: [] }, 60_000);
+    const next: string = res.sessionId;
+    this.markLoaded(panel.provider, next, conn);
+    if (panel.isClosed) { if (panel.provider === "claude") this.closeClaudeSession(next, conn); return; }
+    if (this.bySession.get(id) === panel) this.bySession.delete(id);
+    this.register(next, panel);
+    const opts = await this.restoreOptions(conn, next, before, res?.configOptions ?? []);
+    if (panel.isClosed) return;
+    panel.attachSession(next, opts.length ? opts : before);
+    if (panel.provider !== "claude") { this.stopWatcher(id); this.startWatcher(panel); }
+  }
+
+  /** Modell, Modus und Denkstufe des Chats nach dem Laden wiederherstellen. */
+  private async restoreOptions(conn: AcpConnection, sessionId: string, before: ConfigOption[], opts: ConfigOption[]): Promise<ConfigOption[]> {
+    for (const key of orderConfigKeysForDefaults(opts)) {
+      const opt = opts.find((o) => defaultConfigKey(o) === key);
+      const value = before.find((o) => defaultConfigKey(o) === key)?.currentValue;
+      if (!opt || !value || opt.currentValue === value || !opt.options.some((o) => o.value === value)) continue;
+      try {
+        const r = await conn.request<any>("session/set_config_option", { sessionId, configId: opt.id, value }, 30_000);
+        if (Array.isArray(r?.configOptions)) opts = r.configOptions;
+      } catch (e) { this.output.warn(`could not restore ${opt.id}=${value}: ${errorText(e)}`); }
+    }
+    return opts;
+  }
+
+  /** Claude startet je Sitzung einen eigenen Prozess: beim Schließen des Tabs beenden. */
+  private closeClaudeSession(sessionId: string, conn: AcpConnection | undefined = this.claudeService.currentConnection): void {
+    if (!conn?.running || !conn.initialized?.agentCapabilities?.sessionCapabilities?.close) return;
+    this.claudeLoaded.get(conn)?.delete(sessionId);
+    const done: Promise<void> = conn.request("session/close", { sessionId }, 10_000)
+      .then(() => undefined, (e) => { this.output.debug(`claude session/close: ${errorText(e)}`); })
+      .finally(() => { if (this.closing.get(sessionId) === done) this.closing.delete(sessionId); });
+    this.closing.set(sessionId, done);
+  }
+
+  /** Chats an den (neuen) Prozess anbinden, auch solche, deren Öffnen gescheitert war. Liefert die gescheiterten. */
+  private async reattach(panels: ChatPanel[], force = false): Promise<Set<ChatPanel>> {
+    const failed = new Set<ChatPanel>();
+    await new Promise((r) => setTimeout(r, 0)); // abgebrochene Anfragen des alten Prozesses zuerst abschließen lassen
+    for (const p of panels) {
+      if (p.isClosed) continue;
+      try {
+        if (!p.sessionId) {
+          if (p.pendingSessionId) await this.loadPanelSession(p, p.pendingSessionId);
+          else if (p.provider === "claude") await this.startClaudeSession(p);
+          else await this.startAgySession(p);
+          if (!p.sessionId) failed.add(p); // Fehler steht schon im Chat
+          continue;
+        }
+        const conn = p.provider === "claude" ? await this.claudeService.connection() : await this.connection();
+        await this.ensureLoaded(p, conn, force);
+        if (p.provider !== "claude" && !this.fallback.wish(p)) this.fallback.remember(p, p.configOptions);
+        p.lastError = false;
+        p.post({ type: "replayDone" });
+      } catch (e) {
+        failed.add(p);
+        this.output.warn(`reattach ${p.provider} ${p.sessionId}: ${errorText(e)}`);
+        if (!p.isClosed) p.post({ type: "error", message: p.provider === "claude" ? this.claudeErrorText(e) : errorText(e) });
+      }
+    }
+    return failed;
+  }
+
+  /** 1-Klick-Neuverbindung nach Prozessabbruch (inkl. Wiederanbinden offener Sitzungen). */
+  async reconnect(panel: ChatPanel): Promise<void> {
+    const claude = panel.provider === "claude";
     if (this.reserveCoord.isInReserve(panel)) {
       // Chat läuft in der Reserve: nur deren Prozess neu starten; die Sitzung wird vor der nächsten Nachricht neu geladen
       this.reserveCoord.stop();
@@ -569,30 +783,17 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
       this.changed.fire();
       return;
     }
-    this.conn?.dispose();
-    this.conn = undefined;
-    try {
-      const conn = await this.connection();
-      // Offene Sitzungen im frisch gestarteten agy-Prozess wieder laden, damit „Retry“ sofort funktioniert
-      for (const p of this.panels) {
-        if (!p.sessionId || p.isClosed || p.provider === "claude" || this.reserveCoord.isInReserve(p)) continue;
-        try {
-          const cwd = this.sessionCwd(p.sessionId);
-          const res = await conn.request<any>("session/load", { sessionId: p.sessionId, cwd, mcpServers: [] }, 60_000);
-          p.attachSession(p.sessionId, res?.configOptions ?? p.configOptions);
-          this.reserveCoord.recordMainOpened(p.sessionId);
-          if (!this.fallback.wish(p)) this.fallback.remember(p, p.configOptions);
-          p.post({ type: "replayDone" });
-        } catch (err) {
-          this.output.warn(`reconnect session/load ${p.sessionId}: ${errorText(err)}`);
-        }
-        p.lastError = false;
-      }
-      panel.post({ type: "hint", message: tr("Reconnected to agy.") });
-      this.changed.fire();
-    } catch (e) {
-      panel.post({ type: "error", message: errorText(e) });
+    const all = this.openPanels(panel.provider);
+    const current = claude ? this.claudeService.currentConnection : this.conn;
+    let failed: Set<ChatPanel>;
+    if (current?.running && all.some((p) => p !== panel && p.busy)) {
+      failed = await this.reattach([panel], true); // andere Chats antworten gerade: deren Prozess nicht beenden
+    } else {
+      if (claude) this.claudeService.reset(); else this.resetMain();
+      failed = await this.reattach(all);
     }
+    if (!failed.has(panel)) panel.post({ type: "hint", message: claude ? tr("Reconnected to Claude.") : tr("Reconnected to agy.") });
+    this.changed.fire();
   }
 
   /** Demo-Replay öffnen (funktioniert auch vor agy-Installation/Anmeldung). */
@@ -608,15 +809,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
     this.conn = undefined;
     this.reserveCoord.clearMainOpened();
     if (!main) return true;
-    const exited = main.running
-      ? new Promise<void>((r) => {
-        const done = () => { clearTimeout(t); main.off("exit", done); r(); };
-        const t = setTimeout(done, 1_500);
-        main.once("exit", done);
-      })
-      : Promise.resolve();
-    main.dispose();
-    await exited;
+    await main.disposeAndWait(1_500);
     return true;
   }
 
@@ -631,16 +824,8 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
     for (const p of candidates) {
       const id = p.sessionId;
       if (!id || p.isClosed || this.reserveCoord.isInReserve(p) || this.reserveCoord.hasMainOpened(id)) continue;
-      this.reserveCoord.muteSession(id, true);
-      try {
-        const res = await conn.request<any>("session/load", { sessionId: id, cwd: this.sessionCwd(id), mcpServers: [] }, 60_000);
-        this.reserveCoord.recordMainOpened(id);
-        if (res?.configOptions) p.onUpdate({ sessionUpdate: "config_option_update", configOptions: res.configOptions });
-      } catch (err) {
-        this.output.warn(`[reserve] reload main panel ${id}: ${errorText(err)}`);
-      } finally {
-        this.reserveCoord.muteSession(id, false);
-      }
+      try { await this.ensureLoaded(p, conn); }
+      catch (err) { this.output.warn(`[reserve] reload main panel ${id}: ${errorText(err)}`); }
     }
   }
 
@@ -651,11 +836,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
     const main = this.conn;
     this.conn = undefined;
     if (main) {
-      const exited = main.running
-        ? new Promise<void>((r) => { main.once("exit", () => r()); setTimeout(r, 1_500); })
-        : Promise.resolve();
-      main.dispose();
-      await exited;
+      await main.disposeAndWait(1_500);
     }
     await this.reserveCoord.syncAfterStop();
     this.dispose();
@@ -754,9 +935,14 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
     const panel = rawPanel && rawPanel.provider === source ? rawPanel : undefined;
     let update = params?.update;
     if (!update) return;
+    if (!panel && update.sessionUpdate === "available_commands_update") {
+      this.earlyCommands.set(params.sessionId, update);
+      if (this.earlyCommands.size > 20) this.earlyCommands.delete(this.earlyCommands.keys().next().value!);
+      return;
+    }
+    // Beim Umzug oder Neuladen kommt der Verlauf erneut – der steht schon im Chat, nicht doppelt zeigen
+    if (this.reserveCoord.isMuted(params.sessionId) && !["config_option_update", "current_mode_update", "available_commands_update", "usage_update"].includes(update.sessionUpdate)) return;
     if (source === "agy") {
-      // Beim Umzug lädt agy den Verlauf erneut – der steht schon im Chat, nicht doppelt zeigen
-      if (this.reserveCoord.isMuted(params.sessionId) && !["config_option_update", "current_mode_update", "available_commands_update", "usage_update"].includes(update.sessionUpdate)) return;
       if (panel) update = this.reserveCoord.observeUpdate(panel, update);
     }
     if (update.sessionUpdate === "session_info_update" && update.title) {
@@ -812,6 +998,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
         panel.post({ type: "agentSupport", support });
         this.agentMaps.get(id)?.post({ type: "agentSupport", support });
       },
+      (nodes) => this.watch(panel, id, nodes),
     );
     this.watchers.set(id, watcher);
   }
@@ -1077,42 +1264,53 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
 
   // ---------------- Sitzungen ----------------
 
+  private async startClaudeSession(panel: ChatPanel): Promise<void> {
+    try {
+      const conn = await this.claudeService.connection();
+      const res = await conn.request<any>("session/new", { cwd: this.workspaceCwd ?? process.cwd(), mcpServers: [] }, 60_000);
+      this.markLoaded("claude", res.sessionId, conn);
+      if (panel.isClosed) { this.closeClaudeSession(res.sessionId, conn); return; }
+      this.register(res.sessionId, panel); // vor den Voreinstellungen: Die Befehlsliste kommt sofort
+      const configOptions = await this.applyDefaults(conn, res.sessionId, res?.configOptions ?? [], "claude");
+      if (panel.isClosed) { this.closeClaudeSession(res.sessionId, conn); return; }
+      panel.attachSession(res.sessionId, configOptions);
+      panel.post({ type: "defaultConfigs", defaults: this.defaultConfigs("claude") });
+      const usage = this.claudeService.currentUsage;
+      if (usage) panel.post({ type: "quota", groups: usage });
+      this.changed.fire();
+    } catch (e) {
+      if (!panel.isClosed) panel.post({ type: "error", message: this.claudeErrorText(e) });
+    }
+  }
+
   async newSession(provider?: ProviderId): Promise<ChatPanel> {
     const resolved = provider ?? this.defaultProvider();
     if (resolved === "claude") {
       const panel = this.addPanel(tr("New Claude session"), false, "claude");
       panel.autoTitle = true;
-      try {
-        const conn = await this.claudeService.connection();
-        const res = await conn.request<any>("session/new", { cwd: this.workspaceCwd ?? process.cwd(), mcpServers: [] }, 60_000);
-        let configOptions: ConfigOption[] = res?.configOptions ?? [];
-        configOptions = await this.applyDefaults(conn, res.sessionId, configOptions, "claude");
-        if (panel.isClosed) return panel;
-        this.bySession.set(res.sessionId, panel);
-        panel.attachSession(res.sessionId, configOptions);
-        panel.post({ type: "defaultConfigs", defaults: this.defaultConfigs("claude") });
-        const usage = this.claudeService.currentUsage;
-        if (usage) panel.post({ type: "quota", groups: usage });
-        this.changed.fire();
-      } catch (e) {
-        if (!panel.isClosed) panel.post({ type: "error", message: errorText(e) });
-      }
+      await this.startClaudeSession(panel);
       return panel;
     }
     const panel = this.addPanel(tr("New session"), false, "agy");
     panel.autoTitle = true;
+    await this.startAgySession(panel);
+    return panel;
+  }
+
+  private async startAgySession(panel: ChatPanel): Promise<void> {
     try {
       const conn = await this.connection();
       const res = await conn.request<any>("session/new", { cwd: this.workspaceCwd ?? process.cwd(), mcpServers: [] }, 60_000);
       this.setupAuth.learnTier(res);
+      this.reserveCoord.recordMainOpened(res.sessionId);
+      if (panel.isClosed) return;
+      this.register(res.sessionId, panel);
       let configOptions: ConfigOption[] = res?.configOptions ?? [];
       configOptions = await this.applyDefaults(conn, res.sessionId, configOptions, "agy");
       const wished = configOptions;
       const auto = await this.avoidEmptyModel(conn, res.sessionId, configOptions);
       if (auto) configOptions = auto.configOptions;
-      if (panel.isClosed) return panel;
-      this.bySession.set(res.sessionId, panel);
-      this.reserveCoord.recordMainOpened(res.sessionId);
+      if (panel.isClosed) return;
       panel.attachSession(res.sessionId, configOptions);
       panel.post({ type: "defaultConfigs", defaults: this.defaultConfigs("agy") });
       // Automatisch gewechselt: das ursprüngliche Modell bleibt der Wunsch (Rückkehr, sobald Kontingent da ist)
@@ -1125,7 +1323,6 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
       this.setupAuth.noteAuthError(e);
       if (!panel.isClosed) panel.post({ type: "error", message: errorText(e) });
     }
-    return panel;
   }
 
   /** Neues Gespräch: Ist das Kontingent des Modells leer, auf ein Modell mit freiem Kontingent wechseln. */
@@ -1168,20 +1365,29 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
 
   async openSession(sessionId: string, title: string, provider?: ProviderId): Promise<void> {
     const existing = this.bySession.get(sessionId);
-    if (existing) { existing.reveal(); return; }
+    if (existing && !existing.isClosed) { existing.reveal(); return; }
     const resolved: ProviderId = provider
       ?? (this.claudeService.sessions.some((s) => s.sessionId === sessionId) ? "claude" : "agy");
-    const panel = this.addPanel(title || tr("Session"), true, resolved);
-    this.bySession.set(sessionId, panel);
-    if (resolved === "claude") {
+    await this.loadPanelSession(this.addPanel(title || tr("Session"), true, resolved), sessionId);
+  }
+
+  /** Gespeicherte Sitzung mit Verlauf in diesen Chat laden. */
+  private async loadPanelSession(panel: ChatPanel, sessionId: string): Promise<void> {
+    panel.pendingSessionId = sessionId; // bleibt bei einem Fehler stehen: „Neu verbinden“ versucht es noch einmal
+    this.register(sessionId, panel);
+    if (panel.provider === "claude") {
       try {
         const conn = await this.claudeService.connection();
+        await this.closing.get(sessionId);
         const cwd = this.sessionCwd(sessionId, "claude");
         const res = await conn.request<any>("session/load", { sessionId, cwd, mcpServers: [] }, 120_000);
         if (panel.isClosed) {
-          if (this.bySession.get(sessionId) === panel) this.bySession.delete(sessionId);
+          // Inzwischen erneut geöffnet? Dann gehört die Sitzung dem neuen Tab
+          if (!this.bySession.has(sessionId)) this.closeClaudeSession(sessionId, conn);
           return;
         }
+        this.markLoaded("claude", sessionId, conn);
+        panel.pendingSessionId = undefined;
         panel.attachSession(sessionId, res?.configOptions ?? []);
         panel.post({ type: "defaultConfigs", defaults: this.defaultConfigs("claude") });
         const usage = this.claudeService.currentUsage;
@@ -1190,7 +1396,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
         this.changed.fire();
       } catch (e) {
         if (this.bySession.get(sessionId) === panel) this.bySession.delete(sessionId);
-        if (!panel.isClosed) panel.post({ type: "error", message: errorText(e) });
+        if (!panel.isClosed) panel.post({ type: "error", message: this.claudeErrorText(e) });
       }
       return;
     }
@@ -1205,6 +1411,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
         if (this.bySession.get(sessionId) === panel) this.bySession.delete(sessionId);
         return;
       }
+      panel.pendingSessionId = undefined;
       panel.attachSession(sessionId, res?.configOptions ?? []);
       panel.post({ type: "defaultConfigs", defaults: this.defaultConfigs("agy") });
       this.reserveCoord.recordMainOpened(sessionId);
@@ -1232,9 +1439,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
       return;
     }
     try {
-      const conn = panel.provider === "claude"
-        ? await this.claudeService.connection()
-        : await this.reserveCoord.sessionConn(panel);
+      const conn = await this.panelConn(panel);
       if (!conn.initialized?.agentCapabilities?.sessionCapabilities?.fork) {
         void vscode.window.showWarningMessage(tr("This backend cannot branch sessions."));
         return;
@@ -1293,7 +1498,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
     const turn = panel.turnSeq;
     const isClaude = panel.provider === "claude";
     if (!isClaude) this.meter.start(panel, panel.sessionId);
-    const sessionId = panel.sessionId;
+    let sessionId = panel.sessionId;
     const started = Date.now();
     panel.busy = true;
     panel.lastError = false;
@@ -1317,7 +1522,8 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
     try {
       const blocks = promptBlocks(text, mentions, extras, this.editorCtx.current);
       if (isClaude) {
-        const c = await this.claudeService.connection();
+        const c = await this.panelConn(panel);
+        sessionId = panel.sessionId ?? sessionId;
         if (panel.cancelRequested || panel.isClosed || panel.turnSeq !== turn) {
           turnStopReason = "cancelled";
           if (!panel.isClosed && panel.turnSeq === turn) {
@@ -1328,7 +1534,10 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
         }
         panel.activity.reset();
         turnExecuted = true;
-        const res = await c.request<any>("session/prompt", { sessionId, prompt: blocks });
+        this.claudeTurns++;
+        const res = await c.request<any>("session/prompt", { sessionId, prompt: blocks }).finally(() => { this.claudeTurns--; });
+        panel.hasHistory = true;
+        this.claudeService.noteAuthOk();
         if (panel.turnSeq !== turn) return false;
         turnUsage = res?.usage;
         turnStopReason = res?.stopReason;
@@ -1344,12 +1553,14 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
         }
       } else {
         await this.connection(); // Abo-Prozess bereit (auch Reserve-Chats brauchen ihn für den Rückweg)
+        await this.panelConn(panel); // nach einem Neustart von agy: Sitzung erst wieder laden
+        sessionId = panel.sessionId ?? sessionId;
         // Leeres Kontingent: ohne Rückfrage auf einen anderen Topf ausweichen (src/features/quotaFallback.ts)
         const attempt = await this.fallback.run(panel, async (continuation) => {
           panel.activity.reset();
           const inReserve = this.reserveCoord.isInReserve(panel);
           try {
-            const c = await this.reserveCoord.sessionConn(panel);
+            const c = await this.panelConn(panel);
             let prompt: unknown[] = continuation ? [{ type: "text", text: CONTINUE_PROMPT }] : blocks;
             const handover = inReserve ? undefined : this.reserveCoord.peekHandover(panel);
             if (handover) prompt = [{ type: "text", text: handover }, ...prompt];
@@ -1359,6 +1570,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
             }
             turnExecuted = true;
             const result = await c.request<any>("session/prompt", { sessionId, prompt });
+            panel.hasHistory = true;
             if (handover) { this.reserveCoord.consumeHandover(panel); void this.reserveCoord.forgetHandover(sessionId); }
             if (inReserve) this.reserveCoord.countTurn(result?.usage, modelOptOf(panel.configOptions)?.currentValue);
             return { result, errorText: result?.stopReason === "cancelled" ? undefined : panel.activity.errorText, started: panel.activity.started };
@@ -1396,8 +1608,12 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
       if (panel.turnSeq !== turn) return false;
       if (!fromReserve && !isClaude) this.setupAuth.noteAuthError(e);
       turnStopReason = "error";
+      if (turnExecuted && panel.activity.started) panel.hasHistory = true;
       panel.lastError = true;
-      panel.post({ type: "error", message: this.reserveCoord.redact(errorText(e)) });
+      panel.post({ type: "error", message: this.reserveCoord.redact(isClaude ? this.claudeErrorText(e)
+        : e instanceof ReserveStuckError
+          ? tr("The Gemini reserve is paused or switched off, but subagents of this chat are still running there. Wait until they have finished, then send the message again.")
+          : errorText(e)) });
       showChanges();
       panel.post({ type: "turnEnd", stopReason: "error" });
     } finally {
@@ -1426,7 +1642,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
         }
         const recordTurn = (receipt: TurnReceipt | undefined) => {
           if (!turnExecuted) return;
-          const total = turnUsage?.totalTokens ?? ((input + output) || receipt?.totalTokens || 0);
+          const total = turnUsage?.totalTokens ?? ((input + output + cacheRead) || receipt?.totalTokens || 0);
           const quotaDeltas = (receipt?.buckets ?? []).map((b) => ({ group: b.group, window: b.window, used: b.used }));
           const agents = (receipt?.agents ?? []).filter((a) => a.id !== "_others").map((a) => ({ role: a.role, main: a.main, model: a.model, tokens: a.tokens }));
           const estimatedUsd = fromReserve ? estimateReserveUsd(turnModel, { input, output, cacheRead, thought }) : undefined;
@@ -1537,7 +1753,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
     if (!panel.sessionId) return;
     try {
       if (panel.provider === "claude") {
-        const conn = await this.claudeService.connection();
+        const conn = await this.panelConn(panel);
         const r = await conn.request<any>("session/set_config_option", { sessionId: panel.sessionId, configId, value }, 30_000);
         if (r?.configOptions) panel.onUpdate({ sessionUpdate: "config_option_update", configOptions: r.configOptions });
         return;
@@ -1551,10 +1767,11 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
         this.pushFallback(panel);
         return;
       }
-      const conn = await this.reserveCoord.sessionConn(panel);
+      const conn = await this.panelConn(panel);
       const r = await conn.request<any>("session/set_config_option", { sessionId: panel.sessionId, configId, value }, 30_000);
       if (r?.configOptions) panel.onUpdate({ sessionUpdate: "config_option_update", configOptions: this.reserveCoord.forPanel(panel, r.configOptions) });
-      this.fallback.userChose(panel, configId, value, panel.configOptions);
+      // Ein Modell, das nur die Reserve hat, ist kein Wunsch fürs Abo: Der Rückweg würde sonst immer scheitern
+      if (!isModel || this.reserveCoord.planHasModel(panel, value)) this.fallback.userChose(panel, configId, value, panel.configOptions);
       this.pushFallback(panel);
     } catch (e) {
       panel.post({ type: "error", message: this.reserveCoord.redact(errorText(e)) });
@@ -1606,7 +1823,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
         if (panel.provider === "claude") this.claudeService.currentConnection?.notify("session/cancel", { sessionId: panel.sessionId });
         else if (!inReserve) this.conn?.notify("session/cancel", { sessionId: panel.sessionId });
       }
-      if (this.bySession.get(panel.sessionId) === panel) this.bySession.delete(panel.sessionId);
+      if (panel.provider === "claude") this.closeClaudeSession(panel.sessionId);
       const map = this.agentMaps.get(panel.sessionId);
       if (map) {
         this.agentMaps.delete(panel.sessionId);
@@ -1614,6 +1831,8 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
       }
       this.stopWatcher(panel.sessionId);
     }
+    // Auch Sitzungen, die noch beim Laden waren (sessionId ist dann noch leer)
+    for (const [id, p] of [...this.bySession]) if (p === panel) this.bySession.delete(id);
     this.changed.fire();
   }
 
@@ -1625,7 +1844,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
     return this.usageError ? undefined : this.usage;
   }
 
-  queueForQuota(panel: ChatPanel, text: string, mentions?: Mention[]): void { this.quotaQueue.queue(panel, text, mentions); }
+  queueForQuota(panel: ChatPanel, text: string, mentions?: Mention[], extras?: PromptExtras): void { this.quotaQueue.queue(panel, text, mentions, extras); }
   cancelQuotaWait(panel: ChatPanel): void { this.quotaQueue.cancel(panel); }
 
   /** Nach einer Antwort: geänderte Zeilen im Editor markieren. */
@@ -1649,9 +1868,11 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
 
   private todayWeeklyQuotaPct(): number {
     const today = localDateKey();
-    if (!this.dailyUsageCache || this.dailyUsageCache.date !== today) {
+    const stamp = this.analytics.stamp(); // zählt auch Antworten aus anderen VS-Code-Fenstern
+    if (!this.dailyUsageCache || this.dailyUsageCache.date !== today || this.dailyUsageCache.stamp !== stamp) {
       this.dailyUsageCache = {
         date: today,
+        stamp,
         usedPct: dailyWeeklyQuotaUsedPct(this.analytics.readAll()),
       };
     }
@@ -1763,29 +1984,14 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
   }
 
   notifyAnalyticsCleared(): void {
-    this.dailyUsageCache = { date: localDateKey(), usedPct: 0 };
+    this.dailyUsageCache = undefined;
     this.analyticsChanged.fire();
     this.pushDailyGuardAll();
   }
 
   private recordAnalytics(event: AnalyticsEvent): void {
     if (this.analytics.append(event) === false) return;
-    if (event.type === "turn") {
-      const today = localDateKey();
-      const eventTs = Date.parse(event.at);
-      if (this.dailyUsageCache && this.dailyUsageCache.date === today && Number.isFinite(eventTs) && localDateKey(eventTs) === today) {
-        let maxWeekly = 0;
-        for (const d of event.quotaDeltas) {
-          if (d.window === "weekly" && typeof d.used === "number" && Number.isFinite(d.used) && d.used > 0) {
-            maxWeekly = Math.max(maxWeekly, d.used * 100);
-          }
-        }
-        this.dailyUsageCache.usedPct = Math.round((this.dailyUsageCache.usedPct + maxWeekly) * 100) / 100;
-      } else {
-        this.dailyUsageCache = undefined;
-      }
-      this.pushDailyGuardAll();
-    }
+    if (event.type === "turn") this.pushDailyGuardAll();
     this.analyticsChanged.fire();
   }
 
@@ -1988,7 +2194,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
       runTeam: (team, task) => this.runTeam(team, task),
       lives: () => this.teamLives(),
       openChat: (sessionId, title) => this.openSession(sessionId, title),
-      openAgentMap: (sessionId) => { const p = this.bySession.get(sessionId); if (p) this.openAgentMap(p); },
+      openAgentMap: (sessionId) => { const p = this.bySession.get(sessionId); if (p) { p.reveal(); this.openAgentMap(p); } },
       dismissLive: (teamId) => { this.teamRuns.delete(teamId); this.pushTeamLive(); },
     }, focus);
   }
@@ -2179,7 +2385,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
       studio: this.studioSummary(),
       fallback: { mode: this.fallbackMode(), preferred: vscode.workspace.getConfiguration("levity").get<string>("fallbackModel") || undefined },
       defaultProvider: this.defaultProvider(),
-      claude: this.claudeService.status(),
+      claude: { ...this.claudeService.status(), apiKeySet: this.claudeKeySet || undefined },
     };
   }
 

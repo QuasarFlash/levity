@@ -194,9 +194,10 @@ export function PlanBlock({ entries }: { entries: { content: string; status: str
 
 export function PermissionCard(props: {
   requestId: number; toolCall: ToolCall; options: { optionId: string; name: string; kind: string }[];
-  resolved: boolean; choice?: string; onChoose: (requestId: number, optionId: string | null) => void;
+  resolved: boolean; choice?: string; agentName?: string; onChoose: (requestId: number, optionId: string | null) => void;
 }) {
   const { label, detail, full } = toolSummary(props.toolCall);
+  const agent = props.agentName ?? "agy";
   const kind = props.toolCall.kind;
   const verb = kind === "execute" ? t("wants to run") : kind === "edit" ? t("wants to edit") : t("needs permission");
   const ds = diffs(props.toolCall);
@@ -216,13 +217,14 @@ export function PermissionCard(props: {
   }
 
   return (
-    <div className="perm" role="alertdialog" aria-label={`agy ${verb}`}>
-      <div className="perm-title"><Icon name="warn" size={13} /> agy {verb}</div>
+    <div className="perm" role="alertdialog" aria-label={`${agent} ${verb}`}>
+      <div className="perm-title"><Icon name="warn" size={13} /> {agent} {verb}</div>
       <div className="perm-detail lv-mono" title={full}>{kind === "execute" ? detail : `${label}: ${detail}`}</div>
       {ds.map((d, i) => <DiffPreview key={i} {...d} applied={false} />)}
       <div className="perm-actions">
+        {/* Kein autoFocus: Wer gerade tippt, würde mit Leertaste oder Enter ungewollt zustimmen */}
         {allow.map((o, i) => (
-          <button key={o.optionId} className={`lv-btn ${i === 0 ? "primary" : "secondary"}`} autoFocus={i === 0}
+          <button key={o.optionId} className={`lv-btn ${i === 0 ? "primary" : "secondary"}`}
             onClick={() => props.onChoose(props.requestId, o.optionId)}>
             <Icon name="check" size={12} /> {o.name || t("Allow")}
           </button>

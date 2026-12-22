@@ -24,8 +24,9 @@ export function groupForModel(modelName: string | undefined, groups: UsageGroup[
   return groups.find((g) => groupModels(g).includes(base));
 }
 
-export function isExhausted(g: UsageGroup | undefined): boolean {
-  return !!g && g.buckets.some((b) => !b.disabled && Number.isFinite(b.remainingFraction) && b.remainingFraction <= 0);
+export function isExhausted(g: UsageGroup | undefined, now = Date.now()): boolean {
+  return !!g && g.buckets.some((b) => !b.disabled && Number.isFinite(b.remainingFraction) && b.remainingFraction <= 0
+    && !(b.resetTime && Date.parse(b.resetTime) <= now)); // Rücksetzzeit vorbei: Die Daten sind veraltet
 }
 
 /**

@@ -46,7 +46,8 @@ export function setupCommand(kind: SetupJobKind, agyPath: string | undefined, pl
         "[Console]::OutputEncoding=[Text.Encoding]::UTF8; $ProgressPreference='SilentlyContinue'; irm https://antigravity.google/cli/install.ps1 | iex"],
     };
   }
-  return { file: "/bin/sh", args: ["-c", "curl -fsSL https://antigravity.google/cli/install.sh | bash"] };
+  // pipefail: sonst gilt ein gescheiterter Download als Erfolg (bash mit leerer Eingabe endet mit 0)
+  return { file: "/bin/bash", args: ["-c", "set -o pipefail; curl -fsSL https://antigravity.google/cli/install.sh | bash"] };
 }
 
 export class SetupJob {
@@ -67,11 +68,12 @@ export class SetupJob {
     return new Promise((resolve, reject) => {
       const child = spawn(file, args, {
         windowsHide: true,
+        detached: process.platform !== "win32", // eigene Prozessgruppe, damit Abbrechen auch curl und bash beendet
         stdio: ["ignore", "pipe", "pipe"],
         env: { ...process.env, AGY_CLI_DISABLE_AUTO_UPDATE: "true", NO_COLOR: "1", TERM: "dumb", CI: "1" },
       });
       this.child = child;
-      const timer = setTimeout(() => { child.kill(); reject(new Error("Timed out")); }, timeoutMs);
+      const timer = setTimeout(() => { this.kill(); reject(new Error("Timed out")); }, timeoutMs);
       const onData = (d: Buffer) => this.push(d.toString("utf8"));
       child.stdout?.on("data", onData);
       child.stderr?.on("data", onData);
@@ -88,7 +90,16 @@ export class SetupJob {
 
   cancel(): void {
     this.cancelled = true;
-    try { this.child?.kill(); } catch { /* ignore */ }
+    this.kill();
+  }
+
+  private kill(): void {
+    const child = this.child;
+    if (!child) return;
+    try {
+      if (process.platform !== "win32" && child.pid) process.kill(-child.pid, "SIGTERM");
+      else child.kill();
+    } catch { /* schon beendet */ }
   }
 
   private push(chunk: string): void {

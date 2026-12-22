@@ -5,7 +5,7 @@ import { buildPrSummaryFromChat, extractChatWorkflowDraft, type PrCommandInfo } 
 import { playChime } from "../shared/sound";
 import { buildSlashItems, resolveArg } from "./slash";
 import { currentGoal, goalText, stripGoalMarkers, type GoalInfo } from "../../src/shared/goal";
-import type { ChatToHost, HostToChat, MarkdownOverlayDoc, Mention } from "../../src/shared/protocol";
+import type { ChatToHost, HostToChat, MarkdownOverlayDoc, Mention, PromptExtras } from "../../src/shared/protocol";
 import { onHostMessage, post } from "../shared/vscode";
 import { formatReset, setLocale, t } from "../shared/i18n";
 import { Icon } from "../shared/Icon";
@@ -33,7 +33,7 @@ const send = (m: ChatToHost) => post(m);
 
 export function App() {
   const [state, dispatch] = useReducer(reducer, initialState);
-  const [insert, setInsert] = useState<{ text: string; mentions?: Mention[]; n: number; replace?: boolean } | null>(null);
+  const [insert, setInsert] = useState<{ text: string; mentions?: Mention[]; extras?: PromptExtras; n: number; replace?: boolean } | null>(null);
   const [quotaHold, setQuotaHold] = useState<{ prompt: QueuedPrompt; check: QuotaCheck } | null>(null);
   const [dailyHold, setDailyHold] = useState<QueuedPrompt | null>(null);
   const [dailyOverrideDate, setDailyOverrideDate] = useState<string | null>(null);
@@ -93,7 +93,7 @@ export function App() {
       if (msg.type === "init") { setLocale(msg.init.locale); setWorkspaceRoot(msg.init.workspace); }
       if (msg.type === "insertText") setInsert((cur) => ({ text: msg.text, mentions: msg.mentions, n: (cur?.n ?? 0) + 1 }));
       if (msg.type === "requestExport") exportChat();
-      if (msg.type === "sendPrompt") setHostSend((cur) => ({ p: { text: msg.text, mentions: msg.mentions }, n: (cur?.n ?? 0) + 1 }));
+      if (msg.type === "sendPrompt") setHostSend((cur) => ({ p: { text: msg.text, mentions: msg.mentions, extras: msg.extras }, n: (cur?.n ?? 0) + 1 }));
       if (msg.type === "sound") playChime(msg.kind);
       if (msg.type === "openAgentMapOverlay") setMapOpen(true);
       if (msg.type === "openMarkdownOverlay") {
@@ -176,6 +176,7 @@ export function App() {
     el?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
+  const agentName = state.provider === "claude" ? "Claude" : "agy";
   const modelOption = state.configOptions.find((o) => o.id === "model" || o.category === "model");
 
   function dispatchPrompt(p: QueuedPrompt, switchModel?: { configId: string; value: string }) {
@@ -211,7 +212,7 @@ export function App() {
     setDailyHold(null);
     if (!hold) return;
     if (mode === "cancel") {
-      setInsert((cur) => ({ text: hold.text, mentions: hold.mentions, n: (cur?.n ?? 0) + 1 }));
+      setInsert((cur) => ({ text: hold.text, mentions: hold.mentions, extras: hold.extras, n: (cur?.n ?? 0) + 1 }));
       return;
     }
     if (mode === "toGemini") {
@@ -227,7 +228,7 @@ export function App() {
 
   /** Nachricht zurückstellen und abschicken, sobald das Kontingent wieder frei ist. */
   function queueForQuota(p: QueuedPrompt) {
-    send({ type: "queueForQuota", text: p.text, mentions: p.mentions });
+    send({ type: "queueForQuota", text: p.text, mentions: p.mentions, extras: p.extras });
   }
   const lastUserText = () => [...state.items].reverse().find(
     (it): it is Extract<typeof it, { kind: "user" }> => it.kind === "user" && !parseRestartPrompt(it.text),
@@ -238,7 +239,7 @@ export function App() {
     setQuotaHold(null);
     if (!hold) return;
     if (mode === "wait") { queueForQuota(hold.prompt); return; }
-    if (mode === "cancel") { setInsert((cur) => ({ text: hold.prompt.text, mentions: hold.prompt.mentions, n: (cur?.n ?? 0) + 1 })); return; }
+    if (mode === "cancel") { setInsert((cur) => ({ text: hold.prompt.text, mentions: hold.prompt.mentions, extras: hold.prompt.extras, n: (cur?.n ?? 0) + 1 })); return; }
     const alt = hold.check.alternative;
     dispatchPrompt(hold.prompt, mode === "switch" && alt && modelOption ? { configId: modelOption.id, value: alt.value } : undefined);
   }
@@ -253,7 +254,7 @@ export function App() {
     send({
       type: "exportMarkdown",
       markdown: chatMarkdown(titleRef.current || "Levity", itemsRef.current, {
-        you: t("You"), agent: "agy", plan: t("Task plan"), changes: t("Changed files"), error: t("Error"), tokens: t("Tokens"), exportedAt: t("Exported"), gemini: t("Gemini (external)"),
+        you: t("You"), agent: agentName, plan: t("Task plan"), changes: t("Changed files"), error: t("Error"), tokens: t("Tokens"), exportedAt: t("Exported"), gemini: t("Gemini (external)"),
       }),
     });
   }
@@ -286,7 +287,7 @@ export function App() {
       }
       case "mcp": send({ type: "runCommand", command: "levity.manageMcp" }); return true;
       case "plugins": send({ type: "runCommand", command: "levity.openCatalog" }); return true;
-      case "login": send({ type: "runCommand", command: "levity.login" }); return true;
+      case "login": send({ type: "runCommand", command: state.provider === "claude" ? "levity.setupClaudeKey" : "levity.login" }); return true;
       case "settings": send({ type: "runCommand", command: "levity.openSettings" }); return true;
       case "whatsnew": send({ type: "runCommand", command: "levity.whatsNew" }); return true;
 
@@ -472,7 +473,9 @@ export function App() {
             <div className="hero">
               <img className="hero-mark" src={logo} alt="" />
               <h1>{t("What should we build?")}</h1>
-              <p className="lv-muted">{t("Levity talks to the Antigravity CLI (agy). Files, commands and diffs show up right here.")}</p>
+              <p className="lv-muted">{state.provider === "claude"
+                ? t("Levity talks to Claude on your computer. Files, commands and diffs show up right here.")
+                : t("Levity talks to the Antigravity CLI (agy). Files, commands and diffs show up right here.")}</p>
               {!starting && (
                 <>
                   <div className="hero-starters">
@@ -584,7 +587,7 @@ export function App() {
                 return <PlanBlock key={it.id} entries={it.entries} />;
               case "permission":
                 if (it.resolved && it.toolCall.toolCallId && permBadges.has(it.toolCall.toolCallId)) return null;
-                return <PermissionCard key={it.id} {...it} onChoose={choosePermission} />;
+                return <PermissionCard key={it.id} {...it} agentName={agentName} onChoose={choosePermission} />;
               case "notice":
                 return (
                   <div key={it.id} className={`tl-row notice ${it.tone}`}>
@@ -615,12 +618,13 @@ export function App() {
                           }}>
                             <Icon name="sparkles" size={11} /> {t("Gemini (Web · 0 quota)")}
                           </button>
-                          <button className="lv-btn secondary" onClick={() => {
+                          {state.provider !== "claude" && <button className="lv-btn secondary" onClick={() => {
                             send({ type: "continueInClaude", pendingPrompt: lastUserText(), recentContext: extractRecentChatContext(itemsRef.current) || undefined });
                           }}>
                             <Icon name="bot" size={11} /> {t("Continue in Claude")}
-                          </button>
-                          {lastUserText() && !state.quotaWait && (
+                          </button>}
+                          {/* Die Warteschlange kennt nur agys Kontingent, nicht das von Claude */}
+                          {state.provider !== "claude" && lastUserText() && !state.quotaWait && (
                             <button className="lv-btn" onClick={() => queueForQuota({ text: lastUserText()! })}>
                               <Icon name="clock" size={11} /> {t("Retry when quota is back")}
                             </button>
@@ -641,7 +645,7 @@ export function App() {
               case "budget":
                 return <BudgetCard key={it.id} used={it.used} budget={it.budget} busy={state.busy} autoStopped={it.autoStopped} />;
               case "handoff":
-                return it.dismissed ? null : <HandoffPreviewCard key={it.id} preview={it.preview} sent={it.sent} onDismiss={() => dismissHandoff(it.id, it.sent ? undefined : it.preview.question)} />;
+                return it.dismissed ? null : <HandoffPreviewCard key={it.id} preview={it.preview} sent={it.sent} notebookState={state.notebookState} onDismiss={() => dismissHandoff(it.id, it.sent ? undefined : it.preview.question)} />;
               case "handoffAnswer":
                 return (
                   <HandoffAnswerCard
@@ -649,12 +653,12 @@ export function App() {
                     answer={it.answer}
                     edits={it.edits}
                     provider={state.provider}
-                    onAskAgy={() => {
-                      send({ type: "handoffToAgy", answerId: it.answer.answerId });
+                    onAskAgy={(updateAgents) => {
+                      send({ type: "handoffToAgy", answerId: it.answer.answerId, updateAgents });
                       setHint(t("Inserted into the input field – review and press Enter to send."));
                     }}
-                    onAskAgyBrief={() => {
-                      send({ type: "handoffToAgy", answerId: it.answer.answerId, brief: true });
+                    onAskAgyBrief={(updateAgents) => {
+                      send({ type: "handoffToAgy", answerId: it.answer.answerId, brief: true, updateAgents });
                       setHint(t("Execution briefing inserted into the input field – review and press Enter to send."));
                     }}
                   />
@@ -686,7 +690,7 @@ export function App() {
             <div key={q.id} className="msg-user queued">
               <div className="queued-head">
                 <Icon name="clock" size={12} />
-                <span>{t("Queued")} · {i === 0 ? t("sent when agy is done") : `#${i + 1}`}</span>
+                <span>{t("Queued")} · {i > 0 ? `#${i + 1}` : !state.busy ? t("paused") : state.provider === "claude" ? t("sent when Claude is done") : t("sent when agy is done")}</span>
                 <span className="cb-spacer" />
                 {state.busy && (
                   <button type="button" className="lv-btn cb-icon" title={t("Cancel current answer and send this now")}
@@ -694,13 +698,20 @@ export function App() {
                     <Icon name="bolt" size={12} />
                   </button>
                 )}
+                {!state.busy && !state.dispatching && !quotaHold && !dailyHold && state.sessionId && (
+                  <button type="button" className="lv-btn cb-icon" title={t("Send now")} aria-label={t("Send now")}
+                    onClick={() => { dispatch({ type: "unqueue", id: q.id! }); onSend(q); }}>
+                    <Icon name="send" size={12} />
+                  </button>
+                )}
                 <button type="button" className="lv-btn cb-icon" title={t("Edit (take back into the input)")}
-                  onClick={() => { dispatch({ type: "unqueue", id: q.id! }); setInsert((cur) => ({ text: q.text, mentions: q.mentions, n: (cur?.n ?? 0) + 1 })); }}>
+                  onClick={() => { dispatch({ type: "unqueue", id: q.id! }); setInsert((cur) => ({ text: q.text, mentions: q.mentions, extras: q.extras, n: (cur?.n ?? 0) + 1 })); }}>
                   <Icon name="edit" size={12} />
                 </button>
                 <button type="button" className="lv-btn cb-icon" title={t("Remove from queue")} onClick={() => dispatch({ type: "unqueue", id: q.id! })}><Icon name="x" size={12} /></button>
               </div>
               <Markdown text={q.text} />
+              {q.extras?.images?.length ? <div className="msg-attach">{q.extras.images.map((im, k) => <span key={k} className="mention-chip"><Icon name="eye" size={10} /> {im.name || t("Image")}</span>)}</div> : null}
               {q.attachments?.length ? <div className="msg-attach">{q.attachments.map((a) => <span key={a} className="mention-chip">{a}</span>)}</div> : null}
             </div>
           ))}

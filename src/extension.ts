@@ -7,6 +7,7 @@ import { createStatusBar } from "./views/statusBar";
 import type { ChatPanel } from "./views/chatPanel";
 import type { StudioFocus } from "./shared/protocol";
 import { AnalyticsPanel } from "./views/analyticsPanel";
+import { exportNotebookPackCommand } from "./views/geminiHandoff";
 import { initL10n, tr } from "./l10n";
 
 let activeManager: SessionManager | undefined;
@@ -47,6 +48,8 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand("levity.login", () => manager.login()),
     vscode.commands.registerCommand("levity.logout", () => manager.logout(false)),
     vscode.commands.registerCommand("levity.setupGeminiReserve", () => manager.setupGeminiReserve()),
+    vscode.commands.registerCommand("levity.setupClaudeKey", () => manager.setupClaudeKey()),
+    vscode.commands.registerCommand("levity.removeClaudeKey", () => manager.removeClaudeKey()),
     vscode.commands.registerCommand("levity.removeGeminiReserve", () => manager.removeGeminiReserve()),
     vscode.commands.registerCommand("levity.openReplay", () => withPanel(manager, (p) => manager.openReplay(p))),
     vscode.commands.registerCommand("levity.previewDemoReplay", () => manager.previewDemoReplay()),
@@ -79,6 +82,7 @@ export function activate(context: vscode.ExtensionContext): void {
       const panel = manager.focusedPanel() ?? await manager.activePanel();
       panel.requestHandoff();
     }),
+    vscode.commands.registerCommand("levity.exportNotebookPack", () => exportNotebookPackCommand(true)),
     vscode.commands.registerCommand("levity.addSelectionToChat", async () => {
       const editor = vscode.window.activeTextEditor;
       if (!editor || editor.selection.isEmpty) return;

@@ -120,6 +120,8 @@ export function App() {
   const [saved, setSaved] = useState(false);
   const [savedTeam, setSavedTeam] = useState<{ id: string; path: string; n: number } | null>(null);
   const saveSeqRef = useRef(0);
+  const teamsOpened = useRef(false);
+  if (tab === "teams") teamsOpened.current = true;
   const savedTeamTimerRef = useRef<number | undefined>(undefined);
   const [, setLang] = useState("en");
   // Aus der Seitenleiste: bestimmten Agenten/Team zeigen oder gleich einen neuen anlegen
@@ -181,11 +183,13 @@ export function App() {
         </div>
       </header>
       {error && <div className="st-error" role="alert"><Icon name="warn" size={13} /> {error}<button className="lv-btn" onClick={() => setError(null)}><Icon name="x" size={11} /></button></div>}
-      {tab === "agents"
-        ? <AgentsTab agents={agents} edit={edit} setEdit={(e) => { setError(null); setEdit(e); }} hasWs={hasWs} saved={saved} resources={resources} />
-        : <TeamsTab teams={teams} lives={lives} hasWs={hasWs} savedTeam={savedTeam} onClearError={() => setError(null)}
+      {tab === "agents" && <AgentsTab agents={agents} edit={edit} setEdit={(e) => { setError(null); setEdit(e); }} hasWs={hasWs} saved={saved} resources={resources} />}
+      {/* Nach dem ersten Öffnen eingehängt lassen, damit ein ungespeicherter Entwurf den Tab-Wechsel übersteht */}
+      {teamsOpened.current && <div style={{ display: tab === "teams" ? "contents" : "none" }}>
+        <TeamsTab teams={teams} lives={lives} hasWs={hasWs} savedTeam={savedTeam} onClearError={() => setError(null)}
             palette={[...builtins.map((name): PaletteItem => ({ name, builtin: true })), ...agents.filter((a) => a.subagent).map((a): PaletteItem => ({ name: a.name, builtin: false, description: a.description }))]}
-            focus={focus?.tab === "teams" ? focus : null} onFocusDone={() => setFocus(null)} />}
+            focus={focus?.tab === "teams" ? focus : null} onFocusDone={() => setFocus(null)} />
+      </div>}
     </div>
   );
 }

@@ -179,6 +179,17 @@ export class AcpConnection extends EventEmitter {
     try { child?.kill(); } catch { /* ignore */ }
   }
 
+  /** Wie dispose(), wartet aber auf das echte Prozessende (dispose() löst kein "exit" aus). false = Zeit abgelaufen. */
+  disposeAndWait(timeoutMs: number): Promise<boolean> {
+    const child = this.child;
+    if (!child || child.exitCode !== null || child.signalCode !== null) { this.dispose(); return Promise.resolve(true); }
+    return new Promise<boolean>((resolve) => {
+      const timer = setTimeout(() => resolve(false), timeoutMs);
+      child.once("exit", () => { clearTimeout(timer); resolve(true); });
+      this.dispose();
+    });
+  }
+
   private write(msg: unknown): boolean {
     const stdin = this.child?.stdin;
     if (!stdin || stdin.destroyed || !stdin.writable) return false;

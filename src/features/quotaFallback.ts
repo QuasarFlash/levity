@@ -55,6 +55,11 @@ export interface Attempt<T> {
   reserve?: boolean;
 }
 
+/** Der Chat steckt in der Reserve (dort laufen noch Unteragenten), darf dort aber nichts mehr kosten. */
+export class ReserveStuckError extends Error {
+  constructor() { super("The Gemini reserve is paused, but this chat cannot leave it yet."); }
+}
+
 interface Wish { model?: string; thought?: string }
 
 const modelOpt = (opts: ConfigOption[]) => opts.find((o) => o.id === "model" || o.category === "model");
@@ -177,6 +182,11 @@ export class QuotaFallback {
   /** Vor dem Senden: richtiges Modell bzw. richtigen Prozess einstellen (Ausweichen oder Rückkehr). */
   private async prepare(target: FallbackTarget, tried: Set<string>): Promise<void> {
     let r = this.plan(target, tried);
+    if (r.kind === "reserve") {
+      // Die Reserve kostet Geld: nie auf Grund veralteter Zahlen benutzen
+      await this.deps.freshUsage().catch(() => undefined);
+      r = this.plan(target, tried);
+    }
     // Im Abo und schon richtig: nichts tun
     if (r.kind === "plan" && !this.inReserve(target) && r.model === modelOpt(target.configOptions)?.currentValue) return;
     if (r.kind === "reserve" && this.inReserve(target)) return;
@@ -200,6 +210,9 @@ export class QuotaFallback {
     const tried = new Set<string>();
     await this.prepare(target, tried);
     if (cancelled()) return { started: false, skipped: true };
+    if (this.inReserve(target) && (this.deps.settings().mode === "off" || !this.deps.reserve!.ready())) {
+      return { started: false, reserve: true, error: new ReserveStuckError() };
+    }
     let continuation = false;
     let first: Attempt<T> | undefined;
     for (;;) {

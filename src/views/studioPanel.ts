@@ -286,7 +286,10 @@ export class StudioPanel {
     if (!insideRoot(dir, target)) { this.post({ type: "error", message: tr("Invalid path.") }); return; }
     if (!same && fs.existsSync(target)) { this.post({ type: "error", message: tr("An agent named \"{0}\" already exists there.", agent.name) }); return; }
     fs.mkdirSync(path.dirname(target), { recursive: true });
-    fs.writeFileSync(target, agentFileContent(agent, target, validPrev, ws), "utf8");
+    let content: string;
+    try { content = agentFileContent(agent, target, validPrev, ws); }
+    catch (e) { this.post({ type: "error", message: tr(String((e as Error)?.message ?? e)) }); return; }
+    fs.writeFileSync(target, content, "utf8");
     if (validPrev && !same && fs.existsSync(validPrev)) fs.unlinkSync(validPrev); // umbenannt oder verschoben
     this.post({ type: "saved", path: target });
     this.deps.onChange();

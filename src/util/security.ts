@@ -46,6 +46,30 @@ export function insideRoot(root: string, target: string, opts: { allowEqual?: bo
   return !rel.startsWith("..") && !path.isAbsolute(rel);
 }
 
+/**
+ * Pfad relativ zur Wurzel, wie er wirklich auf der Platte heißt (mit "/"): löst Symlinks, Windows-Kurznamen
+ * (`ENV~1` → `.env`) und Groß-/Kleinschreibung auf, auch wenn die Datei selbst noch nicht existiert.
+ * undefined = außerhalb der Wurzel oder die Wurzel selbst.
+ */
+export function realRelPath(root: string, abs: string): string | undefined {
+  const real = (p: string): string => {
+    let cur = path.resolve(p);
+    const tail: string[] = [];
+    for (;;) {
+      try { return path.join(fs.realpathSync.native(cur), ...tail.reverse()); }
+      catch {
+        const parent = path.dirname(cur);
+        if (parent === cur) return path.resolve(p);
+        tail.push(path.basename(cur));
+        cur = parent;
+      }
+    }
+  };
+  const rel = path.relative(real(root), real(abs));
+  if (!rel || rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return undefined;
+  return rel.split(path.sep).join("/");
+}
+
 /** Erlaubt nur verschlüsselte https://-URLs für externe Browser-Aufrufe. */
 export function isSafeExternalUrl(href: unknown): href is string {
   if (typeof href !== "string") return false;

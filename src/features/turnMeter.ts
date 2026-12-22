@@ -4,7 +4,12 @@ import { agentShares, maxUsed, quotaDelta, tokenSnapshot, type TokenSnapshot } f
 
 const BUDGET_POLL_MS = 60_000;
 
-interface Run { started: number; before: Promise<UsageGroup[] | undefined>; tokens: TokenSnapshot; timer?: NodeJS.Timeout; budgetHit: boolean }
+interface Run {
+  started: number;
+  before: Promise<UsageGroup[] | undefined>;
+  /** Wie before, aber ohne das, was ein parallel laufender Chat schon auf seinem Beleg hat. */
+  base?: UsageGroup[];
+  tokens: TokenSnapshot; timer?: NodeJS.Timeout; budgetHit: boolean }
 
 export interface TurnMeterDeps {
   freshUsage: () => Promise<UsageGroup[] | undefined>;
@@ -16,6 +21,8 @@ export interface TurnMeterDeps {
 
 export class TurnMeter {
   private runs = new Map<object, Run>();
+  /** Laufende und gerade abzurechnende Antworten. */
+  private open = new Set<Run>();
 
   constructor(private readonly deps: TurnMeterDeps) {}
 
@@ -24,6 +31,7 @@ export class TurnMeter {
     const run: Run = { started: Date.now(), before: this.deps.freshUsage().catch(() => undefined), tokens: tokenSnapshot(this.deps.nodes(sessionId)), budgetHit: false };
     if (this.deps.budget() > 0) run.timer = setInterval(() => void this.checkBudget(key, run), BUDGET_POLL_MS);
     this.runs.set(key, run);
+    this.open.add(run);
   }
 
   private async checkBudget(key: object, run: Run): Promise<void> {
@@ -40,10 +48,15 @@ export class TurnMeter {
   /** Antwort fertig: Beleg berechnen (undefined, wenn es nichts Erwähnenswertes gibt). */
   async finish(key: object, sessionId: string): Promise<TurnReceipt | undefined> {
     const run = this.runs.get(key);
-    this.stop(key);
+    if (run?.timer) clearInterval(run.timer);
+    this.runs.delete(key);
     if (!run) return undefined;
-    const before = await run.before;
+    const first = await run.before;
     const after = await this.deps.freshUsage().catch(() => undefined);
+    const before = run.base ?? first;
+    this.open.delete(run);
+    // Der Verbrauch bis hier steht auf diesem Beleg: parallele Antworten zählen erst ab jetzt
+    if (after) for (const other of this.open) other.base = after;
     const buckets = quotaDelta(before, after);
     const { agents, totalTokens } = agentShares(run.tokens, this.deps.nodes(sessionId));
     // Ohne messbaren Verbrauch und ohne Unteragenten zeigt die Token-Zeile schon alles
@@ -55,6 +68,7 @@ export class TurnMeter {
     const run = this.runs.get(key);
     if (run?.timer) clearInterval(run.timer);
     this.runs.delete(key);
+    if (run) this.open.delete(run);
   }
 
   dispose(): void {

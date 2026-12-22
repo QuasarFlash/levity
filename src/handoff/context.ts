@@ -6,7 +6,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { isBinaryName, isExcludedPath, looksBinary, relInside, GitIgnore } from "./ignore";
 import { isSecretPath } from "./secrets";
-import { insideRoot } from "../util/security";
+import { insideRoot, realRelPath } from "../util/security";
+import { checkEditPath } from "./edits";
+import { pathKey } from "../util/paths";
 import { directImports, languageOf, projectKnowledge, renderProjectMap, scanProject, type ProjectScan } from "./project";
 import type { HandoffMirror } from "../shared/protocol";
 import type { SourcePart } from "./pack";
@@ -70,6 +72,22 @@ export function ignoreFor(root: string, rel: string): GitIgnore {
 interface Gate { ok: true; abs: string; rel?: string; label: string; text: string }
 type GateResult = Gate | { ok: false; label: string; reason: string };
 
+/** Warum diese Datei (nach Pfad) nie ins Paket darf; geprüft wird der genannte UND der echte Pfad (Symlinks, Kurznamen). */
+function blockedPath(root: string, abs: string, ignore?: GitIgnore): string | undefined {
+  const rel = relInside(root, abs);
+  if (!rel) return "outside the project folder";
+  if (process.platform === "win32" && rel.includes(":")) return "paths with ':' are not allowed"; // NTFS-Datenströme wie .env::$DATA
+  if (!insideRoot(root, abs)) return "symbolic link out of the project folder";
+  const real = realRelPath(root, abs);
+  if (!real) return "symbolic link out of the project folder";
+  for (const r of real === rel ? [rel] : [rel, real]) {
+    if (isSecretPath(r)) return "may contain secrets – never shared";
+    if (isExcludedPath(r)) return "excluded (dependencies, build output, lockfile or binary)";
+    if ((ignore ?? ignoreFor(root, r)).ignores(r)) return "ignored by .gitignore";
+  }
+  return undefined;
+}
+
 /** Darf diese Datei ins Paket? (im Projekt, kein Symlink nach außen, kein Geheimnis, nicht ausgeschlossen/ignoriert, Text) */
 export function gateFile(root: string | undefined, abs: string, readText: (abs: string) => string | undefined, ignore?: GitIgnore): GateResult {
   let rel: string | undefined;
@@ -78,12 +96,8 @@ export function gateFile(root: string | undefined, abs: string, readText: (abs: 
     rel = relInside(root, abs);
     if (!rel) return { ok: false, label, reason: "outside the project folder" };
     label = rel;
-    if (!insideRoot(root, abs)) {
-      return { ok: false, label, reason: "symbolic link out of the project folder" };
-    }
-    if (isSecretPath(rel)) return { ok: false, label, reason: "may contain secrets – never shared" };
-    if (isExcludedPath(rel)) return { ok: false, label, reason: "excluded (dependencies, build output, lockfile or binary)" };
-    if ((ignore ?? ignoreFor(root, rel)).ignores(rel)) return { ok: false, label, reason: "ignored by .gitignore" };
+    const why = blockedPath(root, abs, ignore);
+    if (why) return { ok: false, label, reason: why };
   } else {
     if (isSecretPath(label)) return { ok: false, label, reason: "may contain secrets – never shared" };
     if (isBinaryName(label)) return { ok: false, label, reason: "binary file" };
@@ -104,9 +118,10 @@ export async function collectSources(req: CollectRequest, deps: ContextDeps): Pr
   const fileKey = (g: Gate) => `file:${g.rel ?? g.abs}`;
   const addFile = (g: GateResult, kind: SourcePart["kind"]) => {
     if (!g.ok) { if (!skipped.some((s) => s.label === g.label)) skipped.push({ label: g.label, reason: g.reason }); return undefined; }
+    const seenKey = pathKey(g.abs);
+    if (seen.has(seenKey)) return undefined;
+    seen.add(seenKey);
     const key = fileKey(g);
-    if (seen.has(key)) return undefined;
-    seen.add(key);
     parts.push({ key, kind, label: g.label, rel: g.rel ?? g.label, lang: fenceLang(g.label), text: g.text });
     return g;
   };
@@ -126,7 +141,11 @@ export async function collectSources(req: CollectRequest, deps: ContextDeps): Pr
   // Nachforderung: nur die verlangten Dateien
   if (req.needFiles) {
     if (!root) { for (const n of req.needFiles) skipped.push({ label: n, reason: "no project folder is open" }); return { parts, skipped }; }
-    for (const rel of req.needFiles) {
+    for (const raw of req.needFiles) {
+      // Die Wunschliste kommt aus der (nicht vertrauenswürdigen) Antwort
+      const chk = checkEditPath(raw);
+      if (!chk.ok) { skipped.push({ label: raw, reason: chk.reason }); continue; }
+      const rel = chk.rel;
       const abs = path.resolve(root, ...rel.split("/"));
       if (!relInside(root, abs)) { skipped.push({ label: rel, reason: "outside the project folder" }); continue; }
       if (!fs.existsSync(abs) && deps.readText(abs) === undefined) { skipped.push({ label: rel, reason: "does not exist" }); continue; }
@@ -176,7 +195,12 @@ export async function collectSources(req: CollectRequest, deps: ContextDeps): Pr
   }
   if (probs.length) parts.push({ key: "problems", kind: "problems", label: "Problems", text: probs.join("\n") });
 
-  const diffRels = [...new Set([...involved.map((g) => g.rel).filter((r): r is string => !!r), ...(req.mirror?.rels ?? [])])];
+  const diffRels = [...new Set([...involved.map((g) => g.rel).filter((r): r is string => !!r), ...(req.mirror?.rels ?? []).filter((rel) => {
+    // Von agy geänderte Dateien: dieselben Regeln wie für ganze Dateien, sonst stünden Geheimnisse im Diff
+    const why = root ? blockedPath(root, path.resolve(root, rel)) : undefined;
+    if (why && !skipped.some((s) => s.label === rel)) skipped.push({ label: rel, reason: why });
+    return !why;
+  })])];
   if (root && diffRels.length) {
     const diff = await deps.gitDiff(root, diffRels).catch(() => undefined);
     if (diff?.trim()) parts.push({ key: "diff", kind: "diff", label: "git diff", text: diff.trimEnd() });

@@ -59,7 +59,7 @@
   "cfg.defaultThinking": "Thinking level for new sessions – including sessions Levity starts for you (team presets, \"Fix with agy\", \"Try in a new chat\"). Empty: agy's default. Ignored if the model has no such level.",
   "cmd.sponsor": "Support Levity",
   "cmd.openSettings": "Settings",
-  "cfg.startAnimation": "Show the Levity logo animation when the sidebar opens for the first time after starting VS Code.",
+  "cfg.startAnimation": "Show the Levity logo animation when the sidebar opens for the first time after installing Levity (shown once).",
   "cfg.language": "Language of the Levity interface. **Automatic** follows the VS Code display language. Command names and these settings always follow VS Code.",
   "cfg.language.auto": "Automatic (VS Code language)",
   "cmd.previewDemoReplay": "Preview Swarm Replay Demo",
@@ -93,5 +93,10 @@
   "cfg.defaultProvider.agy": "Use the Antigravity CLI (`agy`).",
   "cfg.defaultProvider.claude": "Use Claude directly via local ACP (`@agentclientprotocol/claude-agent-acp`, uses your Claude login or API key, zero Antigravity quota).",
   "cfg.claude.acpPath": "Path to the `@agentclientprotocol/claude-agent-acp` entry script (`dist/index.js`). Leave empty to detect it automatically.",
-  "cfg.claude.executablePath": "Path to the native Claude Code binary (`claude` / `claude.exe`). Leave empty to detect it automatically (rejects `.cmd`/`.bat` wrappers on Windows)."
+  "cfg.claude.executablePath": "Path to the native Claude Code binary (`claude` / `claude.exe`). Leave empty to use the one installed with the ACP adapter, or else an existing Claude Code installation (rejects `.cmd`/`.bat` wrappers on Windows).",
+  "cmd.exportNotebookPack": "Export Notebook Pack for Gemini",
+  "cfg.gemini.notebookPath": "Optional local output path or folder for the Levity Notebook Pack (e.g. a local Google Drive sync folder). Empty = `.levity/notebook-context.md`.",
+  "cfg.gemini.slimHandoff": "Omit static project knowledge and project map in Gemini (Web) handoffs when a Levity Notebook Pack is attached to your Gemini Notebook.",
+  "cmd.setupClaudeKey": "Enter Anthropic API key (Claude)",
+  "cmd.removeClaudeKey": "Remove Anthropic API key (Claude)"
 }

@@ -72,7 +72,7 @@ export interface ChatPanelHost {
   diff: DiffContentProvider;
   /** Nach einer Antwort: von agy geänderte Dateien (für die Randmarkierung). */
   agentChanged(changes: RecordedChange[], title: string): void;
-  queueForQuota(panel: ChatPanel, text: string, mentions?: Mention[]): void;
+  queueForQuota(panel: ChatPanel, text: string, mentions?: Mention[], extras?: PromptExtras): void;
   cancelQuotaWait(panel: ChatPanel): void;
   openReplay(panel: ChatPanel): Promise<void>;
   reconnect(panel: ChatPanel): Promise<void>;
@@ -118,6 +118,10 @@ export class ChatPanel {
   private undoneKeys = new Map<string, Set<string>>();
   private proposedFiles = new Set<string>(); // in dieser Antwort schon als Vorschlag im Editor gezeigt
   private readonly commands = new Map<string, CommandEntry>();
+  /** Sitzung hat schon einen gespeicherten Verlauf (sonst lässt sie sich nach einem Neustart nicht laden). */
+  hasHistory: boolean;
+  /** Sitzung, die beim Öffnen nicht geladen werden konnte (für den nächsten Versuch). */
+  pendingSessionId?: string;
   private geminiHandoff?: GeminiHandoff;
 
   constructor(
@@ -128,6 +132,7 @@ export class ChatPanel {
     provider: ProviderId = "agy",
   ) {
     this.provider = provider;
+    this.hasHistory = resumed;
     this.title = title;
     this.panel = vscode.window.createWebviewPanel("levity.chat", title, vscode.ViewColumn.Active, {
       enableScripts: true,
@@ -245,7 +250,7 @@ export class ChatPanel {
     const done: string[] = [];
     for (const r of recs) {
       try {
-        restoreFile(r.file, r.before as string | null);
+        restoreFile(r.file, r.before as string | null, r.encoding);
         done.push(r.file);
       } catch (e) {
         void vscode.window.showErrorMessage(tr("Could not restore {0}: {1}", baseName(r.file), String((e as Error)?.message ?? e)));
@@ -269,7 +274,7 @@ export class ChatPanel {
     }
     const missingOlder = validIds.length < setIds.length;
     // Rückwärts durchgehen (neueste → älteste), damit jede Datei den Stand VOR dem frühesten noch aktiven Satz bekommt
-    const earliest = new Map<string, { file: string; before: string | null; latestAfter: string | null | undefined; setIds: string[] }>();
+    const earliest = new Map<string, { file: string; before: string | null; encoding: RecordedChange["encoding"]; latestAfter: string | null | undefined; setIds: string[] }>();
     for (let i = validIds.length - 1; i >= 0; i--) {
       const id = validIds[i];
       const set = this.changeSets.get(id)!;
@@ -278,9 +283,10 @@ export class ChatPanel {
         if (rec.before === undefined || alreadyUndone?.has(key)) continue;
         const cur = earliest.get(key);
         if (!cur) {
-          earliest.set(key, { file: rec.file, before: rec.before, latestAfter: rec.after, setIds: [id] });
+          earliest.set(key, { file: rec.file, before: rec.before, encoding: rec.encoding, latestAfter: rec.after, setIds: [id] });
         } else {
           cur.before = rec.before;
+          cur.encoding = rec.encoding;
           cur.setIds.push(id);
         }
       }
@@ -308,7 +314,7 @@ export class ChatPanel {
     let restoredCount = 0;
     for (const e of entries) {
       try {
-        restoreFile(e.file, e.before);
+        restoreFile(e.file, e.before, e.encoding);
         restoredCount++;
         const k = pathKey(e.file);
         for (const sid of e.setIds) {
@@ -337,7 +343,9 @@ export class ChatPanel {
     this.post({ type: "permission", requestId, toolCall, options });
     if (!this.panel.visible) this.panel.reveal(undefined, true);
     if (!vscode.window.state.focused || !this.panel.visible) {
-      this.host.notify(this, tr("agy needs your permission in \"{0}\".", this.title), "approval");
+      this.host.notify(this, this.provider === "claude"
+        ? tr("Claude needs your permission in \"{0}\".", this.title)
+        : tr("agy needs your permission in \"{0}\".", this.title), "approval");
     } else if (vscode.workspace.getConfiguration("levity").get<boolean>("notificationSound", false)) {
       this.post({ type: "sound", kind: "approval" });
     }
@@ -469,7 +477,7 @@ export class ChatPanel {
         switch (m.command) {
           case "levity.openSettings": await vscode.commands.executeCommand("workbench.action.openSettings", "levity"); break;
           case "levity.showUsage": this.post({ type: "quotaCard", ...(await this.host.loadUsage(this.provider)) }); break;
-          case "levity.setupGeminiReserve": case "levity.newSession": case "levity.newClaudeSession": case "levity.manageMcp": case "levity.openCatalog": case "levity.whatsNew": case "levity.login": case "levity.refresh": case "levity.switchAccount": case "levity.openAnalytics":
+          case "levity.setupClaudeKey": case "levity.setupGeminiReserve": case "levity.newSession": case "levity.newClaudeSession": case "levity.manageMcp": case "levity.openCatalog": case "levity.whatsNew": case "levity.login": case "levity.refresh": case "levity.switchAccount": case "levity.openAnalytics":
             await vscode.commands.executeCommand(m.command);
             break;
         }
@@ -503,7 +511,7 @@ export class ChatPanel {
         this.host.cancel(this);
         break;
       case "queueForQuota":
-        this.host.queueForQuota(this, m.text, m.mentions);
+        this.host.queueForQuota(this, m.text, m.mentions, m.extras);
         break;
       case "cancelQuotaWait":
         this.host.cancelQuotaWait(this);
@@ -546,7 +554,8 @@ export class ChatPanel {
       // Gemini-Übergabe: läuft ganz ohne agy (src/handoff, src/views/geminiHandoff.ts)
       case "handoffPrepare": case "handoffUpdate": case "handoffCopy": case "handoffRecopy":
       case "handoffPreviewRaw": case "handoffPaste": case "handoffNeed":
-      case "handoffApply": case "handoffToAgy": case "handoffToAgyRaw": case "handoffOpenExternal":
+      case "handoffApply": case "handoffApplyAll": case "handoffNotebookStatus": case "handoffNotebookExport": case "handoffNotebookReveal":
+      case "handoffToAgy": case "handoffToAgyRaw": case "handoffSuggestAgents": case "handoffOpenExternal":
         await this.handoff().handle(m);
         break;
       case "continueInClaude":

@@ -14,6 +14,7 @@ const VALID_SAVINGS_KINDS = new Set<SavingsKind>([
   "model_downgrade",
   "quota_fallback",
   "gemini_handoff",
+  "gemini_handoff_answered",
 ]);
 
 export interface AnalyticsStoreOptions {
@@ -120,6 +121,7 @@ export class AnalyticsStore {
   private readonly compactEvery: number;
   private readonly onError?: (err: unknown) => void;
   private writeCount = 0;
+  private checked = false;
 
   constructor(storageDir: string, opts?: AnalyticsStoreOptions) {
     this.filePath = path.join(storageDir, "analytics", "events.jsonl");
@@ -136,8 +138,10 @@ export class AnalyticsStore {
       fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
       fs.appendFileSync(this.filePath, `${JSON.stringify(event)}\n`, "utf8");
       this.writeCount += 1;
-      if (this.writeCount >= this.compactEvery) {
-        this.writeCount = 0;
+      // Auch beim ersten Schreiben prüfen: Kurze VS-Code-Sitzungen erreichen die Zählgrenze sonst nie
+      if (!this.checked || this.writeCount >= this.compactEvery) {
+        if (this.checked) this.writeCount = 0;
+        this.checked = true;
         const stat = fs.statSync(this.filePath);
         if (stat.size > this.maxBytes || this.countNonEmptyLines() > this.maxEvents) {
           this.compact();
@@ -148,6 +152,11 @@ export class AnalyticsStore {
       this.onError?.(err);
       return false;
     }
+  }
+
+  /** Kennzeichen des Dateistands (ändert sich auch, wenn ein anderes VS-Code-Fenster schreibt). */
+  stamp(): string {
+    try { const st = fs.statSync(this.filePath); return `${st.size}:${st.mtimeMs}`; } catch { return "0"; }
   }
 
   /** Reads all valid v1 analytics events, defensively skipping blank or malformed lines. */

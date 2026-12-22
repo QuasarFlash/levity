@@ -17,6 +17,10 @@ export interface ClaudeProviderStatus {
   installing?: boolean;
   /** Anmeldestatus laut `auth/status_update`. */
   authenticated?: boolean;
+  /** Claude hat eine Anfrage mangels gültiger Anmeldung abgelehnt. */
+  needsAuth?: boolean;
+  /** Eigener Anthropic-API-Schlüssel ist gespeichert (nie der Schlüssel selbst). */
+  apiKeySet?: boolean;
   /** Angezeigtes Konto/Abo (z. B. "Claude Pro"). */
   accountLabel?: string;
   /** Kontingent-Gruppen aus `quota/status_update`. */

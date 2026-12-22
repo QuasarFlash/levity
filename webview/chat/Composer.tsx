@@ -26,7 +26,7 @@ interface Props {
   ecoSettings?: { compactHintTokens: number; ecoContext: boolean };
   defaultConfigs?: Record<string, string>;
   queued: number;
-  insert: { text: string; mentions?: Mention[]; n: number; replace?: boolean } | null;
+  insert: { text: string; mentions?: Mention[]; extras?: PromptExtras; n: number; replace?: boolean } | null;
   onSend: (prompt: QueuedPrompt) => void;
   /** Gemini (Web) handoff: pass text and selected context to preview (or quick copy on Shift+Click). */
   onHandoff: (prompt: { text: string; mentions: Mention[]; extras: PromptExtras; quickCopy?: boolean }) => void;
@@ -129,6 +129,13 @@ export function Composer(p: Props) {
     if (p.insert.replace) { setText(p.insert.text); pendingCaret.current = p.insert.text.length; setSlashDismissed(null); }
     else setText((cur) => (cur ? cur.replace(/\s*$/, "\n") : "") + p.insert!.text);
     if (p.insert.mentions?.length) setMentions((cur) => [...cur, ...p.insert!.mentions!]);
+    // Zurückgenommene Nachricht: Bilder und Kontext-Auswahl wiederherstellen
+    const ex = p.insert.extras;
+    if (ex?.images?.length) {
+      const back = ex.images.map((im) => ({ ...im, id: ++imageSeq, url: `data:${im.mimeType};base64,${im.data}` }));
+      setImages((cur) => [...cur, ...back].slice(0, MAX_IMAGES));
+    }
+    if (ex?.selection || ex?.problems) setCtxOn((cur) => ({ ...cur, selection: cur.selection || !!ex.selection, problems: cur.problems || !!ex.problems }));
     ta.current?.focus();
   }, [p.insert?.n]);
 
@@ -341,6 +348,7 @@ export function Composer(p: Props) {
   handoffRef.current = () => handoff(false);
 
   function onKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
+    if (e.nativeEvent.isComposing) return; // Eingabemethode (z. B. Chinesisch) nutzt Enter und Esc selbst
     if (e.key === "Escape") {
       if (slashOpen) { e.preventDefault(); setSlashDismissed(slashKey); return; }
       if (mentionOpen) { e.preventDefault(); setDismissed(mentionKey); return; }
@@ -630,6 +638,7 @@ function PromptLibrary({ list, query, setQuery, canSave, onClose, onInsert, onSa
     return () => window.removeEventListener("mousedown", close);
   }, [onClose]);
   const onKey = (e: React.KeyboardEvent) => {
+    if (e.nativeEvent.isComposing) return;
     if (e.key === "ArrowDown" && list.length) { e.preventDefault(); setHi((hi + 1) % list.length); }
     else if (e.key === "ArrowUp" && list.length) { e.preventDefault(); setHi((hi - 1 + list.length) % list.length); }
     else if (e.key === "Enter" && list[hi]) { e.preventDefault(); onInsert(list[hi]); }

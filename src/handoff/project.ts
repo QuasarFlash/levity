@@ -249,6 +249,26 @@ const KNOWLEDGE_FILES = ["AGENTS.md", "GEMINI.md"];
 const README = /^readme(\.(md|markdown|rst|txt))?$/i;
 /** Etwa eine Seite. */
 export const KNOWLEDGE_CHARS = 3500;
+/** Ab dieser Größe warnen wir, weil AGENTS.md / GEMINI.md in jeder Runde erneut Tokens kostet. */
+export const KNOWLEDGE_WARN_TOKENS = 2000;
+
+/** Focused prompt for Gemini (Web) to draft a lean AGENTS.md via safe @@EDIT diff review. */
+export const SUGGEST_AGENTS_QUESTION =
+  "Create a concise AGENTS.md (< 100 lines) for this repository based on the project map and README. " +
+  "Include only durable, verified facts: purpose, build/test/lint commands, top-level layout, hard rules/constraints, and key conventions. " +
+  "Do not invent missing details or include a changelog/journal. Return it as a single @@EDIT for AGENTS.md with an empty @@SEARCH.";
+
+/** Prüft, ob AGENTS.md oder GEMINI.md existiert und wie groß die volle Datei (geschätzte Tokens) ist. */
+export function agentsFileStatus(root: string): { file?: string; tokens: number } {
+  const file = KNOWLEDGE_FILES.find((f) => {
+    const full = path.join(root, f);
+    try { return fs.existsSync(full) && !fs.lstatSync(full).isSymbolicLink(); } catch { return false; }
+  });
+  if (!file) return { tokens: 0 };
+  const text = readSmall(path.join(root, file), 2 * 1024 * 1024);
+  if (!text?.trim()) return { file, tokens: 0 };
+  return { file, tokens: Math.ceil(text.length / 4) };
+}
 
 /** Projektwissen: AGENTS.md, sonst GEMINI.md, sonst Anfang der README – gekürzt auf etwa eine Seite. */
 export function projectKnowledge(root: string): { file: string; text: string; truncated: boolean } | undefined {

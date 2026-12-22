@@ -79,9 +79,11 @@ const PATTERNS: Pattern[] = [
   // ADO.NET/ODBC: Password=...; Pwd=...
   { kind: "password in connection string", re: /\b(?:password|pwd)\s*=\s*([^;'"`\s]+)/gi, group: 1, check: plausible },
   // Zuweisung mit Zeichenkette: apiKey = "…", "password": "…", token: '…'
-  { kind: "secret value", re: new RegExp(`[A-Za-z0-9_.-]*${KEYWORD}["']?\\s*[:=]\\s*(["'\`])([^"'\`\\r\\n]{6,})\\1`, "gi"), group: 2, check: plausible },
+  { kind: "secret value", re: new RegExp(`${KEYWORD}["']?\\s*[:=]\\s*(["'\`])([^"'\`\\r\\n]{6,})\\1`, "gi"), group: 2, check: plausible },
   // .env-Stil ohne Anführungszeichen: API_KEY=abc123…
-  { kind: "secret value", re: /^[ \t]*(?:export[ \t]+)?[A-Z][A-Z0-9_]*(?:KEY|SECRET|TOKEN|PASSWORD|PASSWD|PWD|CREDENTIALS?)[ \t]*[=:][ \t]*([^\s#'"`]{8,})[ \t]*$/gm, group: 1, check: plausible },
+  { kind: "secret value", re: /^[+-]?[ \t]*(?:export[ \t]+)?[A-Z][A-Z0-9_]*(?:KEY|SECRET|TOKEN|PASSWORD|PASSWD|PWD|CREDENTIALS?)[ \t]*[=:][ \t]*([^\s#'"`]{8,})[ \t]*$/gm, group: 1, check: plausible },
+  // YAML/Properties ohne Anführungszeichen (auch in einem Diff): password: hunter2abc. Nur mit Ziffer und ohne Codezeichen
+  { kind: "secret value", re: new RegExp(`^[+-]?[ \\t]*(?:-[ \\t]+)?[A-Za-z0-9_.-]{0,64}?${KEYWORD}[ \\t]*[:=][ \\t]*([^\\s#'"\`,;(){}<>\\[\\]]{8,})[ \\t]*$`, "gim"), group: 1, check: (v) => /\d/.test(v) && plausible(v) },
 ];
 
 const idOf = (source: string, kind: string, value: string) =>

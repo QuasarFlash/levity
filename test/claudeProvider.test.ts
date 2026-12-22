@@ -12,9 +12,11 @@ import {
 } from "../src/shared/provider";
 import {
   compareVersionDesc,
+  findBundledClaudeExecutable,
   findClaudeAcpEntry,
   findClaudeExecutable,
 } from "../src/acp/claudeProvider";
+import { checkClaudeKey, CLAUDE_MODELS_URL, isClaudeApiKey, isClaudeAuthError } from "../src/acp/claudeKey";
 
 function touch(filePath: string, mtimeMs?: number): void {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
@@ -166,6 +168,35 @@ describe("claudeProvider discovery", () => {
     }
   });
 
+  it("prefers the adapter's own binary, but skips an interrupted npm install", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "levity-claude-bundled-"));
+    try {
+      const home = path.join(root, "home");
+      const modules = path.join(root, "storage", "acp", "node_modules");
+      const adapterEntry = path.join(modules, "@agentclientprotocol", "claude-agent-acp", "dist", "index.js");
+      const pkg = path.join(modules, "@anthropic-ai", "claude-agent-sdk-win32-x64");
+      const bundled = path.join(pkg, "claude.exe");
+      const extension = path.join(home, ".vscode", "extensions", "anthropic.claude-code-2.1.351-win32-x64", "resources", "native-binary", "claude.exe");
+      const explicit = path.join(root, "own", "claude.exe");
+      for (const f of [adapterEntry, bundled, extension, explicit]) touch(f);
+      const opts = {
+        globalStoragePath: path.join(root, "storage"), adapterEntry, homeDir: home,
+        env: { LOCALAPPDATA: path.join(root, "local"), PATH: "" }, platform: "win32" as const, arch: "x64",
+      };
+
+      // Ohne package.json gilt das Plattformpaket als unvollständig
+      assert.equal(findBundledClaudeExecutable(adapterEntry, "win32", "x64"), undefined);
+      assert.equal(findClaudeExecutable(opts), extension);
+
+      touch(path.join(pkg, "package.json"));
+      assert.equal(findClaudeExecutable(opts), bundled);
+      assert.equal(findBundledClaudeExecutable(adapterEntry, "win32", "arm64"), undefined);
+      assert.equal(findClaudeExecutable({ ...opts, configuredExePath: explicit }), explicit);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("discovers adapter entry with priority: configured -> globalStorage -> newest _npx", () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "levity-claude-acp-"));
     try {
@@ -219,5 +250,34 @@ describe("claudeProvider discovery", () => {
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }
+  });
+});
+
+describe("Anthropic API key", () => {
+  const key = `sk-ant-api03-${"x".repeat(40)}`;
+
+  it("accepts API keys, but never subscription tokens or admin keys", () => {
+    assert.equal(isClaudeApiKey(` ${key} `), true);
+    for (const kind of ["oat01", "ort01", "admin01"]) assert.equal(isClaudeApiKey(`sk-ant-${kind}-${"x".repeat(40)}`), false);
+    for (const v of ["", "sk-ant-api03-short", `AIza${"x".repeat(40)}`, `${key} y`]) assert.equal(isClaudeApiKey(v), false);
+  });
+
+  it("checks the key once in a header and redacts it from errors", async () => {
+    const calls: { url: string; headers: Record<string, string> }[] = [];
+    const ok = await checkClaudeKey(key, async (url, init) => { calls.push({ url, headers: init.headers }); return { status: 200 }; });
+    assert.equal(ok.verdict, "ok");
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].url, CLAUDE_MODELS_URL);
+    assert.equal(calls[0].headers["x-api-key"], key);
+    assert.equal((await checkClaudeKey(key, async () => ({ status: 401 }))).verdict, "rejected");
+    assert.equal((await checkClaudeKey(key, async () => ({ status: 529 }))).verdict, "unverified");
+    const net = await checkClaudeKey(key, async () => { throw new Error(`failed for ${key}`); });
+    assert.equal(net.verdict, "unverified");
+    assert.ok(!net.error!.includes(key));
+  });
+
+  it("recognizes missing sign-in, not other errors", () => {
+    assert.equal(isClaudeAuthError(new Error("Authentication required")), true);
+    assert.equal(isClaudeAuthError(new Error("session/new timed out after 60000 ms")), false);
   });
 });

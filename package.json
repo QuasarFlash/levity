@@ -64,7 +64,9 @@
   ],
   "main": "./dist/extension.js",
   "l10n": "./l10n",
-  "activationEvents": [],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
   "contributes": {
     "viewsContainers": {
       "activitybar": [
@@ -114,6 +116,12 @@
         "category": "Levity"
       },
       {
+        "command": "levity.exportNotebookPack",
+        "title": "%cmd.exportNotebookPack%",
+        "category": "Levity",
+        "icon": "$(book)"
+      },
+      {
         "command": "levity.login",
         "title": "%cmd.login%",
         "category": "Levity"
@@ -131,6 +139,16 @@
       {
         "command": "levity.removeGeminiReserve",
         "title": "%cmd.removeGeminiReserve%",
+        "category": "Levity"
+      },
+      {
+        "command": "levity.setupClaudeKey",
+        "title": "%cmd.setupClaudeKey%",
+        "category": "Levity"
+      },
+      {
+        "command": "levity.removeClaudeKey",
+        "title": "%cmd.removeClaudeKey%",
         "category": "Levity"
       },
       {
@@ -529,6 +547,17 @@
           ],
           "default": "app",
           "markdownDescription": "%cfg.gemini.openIn%"
+        },
+        "levity.gemini.notebookPath": {
+          "type": "string",
+          "default": "",
+          "scope": "resource",
+          "markdownDescription": "%cfg.gemini.notebookPath%"
+        },
+        "levity.gemini.slimHandoff": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "%cfg.gemini.slimHandoff%"
         },
         "levity.answerBudget": {
           "type": "number",

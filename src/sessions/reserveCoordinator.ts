@@ -5,7 +5,7 @@ import * as path from "node:path";
 import type { AcpConnection } from "../agy/acpConnection";
 import { checkGeminiKey } from "../agy/keyCheck";
 import {
-  copySessionFilesWithRetry, GeminiReserve, isReserveSessionNewer, RESERVE_CREDIT_PAUSE_MS, ReserveAbort, syncNewerReserveSessions,
+  copySessionFilesWithRetry, GeminiReserve, isReserveSessionNewer, RESERVE_CREDIT_PAUSE_MS, ReserveAbort, sessionsInOtherWindows, syncNewerReserveSessions,
 } from "../features/geminiReserve";
 import type { FallbackReserve } from "../features/quotaFallback";
 import { tr } from "../l10n";
@@ -136,6 +136,11 @@ export class ReserveCoordinator implements vscode.Disposable {
   }
   isMuted(sessionId: string): boolean { return this.muted.has(sessionId); }
   muteSession(sessionId: string, on: boolean): void { if (on) this.muted.add(sessionId); else this.muted.delete(sessionId); }
+  /** Kennt das Abo dieses Modell? (Die Liste im Chat enthält auch Modelle, die es nur in der Reserve gibt.) */
+  planHasModel(panel: ChatPanel, value: string): boolean {
+    const rs = this.reservePanels.get(panel);
+    return !rs || !!modelOptOf(rs.aboConfig)?.options.some((o) => o.value === value);
+  }
   supportsModel(value: string): boolean { return (this.reserve.models ?? []).includes(value); }
 
   /** Wartet, bis beim Start neuere Reserve-Sitzungen ins echte HOME zurückkopiert wurden (vor dem Start von agy). */
@@ -158,6 +163,7 @@ export class ReserveCoordinator implements vscode.Disposable {
 
   private async doSyncSessionBack(sessionId: string): Promise<boolean> {
     if (!isReserveSessionNewer(sessionId, this.reserveHome, this.realHome)) return false;
+    if (sessionsInOtherWindows(this.reserveHome).has(sessionId)) return false;
     // Reserve-SQLite sauber schließen, damit .db-wal in .db geschrieben wird
     if (this.reserve.hasSession(sessionId) || this.reserve.hasTouched(sessionId)) {
       if (!this.reserve.hasBusy) await this.reserve.stopAndWait(2_000);
@@ -444,7 +450,7 @@ export class ReserveCoordinator implements vscode.Disposable {
     const output = usage?.outputTokens ?? 0;
     const cacheRead = usage?.cachedReadTokens ?? 0;
     const thought = usage?.thoughtTokens ?? 0;
-    const tokens = usage?.totalTokens ?? (input + output + thought);
+    const tokens = usage?.totalTokens ?? (input + output + cacheRead);
     if (!tokens) return;
     const before = this.budget();
     const next = addSpend(before, { usd: estimateReserveUsd(model, { input, output, cacheRead, thought }), tokens, cachedTokens: cacheRead });

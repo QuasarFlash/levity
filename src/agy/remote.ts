@@ -10,8 +10,8 @@ export function parseRemoteStatus(text: string): RemoteControlInfo {
   // „km-pc-hidden-vapor (find it at https://antigravity.google.com)“ → nur der Name
   const instance = /Instance name:\s*(.+)/i.exec(text)?.[1].replace(/\s*\(.*\)\s*$/, "").trim();
   const state: RemoteControlInfo["status"] = /not registered|unregistered/.test(status) ? "unregistered"
-    : /running|active|started|connected/.test(status) ? "running"
-    : /stopped|inactive|not running|disconnected/.test(status) ? "stopped" : "unknown";
+    : /stopped|inactive|not (?:running|active|started|connected)|disconnected/.test(status) ? "stopped"
+    : /running|active|started|connected/.test(status) ? "running" : "unknown";
   return { status: state, instance: instance && !/not assigned/i.test(instance) ? instance : undefined, text: text.trim() };
 }
 

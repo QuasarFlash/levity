@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **Claude without the Claude Code extension**: Claude sessions now use the unmodified Claude Code program that npm installs together with the ACP adapter, skip interrupted installs, and still fall back to an existing Claude Code installation. A new button in the Claude card updates the adapter to get new models.
+- **Your own Anthropic API key**: Enter or remove a key from the Claude card or the command palette. It is checked once, kept in VS Code's secret storage and passed only to the local Claude process. Subscription tokens are rejected, and a missing sign-in now shows a clear message instead of "Authentication required".
+- **Fixed – chats**: Reconnecting, changing the API key or updating the adapter no longer repeats old answers, aborts answers in other chats or leaves unused chats dead; the next message after a crash works again; closed Claude tabs end their process; images and context survive "take back" and quota waiting; several messages can wait for quota in one chat.
+- **Fixed – files**: Undo and Gemini (Web) edits keep non-UTF-8 files and BOMs intact, "Apply & save all" stops when a file changed in the meantime, and the Notebook export never overwrites a file it did not create.
+- **Fixed – secrets**: Mirrored diffs, Windows short names, data streams and links inside the project can no longer bring secret or ignored files into a Gemini (Web) package; more token names and unquoted YAML values are redacted.
+- **Fixed – quota and costs**: The Gemini Reserve (API) is only used after a fresh quota check and never while it is paused or off, its cost estimate uses agy's real token counts, and parallel chats no longer count the same quota twice.
+
 ## 0.9.1 – 2026-12-21
 
 - **Natural Multi-Round Gemini (Web) Handoff & `/handoff` Checkpoint**: Gemini (Web) now converses naturally in clean Markdown across multiple rounds without rigid code-block wrapping; type `/handoff` in Gemini whenever you are ready to copy a structured summary or diff block back into Levity. Includes three workflow presets (*Chat + `/handoff`*, *Review*, *Edit*), a visual token budget bar, collapsible *Already known / omitted* parts, **Inspect raw package** & **Copy again** actions, Shift+Click quick-copy (when 0 secrets and within budget), `/gemini` and `/mirror` slash commands, and 1-click **Send plan to agy/Claude** execution briefings.

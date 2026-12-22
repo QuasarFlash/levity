@@ -65,11 +65,13 @@ export function App() {
     : "";
   const claudeTabDot = state.claude?.installing ? "run"
     : (state.claude?.error || claudeHealth.level === "empty") ? "err"
-    : ((state.claude && !claudeReady && state.claude.adapterFound) || claudeHealth.level === "warn") ? "warn"
+    : ((state.claude && !claudeReady && state.claude.adapterFound) || state.claude?.needsAuth || claudeHealth.level === "warn") ? "warn"
     : "";
   const status = activeProvider === "claude"
     ? (state.claude?.installing
       ? t("Installing Claude ACP…")
+      : state.claude?.needsAuth
+        ? t("Not signed in")
       : state.claude?.accountLabel
         ? state.claude.accountLabel
         : claudeReady
@@ -83,7 +85,7 @@ export function App() {
           ? t("Not signed in")
           : `agy ${state.agy.version ?? ""}`.trim();
   const statusDot = activeProvider === "claude"
-    ? (state.claude?.installing ? "run" : (state.claude?.error || claudeHealth.level === "empty") ? "err" : (!claudeReady || claudeHealth.level === "warn") ? "warn" : "ok")
+    ? (state.claude?.installing ? "run" : (state.claude?.error || claudeHealth.level === "empty") ? "err" : (!claudeReady || state.claude?.needsAuth || claudeHealth.level === "warn") ? "warn" : "ok")
     : (state.agy.checking ? "run" : (!state.agy.found || agyHealth.level === "empty") ? "err" : (!ready || agyHealth.level === "warn") ? "warn" : "ok");
   const tools = state.tools;
   const toolCount = tools ? tools.mcp.length + tools.plugins.length + tools.schedules.length + (tools.skills?.length ?? 0) : 0;
@@ -233,7 +235,7 @@ function ClaudeCard({ c, groups, health }: {
 }) {
   const dot = c.installing ? "run"
     : (c.error || health.level === "empty") ? "err"
-    : (!c.available || health.level === "warn") ? "warn"
+    : (!c.available || c.needsAuth || health.level === "warn") ? "warn"
     : "ok";
   const title = c.accountLabel || "Claude";
   return (
@@ -249,6 +251,12 @@ function ClaudeCard({ c, groups, health }: {
             <button type="button" className="lv-btn sb-icon" title={t("New Claude session")} aria-label={t("New Claude session")}
               onClick={() => send({ type: "newSession", provider: "claude" })}>
               <Icon name="plus" size={12} />
+            </button>
+          )}
+          {c.available && (
+            <button type="button" className="lv-btn sb-icon" title={t("Update Claude ACP (new models)")} aria-label={t("Update Claude ACP (new models)")}
+              disabled={!!c.installing} onClick={() => send({ type: "installClaudeAcp" })}>
+              <Icon name="download" size={12} />
             </button>
           )}
           <button type="button" className="lv-btn sb-icon sb-q-refresh" title={t("Refresh")} aria-label={t("Refresh")}
@@ -270,7 +278,7 @@ function ClaudeCard({ c, groups, health }: {
 
       {!c.adapterFound && (
         <div className="sb-claude-note">
-          <div className="lv-muted sb-small">{t("Uses your local Claude Code login via @agentclientprotocol/claude-agent-acp (0 agy quota).")}</div>
+          <div className="lv-muted sb-small">{t("Runs Claude locally with your own Anthropic API key or an existing Claude Code sign-in (0 agy quota).")}</div>
           <button type="button" className="lv-btn primary" disabled={!!c.installing} onClick={() => send({ type: "installClaudeAcp" })}>
             <Icon name="download" size={12} /> {c.installing ? t("Installing…") : t("Install Claude ACP")}
           </button>
@@ -279,12 +287,32 @@ function ClaudeCard({ c, groups, health }: {
 
       {c.adapterFound && !c.binaryFound && !c.available && (
         <div className="sb-claude-note">
-          <div className="lv-muted sb-small">{t("Native Claude CLI binary not found. Install Claude Code or set levity.claude.executablePath.")}</div>
+          <div className="lv-muted sb-small">{t("Claude program file missing or incomplete. Reinstall Claude ACP or set levity.claude.executablePath.")}</div>
+          <button type="button" className="lv-btn primary" disabled={!!c.installing} onClick={() => send({ type: "installClaudeAcp" })}>
+            <Icon name="download" size={12} /> {c.installing ? t("Installing…") : t("Install Claude ACP")}
+          </button>
           <button type="button" className="lv-btn secondary" onClick={() => send({ type: "openSettings" })}>{t("Settings")}</button>
         </div>
       )}
 
-      {c.available && groups.length === 0 && !c.error && (
+      {c.available && c.needsAuth && (
+        <div className="sb-claude-note">
+          <div className="lv-muted sb-small">{c.apiKeySet
+            ? t("Anthropic did not accept the saved API key.")
+            : t("Claude is not signed in. Use your own Anthropic API key.")}</div>
+          <button type="button" className="lv-btn primary" onClick={() => send({ type: "claudeKey", action: "setup" })}>{t("Enter API key")}</button>
+        </div>
+      )}
+
+      {c.available && !c.needsAuth && (
+        <div className="sb-claude-note">
+          {c.apiKeySet
+            ? <button type="button" className="lv-btn" onClick={() => send({ type: "claudeKey", action: "remove" })}>{t("Remove API key")}</button>
+            : <button type="button" className="lv-btn" onClick={() => send({ type: "claudeKey", action: "setup" })}>{t("Use your own API key")}</button>}
+        </div>
+      )}
+
+      {c.available && !c.needsAuth && !c.apiKeySet && groups.length === 0 && !c.error && (
         <div className="sb-claude-note">
           <div className="lv-muted sb-small">{t("Ready · 0 agy quota · live quota appears after the first turn.")}</div>
         </div>
