@@ -787,7 +787,8 @@
     "check:brain": "tsx scripts/check-brain.ts",
     "package": "npm run build && vsce package --no-dependencies",
     "publish:openvsx": "ovsx publish --no-dependencies",
-    "publish:marketplace": "vsce publish --no-dependencies"
+    "publish:marketplace": "vsce publish --no-dependencies",
+    "site": "node scripts/site.mjs"
   },
   "devDependencies": {
     "@types/markdown-it": "^14.2.0",
@@ -798,6 +799,7 @@
     "@vitejs/plugin-react": "^6.3.1",
     "@vscode/vsce": "^4.1.1",
     "esbuild": "^0.28.2",
+    "gifenc": "^1.0.3",
     "markdown-it": "^15.0.3",
     "ovsx": "^1.5.0",
     "playwright-core": "^1.65.2",

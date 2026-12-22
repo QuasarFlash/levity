@@ -9,12 +9,14 @@
 [![Languages: EN · DE · ES · 简体中文](https://img.shields.io/badge/Languages-EN%20%C2%B7%20DE%20%C2%B7%20ES%20%C2%B7%20%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-6c63ff.svg)](#everything-else)
 [![Support on Ko-fi](https://img.shields.io/badge/Ko--fi-Support%20Levity-ff5e5b.svg?logo=ko-fi&logoColor=white)](https://ko-fi.com/levity_youtscheen)
 
+**[Website & live demo](https://youtscheenderechte.github.io/levity/)**
+
 **See what your agents do – and what they cost. Shape how they work.
 Keep your quota under control with local Analytics, an Active Quota Firewall, Prompt Cache diagnostics, and a built-in local Claude ACP backend.**
 
 Levity is a visual Multi-ACP agent chat and observability cockpit for the Antigravity CLI (`agy`) **and** local **Claude Code ACP** (`@agentclientprotocol/claude-agent-acp`) in VS Code and Open VSX editors – fully localized in **English, Deutsch, Español and 简体中文**, with **zero telemetry**. agy hands work to subagents, teams and swarms – Levity shows you who does what, what it costs, compares runs side by side, stops runaway loops automatically, and lets you switch to Claude or your Gemini Reserve when a quota runs out.
 
-![Three subagents run in parallel: live agent cards in the chat, the agent map with a nested subagent, a hover card that restarts a subagent with another model, and the quota receipt with the cost per agent](media/screenshots/blackbox.gif)
+![Levity in VS Code: three subagents work in parallel in the chat, then the changed files and the quota receipt with the cost per agent appear](media/screenshots/hero.gif)
 
 > Levity is an independent open-source project. It is **not affiliated with, endorsed by or sponsored by Google or Anthropic.**
 > "Antigravity" and "Gemini" are trademarks of Google LLC.
@@ -33,14 +35,16 @@ and to understand where your quota went – you need to see what happened under 
 - **Time-Travel Swarm Replay & A/B Run Compare**: scrub a finished run with a synchronized token & prompt-cache burn curve, jump straight to anomalies (*Errors*, *Cache drops*, *Spikes*), inspect the live cursor file trace, **Fork from here** into a new chat, or compare two runs side by side (KPI deltas, normalized burn overlay, edited-file diff matrix, Markdown benchmark copy, and offline SHA-256 CSP HTML export).
 - **Active Quota Firewall (Swarm Watchdog)**: detects looping, stalled, or high-burn subagents and can automatically stop confirmed tool loops (`levity.watchdogAction`, `levity.watchdogSensitivity`) before they drain your weekly quota.
 
-![Swarm replay: one lane per agent, the scrubber runs through the session and shows each step](media/screenshots/replay.gif)
+![Swarm replay: one lane per agent, the token curve on top, activity, files and messages below](media/screenshots/replay.png)
 
 ## 2 · Your quota, under control
 
 Antigravity quotas can run out fast – especially when subagents work in parallel. **Levity doesn't give you more
 quota.** It shows where it goes, helps you spend less of it, and keeps you working when a pot is empty.
 
-![The Usage card in the sidebar shows % used per quota with a time marker, reset time and forecast; the status bar shows the most used quota and a tooltip with every quota](media/screenshots/quota.gif)
+<img src="media/screenshots/quota.png" width="330" alt="Levity sidebar: percent used per quota, reset times, forecast and sessions">
+
+![Usage Analytics: quota used, tokens, cache hit rate and daily activity](media/screenshots/analytics.png)
 
 **See it coming**
 - **% used, live** in the sidebar and the status bar – with a time marker that shows how much of the window has
@@ -90,7 +94,7 @@ All of this stays within your own plan and Google's terms – see [Google's Anti
 
 Once you see how your agents work, take control: define your own agents and orchestrate them as a team.
 
-![Agent Studio: an agent gets its own MCP server and skill, a team is built with clicks and re-wired like a node editor, then runs in a new chat stage by stage](media/screenshots/studio.gif)
+![Agent Studio: a team of four agents in three stages, as a form and as a visual board](media/screenshots/studio.png)
 
 - **Agent Studio**: create subagents with a form instead of hand-written Markdown – model, tools, shell policy,
   instructions – and give each agent **its own MCP servers, plugins and skills**.
@@ -321,6 +325,7 @@ npm run typecheck && npm test
 npm run package          # builds levity-<version>.vsix
 npm run tour             # opens an isolated VS Code with the newest .vsix and saves screenshots to .tour/shots
 npm run tour -- --live   # … including a real agy prompt (uses quota; the session is deleted afterwards)
+npm run build && npm run site   # regenerates the website and README pictures from sample data
 npm run check:brain      # after an agy update: does agy's brain folder still look the way Levity reads it?
 ```
 

@@ -30,3 +30,6 @@ media/**
 .levity/**
 AGENTS.md
 tsconfig.test.json
+
+# Webseite (GitHub Pages)
+site/**

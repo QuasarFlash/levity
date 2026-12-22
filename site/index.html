@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Levity: see what your coding agents do, and what they cost</title>
+<meta name="description" content="Free, open-source VS Code extension for the Antigravity CLI and Claude. Watch every subagent live, replay runs and keep your quota under control. No telemetry.">
+<meta property="og:title" content="Levity: open the black box of your coding agents">
+<meta property="og:description" content="Watch every subagent live, replay runs, keep your quota under control. Free, MIT, no telemetry.">
+<meta property="og:image" content="https://youtscheenderechte.github.io/levity/img/replay.png">
+<link rel="icon" href="img/icon.png">
+<style>
+:root{--bg:#101116;--panel:#181a21;--line:#2b2e39;--fg:#eceaf4;--mut:#a5a5b6;--vio:#a99cff;--cy:#5ec8e5;--or:#ff9a5c;--mono:ui-monospace,"Cascadia Code",Consolas,Menlo,monospace}
+*{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:20px}
+body{margin:0;background:var(--bg);color:var(--fg);font:17px/1.6 system-ui,"Segoe UI",sans-serif}
+a{color:var(--cy)}img,iframe{display:block;width:100%;height:auto;border:1px solid var(--line);border-radius:10px;background:#1f1f1f}
+:focus-visible{outline:2px solid var(--vio);outline-offset:3px}
+.w{width:min(1120px,100% - 40px);margin:auto}
+nav{display:flex;align-items:center;gap:26px;padding:20px 0;font-size:15px}nav a{color:var(--mut);text-decoration:none}nav a:hover{color:var(--fg)}
+.logo{display:flex;align-items:center;gap:10px;margin-right:auto;font-weight:700;font-size:18px;color:var(--fg)!important}.logo img{width:30px;border:0;border-radius:7px}
+h1,h2{line-height:1.06;letter-spacing:-.035em;font-weight:750;margin:0;text-wrap:balance}
+h1{font-size:clamp(42px,7.4vw,88px)}h2{font-size:clamp(30px,4.2vw,50px)}
+p{color:var(--mut);max-width:60ch;margin:16px 0}strong{color:var(--fg);font-weight:600}
+header{padding:56px 0 0}.lead{font-size:20px}
+.btns{display:flex;flex-wrap:wrap;gap:12px;margin:28px 0 48px}
+.b{padding:12px 20px;border-radius:8px;border:1px solid var(--line);color:var(--fg);text-decoration:none;font-weight:600}.b:hover{border-color:var(--vio)}
+.b.p{background:var(--fg);color:var(--bg);border-color:var(--fg)}.b.p:hover{background:#fff}
+/* Spuren wie im Swarm Replay: jeder Abschnitt ist ein Agent auf der Zeitleiste */
+section{padding:88px 0 0}
+.lane{display:flex;align-items:center;gap:12px;font:13px var(--mono);color:var(--mut);margin-bottom:26px}
+.lane::before{content:"";width:11px;height:11px;border-radius:50%;background:var(--c)}
+.lane::after{content:"";flex:1;height:7px;border-radius:9px;opacity:.75;background:radial-gradient(circle at 3.5px 50%,var(--c) 3px,transparent 3.5px) 0 0/38px 100%,color-mix(in srgb,var(--c) 20%,transparent)}
+.two{display:grid;grid-template-columns:1fr 330px;gap:56px;align-items:center}
+ul{list-style:none;padding:0;margin:26px 0 0}li{padding:13px 0;border-top:1px solid var(--line);color:var(--mut);max-width:62ch}
+.shot{margin-top:34px}iframe{height:640px}
+.pair{display:grid;grid-template-columns:repeat(2,1fr);gap:0 56px}.pair h3{margin:0 0 4px;font-size:20px}.pair div{border-top:1px solid var(--line);padding:22px 0}.pair p{margin:0}
+code{font:.88em var(--mono);color:var(--fg);background:var(--panel);padding:2px 6px;border-radius:5px}
+ol{padding-left:22px;color:var(--mut)}ol li{border:0;padding:6px 0;list-style:decimal}
+footer{margin-top:96px;border-top:1px solid var(--line);padding:28px 0 48px;font-size:14px}footer p{font-size:14px;max-width:80ch}
+@media(max-width:800px){.two,.pair{grid-template-columns:1fr}.two>img{max-width:330px}nav a:not(.logo):not(.k){display:none}section{padding-top:64px}header{padding-top:28px}iframe{height:560px}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+<div class="w">
+<nav aria-label="Main"><a class="logo" href="#top"><img src="img/icon.png" alt="">Levity</a><a href="#replay">Live demo</a><a href="#quota">Quota</a><a href="#install">Install</a><a class="k" href="https://github.com/YoutscheenDerEchte/levity">GitHub</a></nav>
+<main id="top">
+<header>
+<h1>Your agents are busy. See&nbsp;what&nbsp;they&nbsp;do.</h1>
+<p class="lead">Levity is a free VS&nbsp;Code extension for Google's Antigravity CLI and Claude. It shows every subagent while it works, what it costs, and stops the ones that run in circles.</p>
+<div class="btns"><a class="b p" href="https://marketplace.visualstudio.com/items?itemName=Levity.levity">Install for VS Code</a><a class="b" href="https://open-vsx.org/extension/Levity/levity">Get it on Open VSX</a></div>
+<picture><source media="(prefers-reduced-motion:reduce)" srcset="img/map.png"><img src="img/hero.gif" width="1100" height="680" alt="Levity in VS Code: three subagents work in parallel in the chat, then the changed files and the quota receipt appear"></picture>
+</header>
+
+<section id="replay" style="--c:var(--vio)">
+<div class="lane">swarm replay</div>
+<h2>Rewind a run and find the step that went wrong</h2>
+<p>This is the real replay view with a sample session. Press play, drag the slider, or click a dot. Every run can be saved as one HTML file like this and shared with your team.</p>
+<div class="shot"><iframe src="demo.html" title="Interactive Swarm Replay demo" loading="lazy"></iframe></div>
+<p><a href="demo.html">Open the demo in full size</a></p>
+</section>
+
+<section id="quota" style="--c:var(--or)">
+<div class="lane">quota</div>
+<div class="two"><div>
+<h2>Know when your quota runs out before it does</h2>
+<ul>
+<li><strong>Always in view.</strong> Percent used per quota, when it resets, and a forecast if you are using it too fast.</li>
+<li><strong>A receipt after each answer.</strong> What it cost, per agent, and how much came from the cache.</li>
+<li><strong>A stop for loops.</strong> When a subagent repeats the same call, Levity ends the run.</li>
+<li><strong>A way to continue.</strong> Switch to another model of your plan, to Claude, or to your own Gemini API key.</li>
+</ul></div>
+<img src="img/quota.png" width="660" height="1240" loading="lazy" alt="Levity sidebar with quota bars, reset times, sessions and agents"></div>
+<img class="shot" src="img/analytics.png" width="2200" height="1520" loading="lazy" alt="Usage Analytics: quota used, tokens, cache hit rate and a chart of daily activity">
+</section>
+
+<section style="--c:var(--cy)">
+<div class="lane">agent studio</div>
+<h2>Build a team once, start it with one click</h2>
+<p>Give each agent its own model, tools and instructions, then connect them: first map the code, then test and review in parallel, then sum up. Teams are plain YAML files in your repository.</p>
+<img class="shot" src="img/studio.png" width="2320" height="1280" loading="lazy" alt="Agent Studio: a team of four agents, connected in three stages">
+</section>
+
+<section style="--c:#73c991">
+<div class="lane">privacy</div>
+<h2>Nothing goes to us. There is no server.</h2>
+<div class="pair shot">
+<div><h3>No telemetry</h3><p>Usage statistics are stored only on your computer, without your prompts.</p></div>
+<div><h3>Your own accounts</h3><p>Prompts go to the agent you chose, under your account. Levity never reads sign-in tokens.</p></div>
+<div><h3>Open source</h3><p>MIT licence. Every line is <a href="https://github.com/YoutscheenDerEchte/levity">on GitHub</a>.</p></div>
+<div><h3>Four languages</h3><p>English, Deutsch, Español and 简体中文.</p></div>
+</div>
+</section>
+
+<section id="install" style="--c:var(--vio)">
+<div class="lane">install</div>
+<h2>Ready in three steps</h2>
+<ol>
+<li>Install Levity from the <a href="https://marketplace.visualstudio.com/items?itemName=Levity.levity">VS Code Marketplace</a> or <a href="https://open-vsx.org/extension/Levity/levity">Open VSX</a>, or run <code>code --install-extension Levity.levity</code></li>
+<li>Open the Levity sidebar. It sets up <code>agy</code> for you, or you start with Claude and your own API key.</li>
+<li>Ask for something big and watch the agents split it up.</li>
+</ol>
+</section>
+</main>
+<footer><p>Levity is an independent open-source project, not affiliated with, endorsed by or sponsored by Google or Anthropic. "Antigravity" and "Gemini" are trademarks of Google LLC. Pictures show sample data.</p>
+<p><a href="https://github.com/YoutscheenDerEchte/levity/blob/main/CHANGELOG.md">Changelog</a> · <a href="https://github.com/YoutscheenDerEchte/levity/issues">Report a problem</a> · <a href="https://ko-fi.com/levity_youtscheen">Support on Ko-fi</a></p></footer>
+</div>
+</body>
+</html>
