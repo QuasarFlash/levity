@@ -2,7 +2,7 @@
   "name": "levity",
   "displayName": "Levity – Antigravity's Black Box, Agents, Quota & Claude ACP",
   "description": "%ext.description%",
-  "version": "0.10.0",
+  "version": "0.10.1",
   "publisher": "Levity",
   "license": "MIT",
   "repository": {
@@ -12,7 +12,7 @@
   "bugs": {
     "url": "https://github.com/YoutscheenDerEchte/levity/issues"
   },
-  "homepage": "https://github.com/YoutscheenDerEchte/levity#readme",
+  "homepage": "https://youtscheenderechte.github.io/levity/",
   "sponsor": {
     "url": "https://ko-fi.com/levity_youtscheen"
   },

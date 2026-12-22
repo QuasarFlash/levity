@@ -45,10 +45,10 @@ const agents = (k) => ({ type: "agents", nodes: [
 const u = (update) => ({ type: "update", update });
 const say = (text) => u({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } });
 const chatStart = [
-  { type: "init", init: { sessionId: "s0", title: "Refactor the checkout flow", locale: "en", resumed: false, workspace: "C:/shop", provider: "agy", configOptions: [
+  { type: "init", init: { sessionId: "s0", title: "Refactor the checkout flow", locale: "en", resumed: true, workspace: "C:/shop", provider: "agy", configOptions: [
     { id: "model", name: "Model", type: "select", category: "model", currentValue: "p", options: [{ value: "p", name: "Gemini 3.1 Pro" }] }] } },
-  { type: "replayDone" }, { type: "agentSupport", support: { status: "ok", testedWith: "1.5.27", agyVersion: "1.5.27" } },
-  u({ sessionUpdate: "user_message_chunk", content: { type: "text", text: "Refactor the checkout flow. Check tests and security in parallel." } }), { type: "turnStart" },
+  { type: "agentSupport", support: { status: "ok", testedWith: "1.5.27", agyVersion: "1.5.27" } },
+  u({ sessionUpdate: "user_message_chunk", content: { type: "text", text: "Refactor the checkout flow. Check tests and security in parallel." } }), { type: "replayDone" }, { type: "turnStart" },
   say("I'll split this up: one agent maps the code, one writes tests, one checks security."),
   ...crew.map(([id, role]) => u({ sessionUpdate: "tool_call", toolCallId: `tc-${id}`, title: "invoke_subagent", name: "invoke_subagent", kind: "other", status: "in_progress", rawInput: { Role: role, TypeName: "research", Prompt: role } })),
 ];
@@ -75,6 +75,29 @@ const studio = [{ type: "init", locale: "en", hasWorkspace: true }, { type: "sta
   teams: [{ id: "t", name: "Release check", scope: "workspace", path: "C:/shop/.agents/teams/release.yaml", members: [
     { id: "a", agent: "research", model: "flash_lite", brief: "Map the code this release touches." }, { id: "b", agent: "research", model: "flash", brief: "Write and run missing tests.", after: ["a"] },
     { id: "c", agent: "research", model: "pro", brief: "Look for security problems.", after: ["a"] }, { id: "d", agent: "self", model: "inherit", brief: "Sum up: ship it or not?", after: ["b", "c"] }] }] }];
+
+const OLD = `export function applyDiscount(cart: Cart, code: string) {
+  const pct = CODES[code];
+  return cart.total - pct;
+}`, NEW = `export function applyDiscount(cart: Cart, code: string) {
+  const pct = CODES[code] ?? 0;
+  return cart.total * (1 - pct / 100);
+}`;
+const tool = (toolCallId, kind, title, o) => u({ sessionUpdate: "tool_call", toolCallId, kind, title, status: "completed", ...o });
+const chat = [chatStart[0], chatStart[1],
+  u({ sessionUpdate: "user_message_chunk", content: { type: "text", text: "Discount codes take off cents instead of percent. Fix it." } }), { type: "replayDone" }, { type: "turnStart" },
+  tool("r", "read", "Read cart.ts", { locations: [{ path: "C:/shop/src/checkout/cart.ts" }] }),
+  tool("e", "edit", "Edit cart.ts", { locations: [{ path: "C:/shop/src/checkout/cart.ts" }], content: [{ type: "diff", path: "C:/shop/src/checkout/cart.ts", oldText: OLD, newText: NEW }] }),
+  tool("x", "execute", "npm test", { rawInput: { CommandLine: "npm test" }, rawOutput: { output: "48 passed", exit_code: 0 } }),
+  say("Fixed. `applyDiscount` subtracted the raw number; it now takes a percentage, and unknown codes change nothing. All 48 tests pass."),
+  { type: "turnEnd", stopReason: "end_turn" },
+  { type: "changes", set: { id: "c", files: [{ path: "C:/shop/src/checkout/cart.ts", rel: "src/checkout/cart.ts", status: "modified", added: 2, removed: 2, undoable: true }] } },
+  { type: "receipt", receipt: { buckets: [{ group: "Gemini models", window: "5h", used: 0.008, remaining: 0.412 }], totalTokens: 11800, ms: 21000, agents: [], cache: { hitRate: 0.91, cachedTokens: 10700, inputTokens: 11800, isMiss: false } } },
+];
+const part = (key, kind, label, tokens, o = {}) => ({ key, kind, label, tokens, truncated: false, excluded: false, known: false, dropped: false, removable: true, ...o });
+const gemini = [chatStart[0], chatStart[1], { type: "replayDone" }, { type: "handoffPreview", preview: { id: "h", level: "normal", mode: "chat", question: "Why is the discount applied twice when the cart is reloaded?",
+  parts: [part("q", "question", "Question", 16, { removable: false }), part("a", "file", "src/checkout/cart.ts", 1840), part("b", "import", "src/checkout/payment.ts", 1210), part("c", "import", "src/config.ts", 260), part("d", "diff", "git diff", 730), part("m", "map", "Project map", 540)],
+  totalTokens: 4596, budget: 15000, overBudget: false, findings: [{ id: "f", part: "src/config.ts", line: 12, kind: "API key", sample: "sk_l…9f2", unredacted: false }], skipped: [{ label: ".env", reason: "secret" }], canFollowUp: false, newChat: true, needRound: 0 } }];
 
 // ---------- Browser ----------
 const exe = [process.env.CHROME_EXE, "C:/Program Files/Google/Chrome/Application/chrome.exe", "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", "/usr/bin/google-chrome", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"].find((p) => p && fs.existsSync(p));
@@ -120,11 +143,19 @@ if (want("hero")) {
   await s.page.waitForTimeout(300); await snap(4500);
   await gif(path.join(root, "media/screenshots/hero.gif"), shots); fs.copyFileSync(path.join(root, "media/screenshots/hero.gif"), img("hero.gif")); await s.page.close();
 }
-const still = async (name, entry, w, h, msgs, act) => { if (!want(name)) return; const s = await open([[entry]], w, h); await s.post(entry, msgs); await s.page.waitForTimeout(900); if (act) { await act(s.in(entry), s); await s.page.waitForTimeout(600); } await s.page.screenshot({ path: img(`${name}.png`) }); await s.page.close(); };
+const still = async (name, entry, w, h, msgs, act) => { if (!want(name)) return; const s = await open([[entry]], w, h); await s.post(entry, msgs); await s.page.waitForTimeout(900); if (act) { await act(s.in(entry), s); await s.page.waitForTimeout(600); } const shot = path.join(root, "media/screenshots", `${name}.png`); await s.page.screenshot({ path: shot }); if (name !== "catalog") fs.copyFileSync(shot, img(`${name}.png`)); await s.page.close(); };
 await still("quota", "sidebar", 330, 620, [sidebar()]);
 await still("analytics", "analytics", 1100, 760, analytics);
 await still("map", "agents", 1000, 560, [{ type: "init", title: "Refactor the checkout flow", locale: "en" }, { ...agents(4), title: "Refactor the checkout flow" }]);
 await still("studio", "studio", 1160, 640, studio, async (f) => { await f.getByText("Team presets").first().click(); await f.locator(".st-item").first().click(); });
+await still("chat", "chat", 900, 540, chat, (f) => f.evaluate(() => document.querySelectorAll("*").forEach((e) => { e.scrollTop = 0; })));
+await still("gemini", "chat", 760, 560, gemini);
+if (want("catalog")) {
+  const src = fs.readFileSync(path.join(root, "src/agy/catalog.ts"), "utf8"), out = path.join(root, "node_modules/.cache/levity-catalog.mjs");
+  await build({ stdin: { contents: src, resolveDir: path.join(root, "src/agy"), loader: "ts" }, bundle: true, platform: "node", format: "esm", external: ["vscode"], outfile: out });
+  const { RECOMMENDED_MCP } = await import(pathToFileURL(out));
+  await still("catalog", "catalog", 1000, 640, [{ type: "init", locale: "en", tab: "mcp" }, { type: "catalog", plugins: [], mcp: RECOMMENDED_MCP, errors: [], loading: false, workspace: "C:/shop" }, { type: "installed", plugins: [], mcp: [RECOMMENDED_MCP[0].name] }]);
+}
 if (want("demo")) {
   const out = path.join(root, "node_modules/.cache/levity-site.mjs");
   await build({ stdin: { contents: `export { demoReplayData } from "./src/agents/demoReplay"; export { replayHtml } from "./src/agents/replay";`, resolveDir: root, loader: "ts" }, bundle: true, platform: "node", format: "esm", outfile: out, banner: { js: `import{createRequire}from"node:module";const require=createRequire(import.meta.url);` },
@@ -134,7 +165,7 @@ if (want("demo")) {
   const page = await browser.newPage({ viewport: { width: 1100, height: 680 }, deviceScaleFactor: 2 });
   page.on("pageerror", (e) => console.log("SEITENFEHLER demo", e.message));
   await page.goto(pathToFileURL(path.join(root, "site/demo.html")).href); await page.waitForTimeout(800);
-  await page.locator(".rp-scrub").fill("48000"); await page.evaluate(() => document.activeElement.blur()); await page.waitForTimeout(400); await page.screenshot({ path: img("replay.png") });
+  await page.locator(".rp-scrub").fill("48000"); await page.evaluate(() => document.activeElement.blur()); await page.waitForTimeout(400); await page.screenshot({ path: img("replay.png") }); fs.copyFileSync(img("replay.png"), path.join(root, "media/screenshots/replay.png"));
 }
 await browser.close();
 for (const f of fs.readdirSync(img(""))) console.log(f, Math.round(fs.statSync(img(f)).size / 1024), "KB");

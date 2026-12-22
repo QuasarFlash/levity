@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.10.1 – 2026-12-22
+
+- **New website with a live demo**: Try the swarm replay in your browser at [youtscheenderechte.github.io/levity](https://youtscheenderechte.github.io/levity/).
+- **New store page**: Shorter description and new pictures of the current interface. The extension itself works exactly as in 0.10.0.
+
 ## 0.10.0 – 2026-12-22
 
 - **Claude without the Claude Code extension**: Claude sessions now use the unmodified Claude Code program that npm installs together with the ACP adapter, skip interrupted installs, and still fall back to an existing Claude Code installation. A new button in the Claude card updates the adapter to get new models.
