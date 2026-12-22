@@ -8,6 +8,7 @@ import { extractStepFileTarget } from "../../src/shared/prSummary";
 import { Markdown } from "../chat/Markdown";
 import { Icon } from "./Icon";
 import { t } from "./i18n";
+import { fmtTokens } from "./format";
 
 /** Anzeigename eines Model-Werts von invoke_subagent. */
 export function subagentModelLabel(model: string): string {
@@ -31,9 +32,7 @@ export function stateLabel(state: AgentNode["state"]): string {
 }
 
 export function tokens(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1000) return `${(n / 1000).toFixed(n >= 10_000 ? 0 : 1)}k`;
-  return String(n);
+  return fmtTokens(n);
 }
 
 export function elapsed(node: AgentNode, now: number): string | undefined {

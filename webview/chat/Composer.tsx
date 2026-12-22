@@ -8,7 +8,7 @@ import { argChoices, buildSlashItems, filterSlash, parseSlash, slashAt, type Sla
 import { formatTokens } from "./exportMarkdown";
 import type { QueuedPrompt } from "./state";
 import { Icon } from "../shared/Icon";
-import { t } from "../shared/i18n";
+import { getLocale, t } from "../shared/i18n";
 import { onHostMessage, post } from "../shared/vscode";
 
 interface Props {
@@ -111,6 +111,15 @@ export function Composer(p: Props) {
   const [libQuery, setLibQuery] = useState("");
   const slashList = useRef<HTMLUListElement>(null);
   const ta = useRef<HTMLTextAreaElement>(null);
+  const root = useRef<HTMLDivElement>(null);
+  // Höhe des Eingabefelds, damit Menüs darüber nie oben aus dem Fenster ragen
+  useEffect(() => {
+    const el = root.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => el.style.setProperty("--composer-top", `${Math.max(120, Math.round(el.getBoundingClientRect().top))}px`));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
   const pendingCaret = useRef<number | null>(null);
   const lastReq = useRef(0);
 
@@ -342,6 +351,7 @@ export function Composer(p: Props) {
     if (ctx?.selection && ctxOn.selection) extras.selection = true;
     if (ctx?.problems.length && ctxOn.problems) extras.problems = true;
     p.onHandoff({ text: v, mentions: mentions.filter((m) => v.includes(`@${m.rel}`)), extras, quickCopy });
+    if (images.length) setImageError(t("Images are not copied to Gemini (Web) – add them there yourself."));
     setText("");
     setMentions([]);
   }
@@ -400,7 +410,7 @@ export function Composer(p: Props) {
   const libList = p.prompts.filter((x) => !libQuery || `${x.name} ${x.text}`.toLowerCase().includes(libQuery.toLowerCase()));
 
   return (
-    <div className={`composer ${modeClass} ${p.busy ? "busy" : ""} ${dragging ? "dragging" : ""}`}
+    <div ref={root} className={`composer ${modeClass} ${p.busy ? "busy" : ""} ${dragging ? "dragging" : ""}`}
       onDragOver={(e) => { if ([...e.dataTransfer.items].some((i) => i.type.startsWith("image/"))) { e.preventDefault(); setDragging(true); } }}
       onDragLeave={() => setDragging(false)}
       onDrop={onDrop}>
@@ -440,7 +450,7 @@ export function Composer(p: Props) {
                 setFileOverride({ key: fileKey, on: next });
                 if (!alreadyShared) setCtxOn({ ...ctxOn, file: next });
               }}>
-              <Icon name="file" size={11} /> {ctxName}
+              <Icon name="file" size={11} /> <span className="ctx-chip-name">{ctxName}</span>
               {alreadyShared && !fileAttached && <span className="ctx-eco-tag">{t("shared")}</span>}
             </button>
           )}
@@ -460,7 +470,7 @@ export function Composer(p: Props) {
           {images.map((img) => (
             <span key={img.id} className="ctx-image" title={img.name}>
               <img src={img.url} alt={img.name ?? ""} />
-              <button className="ctx-image-x" title={t("Remove")} onClick={() => setImages((cur) => cur.filter((x) => x.id !== img.id))}><Icon name="x" size={10} /></button>
+              <button className="ctx-image-x" title={t("Remove")} aria-label={`${t("Remove")}: ${img.name ?? t("Image")}`} onClick={() => { setImageError(null); setImages((cur) => cur.filter((x) => x.id !== img.id)); }}><Icon name="x" size={10} /></button>
             </span>
           ))}
         </div>
@@ -474,9 +484,9 @@ export function Composer(p: Props) {
             <span className="slash-count">{slash.length}</span>
           </div>
           {slash.length === 0 && <div className="popover-empty">{t("No matching command")}</div>}
-          <ul ref={slashList} role="listbox" aria-label={t("Commands")}>
+          <ul id="lv-ac" ref={slashList} role="listbox" aria-label={t("Commands")}>
             {slash.map((c, i) => (
-              <SlashRow key={c.key} item={c} on={i === activeIdx} header={i === 0 || slash[i - 1].group !== c.group}
+              <SlashRow key={c.key} id={`lv-ac-${i}`} item={c} on={i === activeIdx} header={i === 0 || slash[i - 1].group !== c.group}
                 query={slashQuery} onPick={() => { pickSlash(c); ta.current?.focus(); }} onHover={() => setIdx(i)} />
             ))}
           </ul>
@@ -486,9 +496,9 @@ export function Composer(p: Props) {
       {slashOpen && argItem && args.length > 0 && (
         <div className="popover slash-menu">
           <div className="slash-head"><span>/{argItem.name} — {t(argItem.description)}</span></div>
-          <ul ref={slashList} role="listbox">
+          <ul id="lv-ac" ref={slashList} role="listbox" aria-label={argItem.name}>
             {args.map((a, i) => (
-              <li key={a.value} role="option" aria-selected={i === activeIdx} className={`slash-row ${i === activeIdx ? "on" : ""}`}
+              <li key={a.value} id={`lv-ac-${i}`} role="option" aria-selected={i === activeIdx} className={`slash-row ${i === activeIdx ? "on" : ""}`}
                 onMouseEnter={() => setIdx(i)} onMouseDown={(e) => { e.preventDefault(); pickArg(a.value); }}>
                 <span className="popover-check">{a.current && <Icon name="check" size={12} />}</span>
                 <span className="slash-name">{a.name}</span>
@@ -500,19 +510,19 @@ export function Composer(p: Props) {
       )}
       {library && (
         <PromptLibrary list={libList} query={libQuery} setQuery={setLibQuery} canSave={!!text.trim()}
-          onClose={() => setLibrary(false)}
+          onClose={(refocus) => { setLibrary(false); if (refocus) ta.current?.focus(); }}
           onInsert={(x) => { setInput(x.text); setLibrary(false); ta.current?.focus(); }}
           onSave={() => { p.onSavePrompt(text); }}
           onDelete={p.onDeletePrompt} />
       )}
       {mentionOpen && !slashLen && (
-        <ul className="popover slash files" role="listbox" aria-label={t("Mention a file")}>
+        <ul id="lv-ac" className="popover slash files" role="listbox" aria-label={t("Mention a file")}>
           <li className="popover-title">{t("Mention a file")}</li>
           {fileList.length === 0 && <li className="popover-empty">{t("No matching files")}</li>}
           {fileList.map((f, i) => {
             const cut = f.rel.lastIndexOf("/");
             return (
-              <li key={f.path + f.rel} role="option" aria-selected={i === activeIdx} className={i === activeIdx ? "on" : ""}
+              <li key={f.path + f.rel} id={`lv-ac-${i}`} role="option" aria-selected={i === activeIdx} className={i === activeIdx ? "on" : ""}
                 onMouseDown={(e) => { e.preventDefault(); pickFile(f); }} title={f.path}>
                 <Icon name="file" size={13} />
                 <span className="file-name">{f.rel.slice(cut + 1)}</span>
@@ -534,6 +544,7 @@ export function Composer(p: Props) {
         onBlur={() => { setDismissed(mentionKey); setSlashDismissed(slashKey); }}
         disabled={p.disabled}
         aria-label={p.provider === "claude" ? t("Ask Claude anything…") : t("Ask agy anything…")}
+        aria-autocomplete="list" aria-controls={listLen ? "lv-ac" : undefined} aria-activedescendant={listLen ? `lv-ac-${activeIdx}` : undefined}
       />
       {mentions.some((m) => text.includes(`@${m.rel}`)) && (
         <div className="mention-chips">
@@ -583,12 +594,13 @@ export function Composer(p: Props) {
         )}
         {ctxPct !== undefined && (
           <button type="button" className={`cb-ctx ${compactSuggested || ctxPct >= 80 ? "warn" : ""}`} disabled={p.busy || p.disabled}
-            title={`${t("Context")}: ${p.context!.used.toLocaleString()} / ${p.context!.size.toLocaleString()}\n${t("Click to compact the conversation (/compact)")}`}
+            title={`${t("Context")}: ${p.context!.used.toLocaleString(getLocale())} / ${p.context!.size.toLocaleString(getLocale())}\n${t("Click to compact the conversation (/compact)")}`}
             onClick={() => p.onSend({ text: "/compact", attachments: [] })}>
             <span className="cb-ctx-ring" style={{ ["--p" as string]: `${Math.min(100, ctxPct)}` }} />{ctxPct}%
           </button>
         )}
-        <button type="button" className="lv-btn cb-gemini" title={t("Ask Gemini (Web) via the clipboard – 0 agy quota. Nothing is sent to agy. Shift+Click skips preview if 0 secrets.")}
+        <span className="cb-end">
+        <button type="button" className="lv-btn cb-gemini" title={!text.trim() && !ctx?.selection ? t("Type a question or select code first – then ask Gemini (Web) with 0 agy quota.") : t("Ask Gemini (Web) via the clipboard – 0 agy quota. Nothing is sent to agy. Shift+Click skips preview if 0 secrets.")}
           onClick={(e) => handoff(e.shiftKey)} disabled={!text.trim() && !ctx?.selection}>
           <Icon name="sparkles" size={12} /> {t("Gemini (Web)")}
         </button>
@@ -597,6 +609,7 @@ export function Composer(p: Props) {
         ) : (
           <button className="send" title={`${t("Send")} (Enter)`} onClick={submit} disabled={(!text.trim() && !images.length) || p.disabled}><Icon name="send" /></button>
         )}
+        </span>
       </div>
     </div>
   );
@@ -609,13 +622,13 @@ function Highlight({ text, query }: { text: string; query: string }) {
   return <>{text.slice(0, i)}<mark>{text.slice(i, i + query.length)}</mark>{text.slice(i + query.length)}</>;
 }
 
-function SlashRow({ item, on, header, query, onPick, onHover }: {
-  item: SlashItem; on: boolean; header: boolean; query: string; onPick: () => void; onHover: () => void;
+function SlashRow({ id, item, on, header, query, onPick, onHover }: {
+  id: string; item: SlashItem; on: boolean; header: boolean; query: string; onPick: () => void; onHover: () => void;
 }) {
   return (
     <>
       {header && <li className="popover-title slash-group">{t(GROUP_LABEL[item.group])}</li>}
-      <li role="option" aria-selected={on} className={`slash-row ${on ? "on" : ""}`} title={item.promptText ?? item.description}
+      <li id={id} role="option" aria-selected={on} className={`slash-row ${on ? "on" : ""}`} title={item.promptText ?? item.description}
         onMouseEnter={onHover} onMouseDown={(e) => { e.preventDefault(); onPick(); }}>
         <span className="slash-name">{item.group === "prompt" ? "" : "/"}<Highlight text={item.name} query={query} /></span>
         {item.hint && <span className="slash-hint">{item.hint}</span>}
@@ -627,7 +640,7 @@ function SlashRow({ item, on, header, query, onPick, onHover }: {
 
 function PromptLibrary({ list, query, setQuery, canSave, onClose, onInsert, onSave, onDelete }: {
   list: SavedPrompt[]; query: string; setQuery: (q: string) => void; canSave: boolean;
-  onClose: () => void; onInsert: (p: SavedPrompt) => void; onSave: () => void; onDelete: (id: string) => void;
+  onClose: (refocus?: boolean) => void; onInsert: (p: SavedPrompt) => void; onSave: () => void; onDelete: (id: string) => void;
 }) {
   const [hi, setHi] = useState(0);
   const ref = useRef<HTMLDivElement>(null);
@@ -644,10 +657,10 @@ function PromptLibrary({ list, query, setQuery, canSave, onClose, onInsert, onSa
     else if (e.key === "Enter" && list[hi]) { e.preventDefault(); onInsert(list[hi]); }
   };
   return (
-    <div ref={ref} className="popover prompt-lib" onKeyDown={(e) => { if (e.key === "Escape") onClose(); }}>
+    <div ref={ref} className="popover prompt-lib" onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); onClose(true); } }}>
       <div className="slash-head">
         <Icon name="book" size={12} /><span>{t("Prompt library")}</span>
-        <button className="lv-btn cb-icon" title={t("Close")} onClick={onClose}><Icon name="x" size={11} /></button>
+        <button className="lv-btn cb-icon" title={t("Close")} aria-label={t("Close")} onClick={() => onClose(true)}><Icon name="x" size={11} /></button>
       </div>
       <input className="lib-search" autoFocus placeholder={t("Search prompts")} value={query} onChange={(e) => setQuery(e.target.value)}
         onKeyDown={onKey} role="combobox" aria-expanded aria-controls="lv-prompt-list" aria-activedescendant={list[hi] ? `lv-prompt-${list[hi].id}` : undefined} />
@@ -658,7 +671,7 @@ function PromptLibrary({ list, query, setQuery, canSave, onClose, onInsert, onSa
             onMouseEnter={() => setHi(i)} onMouseDown={(e) => { if ((e.target as HTMLElement).closest(".lib-del")) return; e.preventDefault(); onInsert(x); }}>
             <span className="lib-name">{x.name}</span>
             <span className="slash-desc">{x.text.replace(/\s+/g, " ")}</span>
-            <button className="lv-btn cb-icon lib-del" title={t("Delete")} onClick={() => onDelete(x.id)}><Icon name="trash" size={11} /></button>
+            <button className="lv-btn cb-icon lib-del" title={t("Delete")} aria-label={`${t("Delete")}: ${x.name}`} onClick={() => onDelete(x.id)}><Icon name="trash" size={11} /></button>
           </li>
         ))}
       </ul>
@@ -703,10 +716,10 @@ function Picker({ option, icon, open, setOpen, onPick, defaultValue, onSetDefaul
   }, [open]);
   return (
     <div className="picker" ref={ref}>
-      <button className={`chip ${accent ? "accent" : ""}`} onClick={() => setOpen(!open)} onKeyDown={onKey} title={option.name}
+      <button className={`chip ${accent ? "accent" : ""}`} onClick={() => setOpen(!open)} onKeyDown={onKey} title={`${option.name}: ${current?.name ?? option.currentValue}`}
         aria-haspopup="listbox" aria-expanded={open} aria-controls={open ? listId : undefined}
         aria-activedescendant={open && option.options[hi] ? `${listId}-${hi}` : undefined}>
-        <Icon name={icon} size={12} /> {current?.name ?? option.currentValue}
+        <Icon name={icon} size={12} /> <span className="chip-label">{current?.name ?? option.currentValue}</span>
       </button>
       {open && (
         <div className="popover picker-pop">

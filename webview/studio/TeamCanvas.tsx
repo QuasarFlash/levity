@@ -7,6 +7,7 @@ import type { SubagentModel, TeamLiveInfo, TeamMember, TeamPreset } from "../../
 import type { MemberLive } from "../../src/shared/team";
 import { addMember, connect, insertBetween, memberId, removeMember, rewire, stageGroups, startNow, withIds } from "../../src/shared/team";
 import { agentHue } from "../shared/TeamRun";
+import { fmtTokens } from "../shared/format";
 import { Icon } from "../shared/Icon";
 import { relativeTime, t } from "../shared/i18n";
 
@@ -109,6 +110,9 @@ export function TeamCanvas({ team, onChange, palette, live, hover, onHover, onPi
     setWires(out);
   }, [members]);
   useLayoutEffect(measure, [measure, live]);
+  const menuOpener = useRef<HTMLElement | null>(null);
+  const menuBox = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (menu && menuOpener.current) menuBox.current?.querySelector<HTMLButtonElement>("button")?.focus(); if (!menu) menuOpener.current = null; }, [menu]);
   useEffect(() => {
     const b = board.current;
     if (!b) return;
@@ -180,6 +184,27 @@ export function TeamCanvas({ team, onChange, palette, live, hover, onHover, onPi
     window.addEventListener("pointerup", onUp);
   };
 
+  /** Tastatur am „+“-Punkt (Enter/Leertaste): gleiches Menü wie beim Klick. */
+  const portKey = (e: React.MouseEvent<HTMLElement>, from: string) => {
+    if (e.detail !== 0) return; // Mausklicks laufen über startPull
+    menuOpener.current = e.currentTarget;
+    const s = outs[from] ?? { x: 40, y: 40 };
+    const at = { x: s.x, y: s.y + 14 };
+    setWireSel(null);
+    setMenu(from === LEAD ? { at, kind: "lead" } : { at, kind: "after", id: from });
+  };
+  const onMenuKey = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const items = [...e.currentTarget.querySelectorAll<HTMLButtonElement>("button")];
+    const i = items.indexOf(document.activeElement as HTMLButtonElement);
+    const go = (n: number) => { e.preventDefault(); items[(n + items.length) % items.length]?.focus(); };
+    if (e.key === "ArrowDown") go(i + 1);
+    else if (e.key === "ArrowUp") go(i - 1);
+    else if (e.key === "Home") go(0);
+    else if (e.key === "End") go(items.length - 1);
+    else if (e.key === "Tab") setMenu(null);
+    else if (e.key === "Escape") { e.stopPropagation(); setMenu(null); menuOpener.current?.focus(); }
+  };
+
   const hoverWire = (key: string | null) => {
     window.clearTimeout(leaveTimer.current);
     if (key) setWireHover(key);
@@ -249,7 +274,7 @@ export function TeamCanvas({ team, onChange, palette, live, hover, onHover, onPi
             <span className="tc-lead-name">agy</span>
             <span className="tc-lead-sub">{live?.leadBusy ? t("coordinating…") : t("Your task")}</span>
             <button type="button" className="tc-port" style={{ ["--tr-c" as string]: "var(--lv-brand)" }} title={t("Click: add a member that starts right away. Drag onto a card: it starts right away.")}
-              aria-label={t("Add a member that starts right away")} onPointerDown={(e) => startPull(e, LEAD)} />
+              aria-label={t("Add a member that starts right away")} onPointerDown={(e) => startPull(e, LEAD)} onClick={(e) => portKey(e, LEAD)} />
           </div>
         </div>
 
@@ -264,7 +289,7 @@ export function TeamCanvas({ team, onChange, palette, live, hover, onHover, onPi
                   <MemberNode key={id} m={m} id={id} n={i + 1} live={live?.members[i]} hl={hover === id}
                     drop={target?.id === id ? (target.ok ? "ok" : "bad") : pull?.moved && id !== pull.from ? "maybe" : null}
                     onHover={onHover} onPick={() => onPick(id)} onRemove={() => remove(id)}
-                    onPortDown={(e) => startPull(e, id)} onDropMember={(src) => move(src, id)} onDropAgent={(agent) => addAfter(agent, [id])}
+                    onPortDown={(e) => startPull(e, id)} onPortKey={(e) => portKey(e, id)} onDropMember={(src) => move(src, id)} onDropAgent={(agent) => addAfter(agent, [id])}
                     onDragState={setDragging} />
                 );
               })}
@@ -274,7 +299,7 @@ export function TeamCanvas({ team, onChange, palette, live, hover, onHover, onPi
         {!members.length && <div className="tc-empty">{t("Click an agent above – or the dot below agy – to add the first member.")}</div>}
 
         {menu && (
-          <div className="tc-menu" role="menu" style={{ left: menu.at.x, top: menu.at.y }} onPointerDown={(e) => e.stopPropagation()}>
+          <div ref={menuBox} className="tc-menu" role="menu" onKeyDown={onMenuKey} style={{ left: menu.at.x, top: menu.at.y }} onPointerDown={(e) => e.stopPropagation()}>
             <div className="tc-menu-title">{menu.kind === "insert" ? t("Insert step") : menu.kind === "lead" ? t("Starts right away") : t("Runs after this member")}</div>
             {palette.map((p) => (
               <button key={p.name} type="button" role="menuitem" className="tc-menu-item" style={{ ["--tr-hue" as string]: String(agentHue(p.name)) }} onClick={() => pick(p.name)}>
@@ -325,10 +350,10 @@ export function LiveChip({ live }: { live: MemberLive }) {
   return <span className={`tc-live-chip ${live.state}`}>{live.state === "running" && <span className="lv-dot run" />}{t(LIVE_LABEL[live.state])}</span>;
 }
 
-function MemberNode({ m, id, n, live, hl, drop, onHover, onPick, onRemove, onPortDown, onDropMember, onDropAgent, onDragState }: {
+function MemberNode({ m, id, n, live, hl, drop, onHover, onPick, onRemove, onPortDown, onPortKey, onDropMember, onDropAgent, onDragState }: {
   m: TeamMember; id: string; n: number; live?: MemberLive; hl: boolean; drop: "ok" | "bad" | "maybe" | null;
   onHover: (id: string | null) => void; onPick: () => void; onRemove: () => void;
-  onPortDown: (e: React.PointerEvent) => void; onDropMember: (src: string) => void; onDropAgent: (agent: string) => void;
+  onPortDown: (e: React.PointerEvent) => void; onPortKey: (e: React.MouseEvent<HTMLElement>) => void; onDropMember: (src: string) => void; onDropAgent: (agent: string) => void;
   onDragState: (v: boolean) => void;
 }) {
   const [over, setOver] = useState(false);
@@ -352,7 +377,7 @@ function MemberNode({ m, id, n, live, hl, drop, onHover, onPick, onRemove, onPor
         onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onPick(); } if (e.key === "Delete") onRemove(); }}>
         <span className="tc-num">{n}</span>
         <span className="tc-card-name">{agentLabel(m.agent)}</span>
-        <span className="tr-chip">{modelLabel(m.model)}</span>
+        {m.model !== "inherit" && <span className="tr-chip">{modelLabel(m.model)}</span>}
         <button type="button" className="tc-card-x" title={t("Remove")} aria-label={t("Remove")} draggable={false}
           onClick={(e) => { e.stopPropagation(); onRemove(); }}><Icon name="trash" size={11} /></button>
       </div>
@@ -361,11 +386,11 @@ function MemberNode({ m, id, n, live, hl, drop, onHover, onPick, onRemove, onPor
         <div className="tc-card-live">
           <LiveChip live={live} />
           {live.activity && live.state === "running" && <span className="tc-live-act" title={live.activity}>{live.activity}</span>}
-          {live.tokens > 0 && <span className="tc-live-tok">{live.tokens >= 1000 ? `${(live.tokens / 1000).toFixed(1)}k` : live.tokens} tok</span>}
+          {live.tokens > 0 && <span className="tc-live-tok">{fmtTokens(live.tokens)} tok</span>}
         </div>
       )}
       <button type="button" className="tc-port" title={t("Drag onto another card: it runs after this one. Click: add a follow-up.")}
-        aria-label={t("Add a follow-up")} onPointerDown={onPortDown}><Icon name="plus" size={8} /></button>
+        aria-label={t("Add a follow-up")} onPointerDown={onPortDown} onClick={onPortKey}><Icon name="plus" size={8} /></button>
     </div>
   );
 }

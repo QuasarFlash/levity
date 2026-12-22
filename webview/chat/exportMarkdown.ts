@@ -3,12 +3,12 @@ import type { Item } from "./state";
 import { toolSummary } from "./toolSummary";
 import { parseRestartPrompt } from "../../src/shared/restart";
 import { stripGoalMarkers } from "../../src/shared/goal";
+import { fmtTokens } from "../shared/format";
 
 export interface ExportLabels { you: string; agent: string; plan: string; changes: string; error: string; tokens: string; exportedAt: string; gemini?: string }
 
 export function formatTokens(n: number | undefined): string {
-  if (!n) return "0";
-  return n >= 10_000 ? `${(n / 1000).toFixed(n >= 100_000 ? 0 : 1)}k` : n.toLocaleString("en-US");
+  return fmtTokens(n);
 }
 
 export function chatMarkdown(title: string, items: Item[], L: ExportLabels, now = new Date()): string {

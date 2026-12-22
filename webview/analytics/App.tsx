@@ -1,5 +1,5 @@
 // Usage Analytics & Active Quota Firewall dashboard webview (browser-safe, zero telemetry).
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type {
   AnalyticsRange,
   AnalyticsSummary,
@@ -13,6 +13,7 @@ import type {
 } from "../../src/shared/protocol";
 import { onHostMessage, post } from "../shared/vscode";
 import { getLocale, setLocale, t } from "../shared/i18n";
+import { fmtPct, fmtTokens, fmtUsd } from "../shared/format";
 import { Icon } from "../shared/Icon";
 
 const send = (m: AnalyticsToHost) => post(m);
@@ -29,31 +30,6 @@ function rangeLabel(id: AnalyticsRange): string {
 }
 
 type ChartMetric = "quota" | "tokens";
-
-function formatCompactTokens(n: number | undefined, locale: string): string {
-  if (typeof n !== "number" || !Number.isFinite(n) || n <= 0) return "0";
-  if (n >= 999_500) {
-    const val = n >= 100_000_000 ? Math.round(n / 1_000_000).toString() : (n / 1_000_000).toFixed(1).replace(/\.0$/, "");
-    return `${val}M`;
-  }
-  if (n >= 1_000) {
-    const val = n >= 100_000 ? Math.round(n / 1_000).toString() : (n / 1_000).toFixed(1).replace(/\.0$/, "");
-    return `${val}k`;
-  }
-  return Math.round(n).toLocaleString(locale);
-}
-
-function formatPct(value: number | undefined): string {
-  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return "0%";
-  if (value < 0.1) return "<0.1%";
-  if (value >= 100) return `${Math.round(value)}%`;
-  return `${value.toFixed(1).replace(/\.0$/, "")}%`;
-}
-
-function formatUsd(usd: number | undefined): string {
-  const safe = typeof usd === "number" && Number.isFinite(usd) && usd > 0 ? usd : 0;
-  return `$${safe.toFixed(2)}`;
-}
 
 function parseLocalDate(dateKey: string): Date | null {
   const parts = dateKey.split("-");
@@ -77,12 +53,12 @@ function windowLabel(w: string): string {
   return w;
 }
 
-function shouldShowTick(index: number, total: number): boolean {
-  if (total <= 1) return true;
-  if (total <= 8) return true;
-  const step = total <= 16 ? 3 : Math.ceil(total / 7);
+function shouldShowTick(index: number, total: number, width: number): boolean {
+  const fits = width > 0 ? Math.max(2, Math.floor(width / 58)) : 8;
+  if (total <= 1 || total <= Math.min(8, fits)) return true;
+  const step = Math.max(1, Math.ceil(total / Math.min(width > 1000 ? 16 : 8, fits)));
   if (index === 0 || index === total - 1) return true;
-  return index % step === 0 && total - 1 - index >= Math.ceil(step / 2);
+  return index % step === 0 && total - 1 - index >= step;
 }
 
 function tipContent(
@@ -113,7 +89,7 @@ function tipContent(
       };
     }
     case "low_cache": {
-      const avgTokens = formatCompactTokens(Number(tip.params.avgTokens ?? 0), locale);
+      const avgTokens = fmtTokens(Number(tip.params.avgTokens ?? 0), locale);
       const cachePct = String(tip.params.cachePct ?? 0);
       return {
         title: t("Low cache hit rate ({0}%) on large turns", cachePct),
@@ -124,9 +100,9 @@ function tipContent(
       };
     }
     case "high_reserve": {
-      const usd = Number(tip.params.usd ?? 0).toFixed(2);
+      const usd = fmtUsd(Number(tip.params.usd ?? 0));
       return {
-        title: t("Estimated Gemini Reserve usage reached ${0}", usd),
+        title: t("Estimated Gemini Reserve usage reached {0}", usd),
         detail: t("Adjust your Reserve stop limit in the sidebar or offload quick questions via Gemini clipboard handoff."),
         ctaLabel: t("Open settings"),
         icon: "gear",
@@ -165,6 +141,8 @@ export function App() {
     send({ type: "setRange", range: next });
   };
 
+  // „Leer“ heißt nur im Gesamtzeitraum, dass es gar keine Daten gibt
+  const nothingEver = !!summary && summary.range === "all" && summary.turnCount === 0 && summary.savings.total === 0;
   const isEmpty = !summary || (summary.turnCount === 0 && summary.savings.total === 0);
 
   const primaryQuota = useMemo(() => {
@@ -220,7 +198,7 @@ export function App() {
               type="button"
               className="lv-btn secondary"
               aria-label={t("Export CSV")}
-              title={t("Export CSV")}
+              title={`${t("Export CSV")} – ${t("all recorded data")}`}
               onClick={() => send({ type: "export", format: "csv" })}
             >
               <Icon name="download" size={13} />
@@ -230,7 +208,7 @@ export function App() {
               type="button"
               className="lv-btn secondary"
               aria-label={t("Export JSON")}
-              title={t("Export JSON")}
+              title={`${t("Export JSON")} – ${t("all recorded data")}`}
               onClick={() => send({ type: "export", format: "json" })}
             >
               <Icon name="download" size={13} />
@@ -239,7 +217,7 @@ export function App() {
             <button
               type="button"
               className="lv-btn secondary an-clear-btn"
-              disabled={isEmpty}
+              disabled={!summary || nothingEver}
               aria-label={t("Clear")}
               title={t("Clear local analytics")}
               onClick={() => send({ type: "clear" })}
@@ -263,7 +241,7 @@ export function App() {
             <div className="an-empty-icon" aria-hidden="true">
               <Icon name="chart" size={22} />
             </div>
-            <h2 id="an-empty-title">{t("No local usage recorded yet")}</h2>
+            <h2 id="an-empty-title">{range === "all" ? t("No local usage recorded yet") : t("No usage in this period")}</h2>
             <p className="lv-muted">
               {t(
                 "Levity records turn counts, token totals, quota deltas, and Quota Firewall savings locally as you chat. Zero telemetry is sent and prompts are never stored.",
@@ -272,14 +250,14 @@ export function App() {
             <div className="an-empty-actions">
               <button
                 type="button"
-                className="lv-btn primary"
+                className={`lv-btn ${range === "all" ? "primary" : "secondary"}`}
                 onClick={() => send({ type: "openSettings", query: "levity.watchdog" })}
               >
                 <Icon name="shield" size={13} />
                 <span>{t("Configure Firewall")}</span>
               </button>
               {range !== "all" && (
-                <button type="button" className="lv-btn secondary" onClick={() => selectRange("all")}>
+                <button type="button" className="lv-btn primary" onClick={() => selectRange("all")}>
                   <span>{t("View all time")}</span>
                 </button>
               )}
@@ -289,8 +267,8 @@ export function App() {
           <>
             <section className="an-kpis" aria-label={t("Key metrics")}>
               <article className="an-card an-kpi">
-                <div className="an-kpi-label">{t("Quota used")}</div>
-                <div className="an-kpi-value">{primaryQuota ? formatPct(primaryQuota.usedPct) : "0%"}</div>
+                <div className="an-kpi-label" title={t("Sum of all answers in the selected period – can exceed 100 % over several weeks.")}>{t("Quota used")} · {rangeLabel(range)}</div>
+                <div className="an-kpi-value">{primaryQuota ? fmtPct(primaryQuota.usedPct) : "0%"}</div>
                 <div className="an-kpi-sub">
                   {primaryQuota
                     ? `${primaryQuota.group} · ${windowLabel(primaryQuota.window)} · ${t("{0} turns", summary.turnCount.toLocaleString(locale))}`
@@ -300,7 +278,7 @@ export function App() {
                   <div className="an-kpi-chips">
                     {summary.quotaByWindow.slice(0, 4).map((q) => (
                       <span key={`${q.group}\0${q.window}`} className="lv-pill">
-                        {q.group} · {windowLabel(q.window)} {formatPct(q.usedPct)}
+                        {q.group} · {windowLabel(q.window)} {fmtPct(q.usedPct)}
                       </span>
                     ))}
                   </div>
@@ -310,7 +288,7 @@ export function App() {
               <article className="an-card an-kpi">
                 <div className="an-kpi-label">{t("Tokens & cache")}</div>
                 <div className="an-kpi-value" title={summary.totalTokens.toLocaleString(locale)}>
-                  {formatCompactTokens(summary.totalTokens, locale)}
+                  {fmtTokens(summary.totalTokens, locale)}
                 </div>
                 <div className="an-kpi-sub">
                   {t("{0}% cache hit rate", Math.round(summary.cacheHitRate * 100))}
@@ -331,7 +309,7 @@ export function App() {
                   className="an-kpi-value"
                   title={t("Approximate estimate based on public Gemini API rates. Actual billing comes from Google Cloud.")}
                 >
-                  {formatUsd(summary.reserveUsd)}
+                  {fmtUsd(summary.reserveUsd)}
                 </div>
                 <div className="an-kpi-sub">
                   {t("{0} Reserve turns", summary.reserveTurns.toLocaleString(locale))}
@@ -409,10 +387,10 @@ export function App() {
                             </th>
                             <td className="num">{m.turns.toLocaleString(locale)}</td>
                             <td className="num" title={m.tokens.toLocaleString(locale)}>
-                              {formatCompactTokens(m.tokens, locale)}
+                              {fmtTokens(m.tokens, locale)}
                             </td>
-                            <td className="num">{formatPct(m.weeklyQuotaPct)}</td>
-                            <td className="num">{m.reserveUsd > 0 ? formatUsd(m.reserveUsd) : "—"}</td>
+                            <td className="num">{fmtPct(m.weeklyQuotaPct)}</td>
+                            <td className="num">{m.reserveUsd > 0 ? fmtUsd(m.reserveUsd) : "—"}</td>
                           </tr>
                         ))}
                       </tbody>
@@ -457,8 +435,8 @@ export function App() {
                               </td>
                               <td className="num">{r.turns.toLocaleString(locale)}</td>
                               <td className="num an-cell-share">
-                                <div className="an-share-wrap" title={`${r.tokens.toLocaleString(locale)} (${sharePct}%)`}>
-                                  <span>{formatCompactTokens(r.tokens, locale)}</span>
+                                <div className="an-share-wrap" title={`${r.tokens.toLocaleString(locale)} (${fmtPct(sharePct)})`}>
+                                  <span>{fmtTokens(r.tokens, locale)}</span>
                                   <span className="an-share-track" aria-hidden="true">
                                     <span
                                       className={`an-share-fill ${r.main ? "main" : ""}`}
@@ -498,9 +476,9 @@ export function App() {
                             <th scope="row" className="an-cell-name" title={w.workspace}>{w.workspace}</th>
                             <td className="num">{w.turns.toLocaleString(locale)}</td>
                             <td className="num" title={w.tokens.toLocaleString(locale)}>
-                              {formatCompactTokens(w.tokens, locale)}
+                              {fmtTokens(w.tokens, locale)}
                             </td>
-                            <td className="num">{formatPct(w.weeklyQuotaPct)}</td>
+                            <td className="num">{fmtPct(w.weeklyQuotaPct)}</td>
                           </tr>
                         ))}
                       </tbody>
@@ -554,7 +532,7 @@ function FirewallStrip({ firewall }: { firewall: FirewallStatus }) {
             <span className={`lv-dot ${budgetDot}`} />
             <span>
               {firewall.answerBudget > 0
-                ? `${t("Answer budget")}: ${firewall.answerBudget}% · ${firewall.answerBudgetAction === "autoStop" ? t("Auto-stop") : t("Warn")}`
+                ? `${t("Answer budget")}: ${fmtPct(firewall.answerBudget)} · ${firewall.answerBudgetAction === "autoStop" ? t("Auto-stop") : t("Warn")}`
                 : `${t("Answer budget")}: ${t("Off")}`}
             </span>
           </span>
@@ -562,7 +540,7 @@ function FirewallStrip({ firewall }: { firewall: FirewallStatus }) {
             <span className={`lv-dot ${dailyDot}`} />
             <span>
               {firewall.dailyQuotaLimit > 0
-                ? `${t("Daily limit")}: ${firewall.dailyQuotaUsedPct.toFixed(1)}% / ${firewall.dailyQuotaLimit}% ${t("today")}`
+                ? `${t("Daily limit")}: ${fmtPct(firewall.dailyQuotaUsedPct)} / ${fmtPct(firewall.dailyQuotaLimit)} ${t("today")}${dailyExceeded ? ` · ${t("exceeded")}` : ""}`
                 : `${t("Daily limit")}: ${t("Off")}`}
             </span>
           </span>
@@ -631,8 +609,8 @@ function CacheHealthCard({
               <span className="an-cache-bar-hit" style={{ width: `${hitPct}%` }} />
             </div>
             <div className="an-cache-bar-meta">
-              <span>{t("Cached input")}: <strong>{formatCompactTokens(cacheHealth.cachedTokens, locale)}</strong></span>
-              <span className="lv-muted">{t("Uncached input")}: <strong>{formatCompactTokens(cacheHealth.uncachedInputTokens, locale)}</strong></span>
+              <span>{t("Cached input")}: <strong>{fmtTokens(cacheHealth.cachedTokens, locale)}</strong></span>
+              <span className="lv-muted">{t("Uncached input")}: <strong>{fmtTokens(cacheHealth.uncachedInputTokens, locale)}</strong></span>
             </div>
           </div>
           <div className="an-cache-causes">
@@ -671,12 +649,34 @@ function DailyChartCard({
   const rawMax = values.length ? Math.max(...values) : 0;
   const maxVal = rawMax > 0 ? rawMax : 1;
 
-  const formatY = (val: number) => (metric === "quota" ? formatPct(val) : formatCompactTokens(val, locale));
+  const formatY = (val: number) => (metric === "quota" ? fmtPct(val) : fmtTokens(val, locale));
   const readoutText = activeDay
-    ? `${activeDay.date} · ${t("{0} turns", activeDay.turns.toLocaleString(locale))} · ${t("{0} tokens", formatCompactTokens(activeDay.tokens, locale))} · ${formatPct(activeDay.weeklyQuotaPct)} · ${t("{0} saved", activeDay.savings)}`
+    ? `${formatShortDate(activeDay.date, locale)} · ${t("{0} turns", activeDay.turns.toLocaleString(locale))} · ${t("{0} tokens", fmtTokens(activeDay.tokens, locale))} · ${fmtPct(activeDay.weeklyQuotaPct)} · ${t("{0} saved", activeDay.savings)}`
     : t("Hover or focus a bar to inspect daily details");
 
   const scrollable = daily.length > 35;
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [plotW, setPlotW] = useState(0);
+  // Neueste Tage zuerst sehen; Beschriftung so dicht, wie die Breite es zulässt
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    el.scrollLeft = el.scrollWidth;
+    const measure = () => setPlotW(el.scrollWidth);
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [daily.length]);
+  // Ein Tab-Stopp für das ganze Diagramm, Pfeiltasten wechseln den Tag
+  const [focusDate, setFocusDate] = useState<string | null>(null);
+  const tabDate = daily.some((d) => d.date === focusDate) ? focusDate : daily[daily.length - 1]?.date;
+  const moveDay = (e: React.KeyboardEvent<HTMLButtonElement>, idx: number) => {
+    const to = e.key === "ArrowLeft" ? idx - 1 : e.key === "ArrowRight" ? idx + 1 : e.key === "Home" ? 0 : e.key === "End" ? daily.length - 1 : -1;
+    if (to < 0 || to >= daily.length) return;
+    e.preventDefault();
+    e.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>(".an-bar-col")[to]?.focus();
+  };
 
   return (
     <section className="an-card an-chart-card" aria-labelledby="an-chart-heading">
@@ -705,7 +705,7 @@ function DailyChartCard({
               <span>0</span>
             </div>
 
-            <div className={`an-chart-scroll ${scrollable ? "is-scroll" : ""}`}>
+            <div ref={scrollRef} className={`an-chart-scroll ${scrollable ? "is-scroll" : ""}`}>
               <div
                 className="an-chart-canvas"
                 style={{ gridTemplateColumns: `repeat(${daily.length}, minmax(${scrollable ? "16px" : "4px"}, 1fr))` }}
@@ -716,10 +716,10 @@ function DailyChartCard({
                   <line x1="0" y1="100" x2="100" y2="100" />
                 </svg>
 
-                {daily.map((d) => {
+                {daily.map((d, idx) => {
                   const v = metric === "quota" ? d.weeklyQuotaPct : d.tokens;
                   const pctHeight = rawMax > 0 && v > 0 ? Math.max(3, (v / maxVal) * 100) : 0;
-                  const tooltip = `${d.date} · ${t("{0} turns", d.turns.toLocaleString(locale))} · ${t("{0} tokens", formatCompactTokens(d.tokens, locale))} · ${formatPct(d.weeklyQuotaPct)} · ${t("{0} saved", d.savings)}`;
+                  const tooltip = `${formatShortDate(d.date, locale)} · ${t("{0} turns", d.turns.toLocaleString(locale))} · ${t("{0} tokens", fmtTokens(d.tokens, locale))} · ${fmtPct(d.weeklyQuotaPct)} · ${t("{0} saved", d.savings)}`;
                   const isActive = activeDay?.date === d.date;
                   return (
                     <button
@@ -730,7 +730,9 @@ function DailyChartCard({
                       title={tooltip}
                       onMouseEnter={() => onHoverDate(d.date)}
                       onMouseLeave={() => onHoverDate(null)}
-                      onFocus={() => onHoverDate(d.date)}
+                      tabIndex={d.date === tabDate ? 0 : -1}
+                      onKeyDown={(e) => moveDay(e, idx)}
+                      onFocus={() => { setFocusDate(d.date); onHoverDate(d.date); }}
                       onBlur={() => onHoverDate(null)}
                     >
                       {d.savings > 0 && <span className="an-bar-saving-dot" aria-hidden="true" />}
@@ -750,7 +752,7 @@ function DailyChartCard({
               >
                 {daily.map((d, idx) => (
                   <div key={d.date} className="an-x-cell">
-                    {shouldShowTick(idx, daily.length) && (
+                    {shouldShowTick(idx, daily.length, plotW) && (
                       <span className={`an-x-tick ${idx === 0 ? "first" : idx === daily.length - 1 ? "last" : ""}`}>
                         {formatShortDate(d.date, locale)}
                       </span>
@@ -762,6 +764,7 @@ function DailyChartCard({
           </div>
           <figcaption className={`an-chart-caption ${activeDay ? "is-live" : "lv-muted"}`}>
             {readoutText}
+            {daily.some((d) => d.savings > 0) && <span className="an-legend-dot"><i className="an-bar-saving-dot" aria-hidden="true" /> {t("Levity stepped in")}</span>}
           </figcaption>
         </figure>
       )}

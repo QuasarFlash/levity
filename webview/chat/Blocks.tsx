@@ -79,7 +79,7 @@ export function ToolBlock({ call, startedAt, endedAt, permission }: { call: Tool
       )}
       {hasIo && !shown && !!outLines.length && out && <span className="tool-lines">{outLines.length} {t(outLines.length === 1 ? "line" : "lines")}</span>}
       {hasIo && <span className={`tool-chev ${shown ? "open" : ""}`}><Icon name="chev-right" size={11} /></span>}
-      {endedAt && <span className="tool-time">{duration(endedAt - startedAt)}</span>}
+      {endedAt && endedAt - startedAt >= 1000 && <span className="tool-time">{duration(endedAt - startedAt)}</span>}
     </>
   );
 
@@ -226,12 +226,12 @@ export function PermissionCard(props: {
         {allow.map((o, i) => (
           <button key={o.optionId} className={`lv-btn ${i === 0 ? "primary" : "secondary"}`}
             onClick={() => props.onChoose(props.requestId, o.optionId)}>
-            <Icon name="check" size={12} /> {o.name || t("Allow")}
+            <Icon name="check" size={12} /> {t(o.name || "Allow")}
           </button>
         ))}
         {reject.map((o) => (
           <button key={o.optionId} className="lv-btn secondary" onClick={() => props.onChoose(props.requestId, o.optionId)}>
-            <Icon name="x" size={12} /> {o.name || t("Deny")}
+            <Icon name="x" size={12} /> {t(o.name || "Deny")}
           </button>
         ))}
       </div>

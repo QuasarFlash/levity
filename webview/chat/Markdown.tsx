@@ -31,6 +31,14 @@ md.core.ruler.after("inline", "levity_enhancements", (state) => {
     if (tok.type === "heading_open" && tokens[i + 1]?.type === "inline") {
       const slug = slugifyHeading(tokens[i + 1].content);
       if (slug) tok.attrSet("data-heading-slug", slug);
+    } else if (tok.type === "list_item_open" && tokens[i + 1]?.type === "paragraph_open" && tokens[i + 2]?.children?.[0]?.type === "text") {
+      // Aufgabenlisten: „[ ]“ und „[x]“ als Kästchen
+      const first = tokens[i + 2].children![0];
+      const box = /^\[([ xX])\]\s+/.exec(first.content);
+      if (box) {
+        tok.attrJoin("class", "md-task");
+        first.content = `${box[1] === " " ? "☐" : "☑"} ${first.content.slice(box[0].length)}`;
+      }
     } else if (
       tok.type === "blockquote_open" &&
       tokens[i + 1]?.type === "paragraph_open" &&
@@ -72,6 +80,10 @@ md.renderer.rules.fence = (tokens, idx) => {
     `<button class="md-copy" data-copy="1" title="${md.utils.escapeHtml(t("Copy"))}">${md.utils.escapeHtml(t("Copy"))}</button></div><pre><code>${code}</code></pre></div>`;
 };
 
+/** Eigene Nachrichten: Zeilenumbrüche so zeigen, wie sie eingegeben wurden. */
+const WITH_BREAKS = { breaks: true };
+md.renderer.rules.softbreak = (_t, _i, opts, env) => ((env as typeof WITH_BREAKS | undefined)?.breaks || opts.breaks ? "<br>\n" : "\n");
+
 function handleClick(e: React.MouseEvent<HTMLDivElement>, basePath?: string) {
   const target = e.target as HTMLElement;
   const a = target.closest("a[data-href]") as HTMLAnchorElement | null;
@@ -102,7 +114,7 @@ function handleClick(e: React.MouseEvent<HTMLDivElement>, basePath?: string) {
   }
 }
 
-export const Markdown = memo(function Markdown({ text, basePath }: { text: string; basePath?: string }) {
+export const Markdown = memo(function Markdown({ text, basePath, breaks }: { text: string; basePath?: string; breaks?: boolean }) {
   // Beim schnellen Streaming re-parsing auf ~60ms drosseln, kurze/fertige Nachrichten sofort rendern
   const [shown, setShown] = useState(text);
   const lastAt = useRef(0);
@@ -128,6 +140,6 @@ export const Markdown = memo(function Markdown({ text, basePath }: { text: strin
     };
   }, [text]);
 
-  const html = useMemo(() => md.render(shown), [shown]);
+  const html = useMemo(() => md.render(shown, breaks ? { ...WITH_BREAKS } : {}), [shown, breaks]);
   return <div className="md" onClick={(e) => handleClick(e, basePath)} dangerouslySetInnerHTML={{ __html: html }} />;
 });

@@ -77,8 +77,8 @@ export class WhatsNewPanel {
     // Unter dem Dach „Black Box öffnen“: erst Einblick, dann Kontingent, dann Gestalten.
     const highlights = [
       {
-        title: tr("Local Claude Backend (Multi-ACP)"),
-        desc: tr("Switch between Antigravity (agy) and local Claude ACP in the sidebar, see live Claude quotas, or click \"Continue in Claude\" when agy runs out (0 agy quota)."),
+        title: tr("Claude without agy or the Claude Code extension"),
+        desc: tr("Start with your own Anthropic API key or an existing Claude Code sign-in. The key stays in VS Code's secret storage and goes only to the local Claude process."),
         action: "claude",
         cta: tr("New Claude session"),
       },
@@ -101,10 +101,10 @@ export class WhatsNewPanel {
         cta: tr("Show usage"),
       },
       {
-        title: tr("Sidebar Fallback & Reserve Balance Bar"),
-        desc: tr("Choose what happens when a quota runs out right in the sidebar, track your AI Studio prepaid balance with a draggable stop-limit slider, and sync reserve chats reliably."),
-        action: "reserve",
-        cta: tr("Set up Gemini reserve"),
+        title: tr("Polished from first start to narrow windows"),
+        desc: tr("Studio drafts survive switching, errors say what to do, the Gemini (Web) handoff shows its three steps, and every view fits narrow windows."),
+        action: "gemini",
+        cta: tr("Ask Gemini (Web)"),
       },
       {
         title: tr("Agent Studio & Git-Native YAML Teams"),
@@ -135,7 +135,7 @@ export class WhatsNewPanel {
   .card p { margin: 0; font-size: 12.5px; color: var(--vscode-descriptionForeground); }
   button { font: inherit; cursor: pointer; border-radius: 6px; padding: 6px 12px; font-size: 12px; border: 1px solid var(--vscode-panel-border); background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); align-self: flex-start; }
   button:hover { background: var(--vscode-button-secondaryHoverBackground); }
-  button.primary { background: var(--brand); color: #fff; border-color: transparent; }
+  button.primary { background: color-mix(in srgb, var(--brand) 78%, #000); color: #fff; border-color: transparent; }
   button.primary:hover { filter: brightness(1.08); }
   button:focus-visible { outline: 2px solid var(--vscode-focusBorder); outline-offset: 2px; }
   .footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding-top: 16px; border-top: 1px solid var(--vscode-panel-border); font-size: 12.5px; color: var(--vscode-descriptionForeground); }

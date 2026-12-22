@@ -58,13 +58,13 @@ export function ChangesCard({ set, undone, onCopyPr, onMirrorToGemini }: {
               </button>
             )}
             {onMirrorToGemini && (
-              <button type="button" className="lv-btn changes-mirror-btn" title={t("Mirror results, thoughts, and changes back to your Gemini (Web) chat")} onClick={onMirrorToGemini}>
-                <Icon name="sparkles" size={12} /> {t("Mirror to Gemini")}
+              <button type="button" className="lv-btn changes-mirror-btn" title={t("Mirror results, thoughts, and changes back to your Gemini (Web) chat")} aria-label={t("Mirror to Gemini (Web)")} onClick={onMirrorToGemini}>
+                <Icon name="sparkles" size={12} /> <span>{t("Mirror to Gemini (Web)")}</span>
               </button>
             )}
             {onCopyPr && (
-              <button type="button" className="lv-btn changes-pr-btn" title={t("Copy PR summary")} onClick={onCopyPr}>
-                <Icon name="copy" size={12} /> {t("PR summary")}
+              <button type="button" className="lv-btn changes-pr-btn" title={t("Copy PR summary")} aria-label={t("Copy PR summary")} onClick={onCopyPr}>
+                <Icon name="copy" size={12} /> <span>{t("PR summary")}</span>
               </button>
             )}
             {open.length > 1 && (

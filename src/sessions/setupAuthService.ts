@@ -207,7 +207,7 @@ export class SetupAuthService implements vscode.Disposable {
     if (this.disposed || this.signingIn) return;
     const agy = await this.resolveAgy(true);
     if (this.disposed) return;
-    if (!agy) { void vscode.window.showErrorMessage(this.agyErrorMsg ?? "agy not found"); return; }
+    if (!agy) { void vscode.window.showErrorMessage(this.agyErrorMsg ?? tr("agy was not found. Set it up in the Levity sidebar.")); return; }
     void vscode.commands.executeCommand("levity.sidebar.focus");
     let conn: AcpConnection;
     try { conn = await this.deps.connection(); }
@@ -309,7 +309,7 @@ export class SetupAuthService implements vscode.Disposable {
     if (this.disposed) return;
     const agy = await this.resolveAgy(true);
     if (this.disposed) return;
-    if (!agy) { void vscode.window.showErrorMessage(this.agyErrorMsg ?? "agy not found"); return; }
+    if (!agy) { void vscode.window.showErrorMessage(this.agyErrorMsg ?? tr("agy was not found. Set it up in the Levity sidebar.")); return; }
     this.setupTerminal?.dispose();
     const term = vscode.window.createTerminal({
       name: "Levity – agy login",

@@ -7,7 +7,7 @@ import { buildSlashItems, resolveArg } from "./slash";
 import { currentGoal, goalText, stripGoalMarkers, type GoalInfo } from "../../src/shared/goal";
 import type { ChatToHost, HostToChat, MarkdownOverlayDoc, Mention, PromptExtras } from "../../src/shared/protocol";
 import { onHostMessage, post } from "../shared/vscode";
-import { formatReset, setLocale, t } from "../shared/i18n";
+import { getLocale, formatReset, setLocale, t } from "../shared/i18n";
 import { Icon } from "../shared/Icon";
 import logo from "../shared/logo.png?inline";
 import { initialState, reducer, type QueuedPrompt } from "./state";
@@ -67,10 +67,13 @@ export function App() {
     });
   }
 
+  const lastHandoffRef = useRef<{ text: string; mentions?: Mention[] } | null>(null);
   function dismissHandoff(id: string, question?: string) {
     dispatch({ type: "dismissHandoff", id });
     if (question?.trim()) {
-      setInsert((cur) => ({ text: question, n: (cur?.n ?? 0) + 1 }));
+      // Erwähnte Dateien mit zurückgeben, sonst wäre „@datei“ nur noch Text
+      const last = lastHandoffRef.current;
+      setInsert((cur) => ({ text: question, mentions: last?.text === question.trim() ? last.mentions : undefined, n: (cur?.n ?? 0) + 1 }));
     }
   }
   const titleRef = useRef(state.title);
@@ -387,10 +390,13 @@ export function App() {
     const runningTool = [...state.items].reverse().find(
       (i): i is Extract<typeof i, { kind: "tool" }> => i.kind === "tool" && !i.endedAt,
     );
+    if (runningTool && runningSubs > 0 && /invoke_subagent/.test(`${runningTool.call.name ?? ""} ${runningTool.call.title ?? ""}`)) {
+      return t(runningSubs === 1 ? "1 subagent active…" : "{0} subagents active…", runningSubs);
+    }
     if (runningTool) {
       const s = toolSummary(runningTool.call);
       const piece = s.detail ? `${t(s.label)}: ${s.detail.slice(0, 48)}` : `${t(s.label)}…`;
-      return runningSubs > 0 ? `${piece} · ${t("{0} subagents active", runningSubs)}` : piece;
+      return runningSubs > 0 ? `${piece} · ${runningSubs === 1 ? t("1 subagent active") : t("{0} subagents active", runningSubs)}` : piece;
     }
     if (runningSubs > 0) return t(runningSubs === 1 ? "1 subagent active…" : "{0} subagents active…", runningSubs);
     const openThought = state.items[state.items.length - 1];
@@ -401,6 +407,10 @@ export function App() {
   const userPrompts = state.items.filter((i): i is Extract<typeof i, { kind: "user" }> => i.kind === "user" && !parseRestartPrompt(i.text));
   const currentActivePromptId = activePromptId ?? userPrompts[userPrompts.length - 1]?.id ?? null;
   const lastTurnCacheHitRate = state.items.findLast((i): i is Extract<typeof i, { kind: "receipt" }> => i.kind === "receipt")?.receipt.cache?.hitRate;
+
+  // Bei leerem Kontingent hilft Wiederholen nicht – dann die Auswege hervorheben
+  const lastError = state.items.findLast((i): i is Extract<typeof i, { kind: "notice" }> => i.kind === "notice" && i.tone === "error");
+  const lastErrorIsQuota = !!lastError && isQuotaError(lastError.text);
 
   const empty = state.items.every((i) => i.kind === "notice" && i.hint);
   const hasRail = !empty && !state.replaying && userPrompts.length >= 2;
@@ -414,10 +424,10 @@ export function App() {
       {!empty && !state.replaying && (
         <div className="chat-tools" role="toolbar" aria-label={t("Session tools")}>
           <span className="cb-spacer" />
-          <button type="button" className="lv-btn chat-tool-btn" title={t("Copy PR summary")} onClick={copyPrSummary}>
+          <button type="button" className="lv-btn chat-tool-btn" title={t("Copy PR summary")} aria-label={t("Copy PR summary")} onClick={copyPrSummary}>
             <Icon name={copiedId === "pr" ? "check" : "copy"} size={12} /> <span>{copiedId === "pr" ? t("Copied") : t("PR summary")}</span>
           </button>
-          <button type="button" className="lv-btn chat-tool-btn" title={t("Save this workflow as an agent or team in Agent Studio")} onClick={saveAsWorkflow}>
+          <button type="button" className="lv-btn chat-tool-btn" title={t("Save this workflow as an agent or team in Agent Studio")} aria-label={t("Save as agent")} onClick={saveAsWorkflow}>
             <Icon name="sparkles" size={12} /> <span>{t("Save as agent")}</span>
           </button>
         </div>
@@ -463,7 +473,7 @@ export function App() {
         <div className="pin-bar-wrap" style={{ right: pinSb }}>
           <button type="button" className="pin-bar" title={t("Click to jump to the full prompt")}
             onClick={() => pinMsg.current?.scrollIntoView({ block: "start", behavior: "smooth" })}>
-            <Markdown text={goalText(pinnedItem.text) ?? pinnedItem.text} />
+            <Markdown text={goalText(pinnedItem.text) ?? pinnedItem.text} breaks />
           </button>
         </div>
       )}
@@ -526,7 +536,7 @@ export function App() {
                   <Fragment key={it.id}>
                   <div data-msg-id={it.id} ref={pinned ? pinMsg : undefined} className={`msg-user ${goalBody !== undefined ? "goal" : ""}`}>
                     {goalBody !== undefined && <div className="goal-tag"><Icon name="target" size={12} /> {t("Goal")}</div>}
-                    <Markdown text={goalBody !== undefined ? goalBody : it.text} />
+                    <Markdown text={goalBody !== undefined ? goalBody : it.text} breaks />
                     {(it.attachments?.length || it.images?.length) ? (
                       <div className="msg-attach">
                         {it.images?.map((src, i) => <img key={i} className="msg-thumb" src={src} alt="" />)}
@@ -612,7 +622,7 @@ export function App() {
                               {t("Switch to")} {quotaAlternative.name}
                             </button>
                           )}
-                          <button className="lv-btn secondary" onClick={() => {
+                          <button className={`lv-btn ${quotaAlternative && modelOption ? "secondary" : "primary"}`} onClick={() => {
                             const chatContext = extractRecentChatContext(itemsRef.current) || undefined;
                             send({ type: "handoffPrepare", question: lastUserText() ?? "", mode: "chat", chatContext });
                           }}>
@@ -667,11 +677,11 @@ export function App() {
                 return <HandoffNotice key={it.id} notice={it.notice} packageId={it.packageId} />;
               case "usage":
                 return (
-                  <div key={it.id} className="usage-line" title={`${t("Input")}: ${(it.usage.inputTokens ?? 0).toLocaleString()} · ${t("Output")}: ${(it.usage.outputTokens ?? 0).toLocaleString()} · ${t("Cache")}: ${(it.usage.cachedReadTokens ?? 0).toLocaleString()}${it.usage.thoughtTokens ? ` · ${t("Thinking")}: ${it.usage.thoughtTokens.toLocaleString()}` : ""}`}>
+                  <div key={it.id} className="usage-line" title={`${t("Input")}: ${(it.usage.inputTokens ?? 0).toLocaleString(getLocale())} · ${t("Output")}: ${(it.usage.outputTokens ?? 0).toLocaleString(getLocale())} · ${t("Cache")}: ${(it.usage.cachedReadTokens ?? 0).toLocaleString(getLocale())}${it.usage.thoughtTokens ? ` · ${t("Thought tokens")}: ${it.usage.thoughtTokens.toLocaleString(getLocale())}` : ""}`}>
                     <span>↑ {formatTokens(it.usage.inputTokens)}</span>
                     <span>↓ {formatTokens(it.usage.outputTokens)}</span>
                     {!!it.usage.cachedReadTokens && <span>{t("Cache")} {formatTokens(it.usage.cachedReadTokens)}</span>}
-                    {!!it.usage.thoughtTokens && <span>{t("Thinking")} {formatTokens(it.usage.thoughtTokens)}</span>}
+                    {!!it.usage.thoughtTokens && <span>{t("Thought tokens")} {formatTokens(it.usage.thoughtTokens)}</span>}
                     {it.ms !== undefined && <span>{duration(it.ms)}</span>}
                   </div>
                 );
@@ -710,7 +720,7 @@ export function App() {
                 </button>
                 <button type="button" className="lv-btn cb-icon" title={t("Remove from queue")} onClick={() => dispatch({ type: "unqueue", id: q.id! })}><Icon name="x" size={12} /></button>
               </div>
-              <Markdown text={q.text} />
+              <Markdown text={q.text} breaks />
               {q.extras?.images?.length ? <div className="msg-attach">{q.extras.images.map((im, k) => <span key={k} className="mention-chip"><Icon name="eye" size={10} /> {im.name || t("Image")}</span>)}</div> : null}
               {q.attachments?.length ? <div className="msg-attach">{q.attachments.map((a) => <span key={a} className="mention-chip">{a}</span>)}</div> : null}
             </div>
@@ -734,7 +744,7 @@ export function App() {
               <Icon name="refresh" size={11} /> {state.provider === "claude" ? t("Reconnect Claude") : t("Reconnect agy")}
             </button>
             {lastUserText() && (
-              <button type="button" className="lv-btn primary" onClick={() => onSend({ text: lastUserText()! })}>
+              <button type="button" className={`lv-btn ${lastErrorIsQuota ? "secondary" : "primary"}`} onClick={() => onSend({ text: lastUserText()! })}>
                 {t("Retry last message")}
               </button>
             )}
@@ -825,7 +835,7 @@ export function App() {
               }}>
                 <Icon name="bot" size={11} /> {t("Continue in Claude")}
               </button>
-              <button className="lv-btn" onClick={() => releaseQuotaHold("wait")}><Icon name="clock" size={11} /> {t("Run when quota is back")}</button>
+              <button className={`lv-btn ${quotaHold.check.alternative ? "secondary" : "primary"}`} onClick={() => releaseQuotaHold("wait")}><Icon name="clock" size={11} /> {t("Run when quota is back")}</button>
               {state.reserve === "none" && (
                 <button className="lv-btn" title={t("Continue with your own Gemini API key when every quota of your plan is used up")}
                   onClick={() => send({ type: "runCommand", command: "levity.setupGeminiReserve" })}>
@@ -856,6 +866,7 @@ export function App() {
           onSend={onSend}
           onHandoff={(h) => {
             const chatContext = extractRecentChatContext(itemsRef.current) || undefined;
+            lastHandoffRef.current = { text: h.text, mentions: h.mentions };
             send({ type: "handoffPrepare", question: h.text, mentions: h.mentions, extras: h.extras, chatContext, mode: "chat", quickCopy: h.quickCopy });
           }}
           editorContext={state.editorContext}

@@ -59,31 +59,32 @@ export function App() {
       <div className="cat-head">
         <h1>{t("Plugins & MCP servers")}</h1>
         <button className="lv-btn secondary" onClick={() => send({ type: "openSidebar" })}><Icon name="list" size={12} /> {t("Manage installed")}</button>
-        <button className="lv-btn secondary" title={t("Reload catalog")} onClick={() => send({ type: "reload" })}><Icon name="refresh" size={12} spin={loading} /></button>
+        <button className="lv-btn secondary" title={t("Reload catalog")} aria-label={t("Reload catalog")} onClick={() => send({ type: "reload" })}><Icon name="refresh" size={12} spin={loading} /></button>
       </div>
       <p className="cat-sub">{t("Plugins come from agy's own catalogs and are installed with agy. Levity loads the catalog only when you open this page.")}</p>
 
       <div className="cat-tabs">
-        <button className={`cat-tab ${tab === "plugins" ? "on" : ""}`} onClick={() => setTab("plugins")}><Icon name="bolt" size={12} /> {t("Plugins")}<span className="n">{plugins.length || ""}</span></button>
-        <button className={`cat-tab ${tab === "mcp" ? "on" : ""}`} onClick={() => setTab("mcp")}><Icon name="plug" size={12} /> {t("MCP servers")}<span className="n">{mcp.length}</span></button>
-        <button className={`cat-tab ${tab === "custom" ? "on" : ""}`} onClick={() => setTab("custom")}><Icon name="plus" size={12} /> {t("Add your own")}</button>
+        <button type="button" aria-pressed={tab === "plugins"} className={`cat-tab ${tab === "plugins" ? "on" : ""}`} onClick={() => setTab("plugins")}><Icon name="bolt" size={12} /> {t("Plugins")}<span className="n">{plugins.length || ""}</span></button>
+        <button type="button" aria-pressed={tab === "mcp"} className={`cat-tab ${tab === "mcp" ? "on" : ""}`} onClick={() => setTab("mcp")}><Icon name="plug" size={12} /> {t("MCP servers")}<span className="n">{mcp.length}</span></button>
+        <button type="button" aria-pressed={tab === "custom"} className={`cat-tab ${tab === "custom" ? "on" : ""}`} onClick={() => setTab("custom")}><Icon name="plus" size={12} /> {t("Add your own")}</button>
       </div>
 
       {tab !== "custom" && <div className="cat-tools">
-        <label className="cat-search"><Icon name="search" size={12} /><input value={query} placeholder={t("Search…")} onChange={(e) => setQuery(e.target.value)} autoFocus /></label>
+        <label className="cat-search"><Icon name="search" size={12} /><input value={query} placeholder={t("Search…")} aria-label={t("Search…")} onChange={(e) => setQuery(e.target.value)} autoFocus /></label>
       </div>}
-      {tab === "custom" && <CustomTab busy={installed.busy} result={result} picked={picked} hasWorkspace={!!workspace} />}
+      {/* bleibt geladen, damit halb ausgefüllte Formulare beim Reiterwechsel nicht verloren gehen */}
+      <div hidden={tab !== "custom"}><CustomTab busy={installed.busy} result={result} picked={picked} hasWorkspace={!!workspace} /></div>
 
       {tab === "plugins" && (
         <>
           <div className="cat-tools">
-            <button className={`cat-chip ${cat === ALL ? "on" : ""}`} onClick={() => setCat(ALL)}>{t("All")}</button>
-            <button className={`cat-chip ${cat === "official" ? "on" : ""}`} onClick={() => setCat("official")}>{t("Official")}</button>
-            {categories.map((c) => <button key={c} className={`cat-chip ${cat === c ? "on" : ""}`} onClick={() => setCat(c)}>{c}</button>)}
+            <button type="button" aria-pressed={cat === ALL} className={`cat-chip ${cat === ALL ? "on" : ""}`} onClick={() => setCat(ALL)}>{t("All")}</button>
+            <button type="button" aria-pressed={cat === "official"} className={`cat-chip ${cat === "official" ? "on" : ""}`} onClick={() => setCat("official")}>{t("Official")}</button>
+            {categories.map((c) => <button type="button" key={c} aria-pressed={cat === c} className={`cat-chip ${cat === c ? "on" : ""}`} onClick={() => setCat(c)}>{c}</button>)}
           </div>
           {errors.map((e) => <div key={e} className="cat-error">{t("Could not load catalog")}: {e}</div>)}
           {loading && !plugins.length && <div className="cat-empty"><Icon name="refresh" size={12} spin /> {t("Loading catalog…")}</div>}
-          {!loading && !plugins.length && <div className="cat-empty">{t("The catalog could not be loaded. A company firewall may block www.gstatic.com.")}</div>}
+          {!loading && !plugins.length && <div className="cat-empty">{t("The catalog could not be loaded. A company firewall may block www.gstatic.com.")} <button type="button" className="lv-btn secondary" onClick={() => send({ type: "reload" })}><Icon name="refresh" size={12} /> {t("Try again")}</button></div>}
           {!!recommended.length && <>
             <div className="cat-h2"><Icon name="star" size={12} /> {t("Recommended for developers")}</div>
             <div className="cat-grid">{recommended.map((p) => <PluginCard key={p.marketplace + p.name} p={p} installed={installed} />)}</div>
@@ -132,9 +133,9 @@ function PluginCard({ p, installed }: { p: CatalogPlugin; installed: { plugins: 
         </div>
       </div>
       <div className="cat-desc" onClick={() => setOpen(!open)}>{p.description}</div>
-      {open && !!p.prompts.length && <ul className="cat-prompts">{p.prompts.map((x) => <li key={x}>„{x}“</li>)}</ul>}
+      {open && !!p.prompts.length && <ul className="cat-prompts">{p.prompts.map((x) => <li key={x}><q>{x}</q></li>)}</ul>}
       <div className="cat-actions">
-        {p.homepage && <button className="cat-link" onClick={() => send({ type: "openLink", href: p.homepage! })}>{t("Website")}</button>}
+        {p.homepage && <button className="cat-link" aria-label={`${t("Website")}: ${p.displayName}`} onClick={() => send({ type: "openLink", href: p.homepage! })}>{t("Website")}</button>}
         {(p.prompts.length > 0 || p.description.length > 160) && <button className="cat-link" onClick={() => setOpen(!open)}>{open ? t("Less") : t("More")}</button>}
         <span className="spacer" />
         {isIn

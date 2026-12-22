@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { fmtTokens, fmtUsd } from "../shared/format";
 import type { HostToSidebar, SessionListItem, SetupInfo, SidebarState, SidebarToHost, StudioFocus, StudioSummary, ToolsState, UsageBucket } from "../../src/shared/protocol";
 import { onHostMessage, post, getState, setState } from "../shared/vscode";
 import { formatReset, getLocale, relativeTime, setLocale, t } from "../shared/i18n";
@@ -58,10 +59,14 @@ export function App() {
   const ready = state.setup.step === "ready";
   const activeProvider = state.defaultProvider ?? "agy";
   const claudeReady = !!state.claude?.available;
-  const canStartNew = activeProvider === "claude" ? claudeReady : ready;
+  const canStartNew = activeProvider === "claude" ? claudeReady && !state.claude?.needsAuth : ready;
+  // Noch nichts eingerichtet: nur die Einrichtung zeigen, keine leeren Bereiche
+  const firstRun = !ready && !claudeReady && !state.agy.checking && !state.sessions.length;
+  // Rot erst, wenn wirklich jede Modellgruppe leer ist – sonst geht es ja mit einer anderen weiter
+  const allEmpty = agyGroups.length > 0 && agyGroups.every((g) => g.buckets.some((b) => b.level === "empty"));
   const agyTabDot = state.agy.checking ? "run"
-    : (!state.agy.found || state.eligibility || state.usageError || agyHealth.level === "empty") ? "err"
-    : (!ready || agyHealth.level === "warn") ? "warn"
+    : (!state.agy.found || state.eligibility || allEmpty) ? "err"
+    : (!ready || state.usageError || agyHealth.level === "empty" || agyHealth.level === "warn") ? "warn"
     : "";
   const claudeTabDot = state.claude?.installing ? "run"
     : (state.claude?.error || claudeHealth.level === "empty") ? "err"
@@ -86,7 +91,7 @@ export function App() {
           : `agy ${state.agy.version ?? ""}`.trim();
   const statusDot = activeProvider === "claude"
     ? (state.claude?.installing ? "run" : (state.claude?.error || claudeHealth.level === "empty") ? "err" : (!claudeReady || state.claude?.needsAuth || claudeHealth.level === "warn") ? "warn" : "ok")
-    : (state.agy.checking ? "run" : (!state.agy.found || agyHealth.level === "empty") ? "err" : (!ready || agyHealth.level === "warn") ? "warn" : "ok");
+    : (state.agy.checking ? "run" : (!state.agy.found || allEmpty) ? "err" : (!ready || agyHealth.level === "empty" || agyHealth.level === "warn") ? "warn" : "ok");
   const tools = state.tools;
   const toolCount = tools ? tools.mcp.length + tools.plugins.length + tools.schedules.length + (tools.skills?.length ?? 0) : 0;
   const agyWorstText = agyHealth.worst ? `${bucketLabel(agyHealth.worst.bucket)} ${agyHealth.worst.usedPct}%` : "";
@@ -161,11 +166,11 @@ export function App() {
         </>
       )}
 
-      <Section title={t("Sessions")} count={visibleSessions(state, ui, liveHits).length || undefined} open={ui.sessionsOpen} onToggle={() => setUi({ ...ui, sessionsOpen: !ui.sessionsOpen })}>
-        <SessionList state={state} ui={ui} setUi={setUi} hits={liveHits} ready={canStartNew} />
-      </Section>
+      {!firstRun && <Section title={t("Sessions")} count={visibleSessions(state, ui, liveHits).length || undefined} open={ui.sessionsOpen} onToggle={() => setUi({ ...ui, sessionsOpen: !ui.sessionsOpen })}>
+        <SessionList state={state} ui={ui} setUi={setUi} hits={liveHits} ready={canStartNew} provider={activeProvider} />
+      </Section>}
 
-      {state.studio && (
+      {state.studio && !(firstRun && !state.studio.agents.length && !state.studio.teams.length) && (
         <Section title={t("Agent Studio")} count={(state.studio.agents.length + state.studio.teams.length) || undefined}
           open={ui.studioOpen !== false} onToggle={() => setUi({ ...ui, studioOpen: ui.studioOpen === false })}
           action={<>
@@ -304,17 +309,17 @@ function ClaudeCard({ c, groups, health }: {
         </div>
       )}
 
-      {c.available && !c.needsAuth && (
-        <div className="sb-claude-note">
-          {c.apiKeySet
-            ? <button type="button" className="lv-btn" onClick={() => send({ type: "claudeKey", action: "remove" })}>{t("Remove API key")}</button>
-            : <button type="button" className="lv-btn" onClick={() => send({ type: "claudeKey", action: "setup" })}>{t("Use your own API key")}</button>}
-        </div>
-      )}
-
       {c.available && !c.needsAuth && !c.apiKeySet && groups.length === 0 && !c.error && (
         <div className="sb-claude-note">
           <div className="lv-muted sb-small">{t("Ready · 0 agy quota · live quota appears after the first turn.")}</div>
+        </div>
+      )}
+
+      {c.available && !c.needsAuth && (
+        <div className="sb-claude-note">
+          <button type="button" className="sb-link sb-small" onClick={() => send({ type: "claudeKey", action: c.apiKeySet ? "remove" : "setup" })}>
+            {c.apiKeySet ? t("Remove API key") : t("Use your own API key")}
+          </button>
         </div>
       )}
 
@@ -333,7 +338,7 @@ function Quota({ state, groups, open, onToggle, expanded, onToggleExpanded, fall
   const compact = canCompact && !expanded;
   const compactItems = useMemo(() => (compact ? selectCompactBuckets(groups, 2) : []), [compact, groups]);
   const manyGroups = groups.length > 1;
-  const problem = state.eligibility ? t("Account not eligible") : state.usageError ? t("Sign-in needed") : undefined;
+  const problem = state.eligibility ? t("Account not eligible") : state.usageError ? t("Quota could not be loaded") : undefined;
   const remoteOn = state.remote?.status === "running";
   const showDetails = open || !!problem;
   const headLabel = problem ?? state.tier ?? t("agy account");
@@ -662,8 +667,12 @@ function Account({ state }: { state: SidebarState }) {
       {state.remote && <Remote r={state.remote} />}
       {state.usageError && !state.eligibility && (
         <div className="sb-card warn sb-small">
-          <div>{state.usageError}</div>
-          <button type="button" className="lv-btn primary" onClick={() => send({ type: "login" })}>{t("Sign in")}</button>
+          <div>{t("Levity could not reach agy's quota service. Check your network or proxy, then try again. You can keep chatting.")}</div>
+          <div className="sb-elig-actions">
+            <button type="button" className="lv-btn primary" disabled={state.loading} onClick={() => send({ type: "refresh" })}>{t("Check again")}</button>
+            <button type="button" className="lv-btn" onClick={() => send({ type: "login" })}>{t("Sign in again")}</button>
+          </div>
+          <details className="sb-elig-raw"><summary>{t("Details")}</summary><div className="lv-mono">{state.usageError}</div></details>
         </div>
       )}
     </div>
@@ -762,8 +771,7 @@ function Reserve({ r }: { r: NonNullable<SidebarState["account"]["reserve"]> }) 
     );
   }
 
-  const fmtTok = (n: number) => n >= 1_000_000 ? `${(n / 1_000_000).toFixed(n >= 10_000_000 ? 0 : 1)} M` : n >= 1_000 ? `${Math.round(n / 1_000)} k` : String(n);
-  const fmtUsd = (n: number) => `$${n.toFixed(2)}`;
+  const fmtTok = (n: number) => fmtTokens(n);
   const on = r.state === "ready";
   const stopVal = dragStop ?? defaultStop;
   const spent = b.spentUsd;
@@ -977,6 +985,14 @@ function Setup({ state }: { state: SidebarState }) {
                     <p className="lv-muted">{t("Behind a company proxy, set the HTTPS_PROXY environment variable. Some company firewalls block downloading .exe files – then ask your IT to allow the download from storage.googleapis.com.")}</p>
                   </div>
                 </details>
+                {state.claude && (
+                  <div className="sb-alt-start">
+                    <div className="lv-muted sb-small">{t("Prefer Claude? You can start without agy.")}</div>
+                    <button type="button" className="lv-btn secondary" onClick={() => send({ type: "setDefaultProvider", provider: "claude" })}>
+                      <Icon name="bot" size={12} /> {t("Use Claude instead")}
+                    </button>
+                  </div>
+                )}
               </>}
             </div>
           )}
@@ -1070,7 +1086,7 @@ function dayGroup(s: SessionListItem, now = new Date()): DayGroup {
 }
 const GROUP_LABEL: Record<DayGroup, string> = { pinned: "Pinned", open: "Open now", today: "Today", yesterday: "Yesterday", week: "This week", earlier: "Earlier" };
 
-function SessionList({ state, ui, setUi, hits, ready }: { state: SidebarState; ui: SidebarUiState; setUi: (u: SidebarUiState) => void; hits?: Map<string, string>; ready: boolean }) {
+function SessionList({ state, ui, setUi, hits, ready, provider }: { provider: "agy" | "claude"; state: SidebarState; ui: SidebarUiState; setUi: (u: SidebarUiState) => void; hits?: Map<string, string>; ready: boolean }) {
   const sessions = useMemo(() => visibleSessions(state, ui, hits), [state, ui, hits]);
   const searching = !!ui.query.trim();
   const pinnedList = sessions.filter((s) => s.pinned);
@@ -1109,7 +1125,7 @@ function SessionList({ state, ui, setUi, hits, ready }: { state: SidebarState; u
       {state.sessionsError && <div className="sb-card warn sb-small">{state.sessionsError}</div>}
       {sessions.length === 0 && !state.sessionsError && (
         <div className="sb-empty">
-          <div>{searching ? t("No matches.") : t("No sessions yet")}</div>
+          {(searching || !(ui.scope === "workspace" && state.sessions.length > 0)) && <div>{searching ? t("No matches.") : t("No sessions yet")}</div>}
           {!searching && ui.scope === "workspace" && state.sessions.length > 0 ? (
             <>
               <div className="lv-muted sb-small">{t("No sessions in this folder yet.")}</div>
@@ -1125,7 +1141,7 @@ function SessionList({ state, ui, setUi, hits, ready }: { state: SidebarState; u
           ) : (
             !searching && (
               <>
-                <div className="lv-muted sb-small">{t("Start a new session to talk to agy.")}</div>
+                <div className="lv-muted sb-small">{provider === "claude" ? t("Start a new session to talk to Claude.") : t("Start a new session to talk to agy.")}</div>
                 <div className="sb-empty-actions">
                   <button type="button" className="lv-btn primary" disabled={!ready} onClick={() => send({ type: "newSession" })}>
                     <Icon name="plus" size={12} /> {t("New session")}
@@ -1217,7 +1233,7 @@ function SessionRow({ s, snippet, query }: { s: SessionListItem; snippet?: strin
         <span className="sb-item-title">{s.title}</span>
         {isClaude && <span className="sb-provider-tag" title="Claude ACP">Claude</span>}
         {s.waitingApproval && (
-          <span className="sb-badge warn" title={t("Waiting for approval")}><Icon name="warn" size={10} /></span>
+          <span className="sb-badge warn" role="img" aria-label={t("Waiting for approval")} title={t("Waiting for approval")}><Icon name="warn" size={10} /><span className="sb-badge-text">{t("Approval")}</span></span>
         )}
         {!s.waitingApproval && s.lastError && (
           <span className="sb-badge err" title={t("The last answer ended with an error.")}>!</span>
@@ -1231,7 +1247,17 @@ function SessionRow({ s, snippet, query }: { s: SessionListItem; snippet?: strin
         <button type="button" className="lv-btn sb-icon sb-row-more" title={t("More actions")} aria-label={`${t("More actions")}: ${s.title}`} aria-haspopup="menu" aria-expanded={menuOpen} onClick={(e) => openFromButton(e.currentTarget, e.detail === 0)}>⋯</button>
       </span>
       {menuOpen && (
-        <div ref={menuRef} className="sb-row-menu" role="menu" style={{ left: menuAt.x, top: menuAt.y }}>
+        <div ref={menuRef} className="sb-row-menu" role="menu"
+          onKeyDown={(e) => {
+            const items = [...e.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
+            const i = items.indexOf(document.activeElement as HTMLButtonElement);
+            const go = (n: number) => { e.preventDefault(); items[(n + items.length) % items.length]?.focus(); };
+            if (e.key === "ArrowDown") go(i + 1);
+            else if (e.key === "ArrowUp") go(i - 1);
+            else if (e.key === "Home") go(0);
+            else if (e.key === "End") go(items.length - 1);
+            else if (e.key === "Tab") setMenuOpen(false);
+          }} style={{ left: menuAt.x, top: menuAt.y }}>
           <button type="button" role="menuitem" onClick={pin}><Icon name="pin" size={12} /> {s.pinned ? t("Unpin") : t("Pin")}</button>
           {!isClaude && <button type="button" role="menuitem" onClick={openReplay}><Icon name="history" size={12} /> {t("Swarm replay")}</button>}
           {!isClaude && <button type="button" role="menuitem" onClick={compare}><Icon name="swap" size={12} /> {t("Compare runs")}</button>}

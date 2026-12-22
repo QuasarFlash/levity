@@ -34,8 +34,8 @@ export function createStatusBar(manager: SessionManager): vscode.Disposable {
     const used = rem <= 0 ? 100 : rem >= 1 ? 0 : Math.min(99, Math.round((1 - rem) * 100));
     const icon = used >= 90 ? "$(warning)" : "$(sparkle)";
     // „verbraucht“ ausgeschrieben, damit die Zahl nicht als Rest gelesen wird
-    item.text = `${icon} ${tr("{0}% used", used)}`;
-    item.backgroundColor = undefined;
+    item.text = `${icon} Levity ${tr("{0}% used", used)}`;
+    item.backgroundColor = used >= 90 ? new vscode.ThemeColor("statusBarItem.warningBackground") : undefined;
     item.color = undefined;
     item.tooltip = tooltip(groups);
     item.show();

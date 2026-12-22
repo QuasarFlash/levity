@@ -4,11 +4,12 @@ import type { ChatToHost, QuotaWait, TurnReceipt, WatchAlert } from "../../src/s
 import { post } from "../shared/vscode";
 import { formatReset, t } from "../shared/i18n";
 import { Icon } from "../shared/Icon";
+import { fmtNumber } from "../shared/format";
 import { formatTokens } from "./exportMarkdown";
 import { duration } from "./toolSummary";
 
 const send = (m: ChatToHost) => post(m);
-const pct = (x: number) => (x * 100 < 0.1 ? "<0.1" : (x * 100).toFixed(x * 100 < 10 ? 1 : 0));
+const pct = (x: number) => (x * 100 < 0.1 ? `<${fmtNumber(0.1, 1)}` : fmtNumber(x * 100, x * 100 < 10 ? 1 : 0));
 const windowLabel = (w: string) => (w === "5h" ? t("5 hours") : w === "weekly" ? t("Weekly") : w);
 
 /** Kontingent-Beleg: was diese Antwort gekostet hat und welcher Agent die Tokens erzeugt hat. */
@@ -139,8 +140,8 @@ export function BudgetCard({ used, budget, busy, autoStopped }: { used: number; 
       </div>
       <div className="watch-text">
         {autoStopped
-          ? t("Levity stopped this turn after it used {0} % of a weekly quota (budget: {1} %).", used.toFixed(1), String(budget))
-          : t("This answer has used {0} % of a weekly quota – your budget is {1} %.", used.toFixed(1), String(budget))}
+          ? t("Levity stopped this turn after it used {0} % of a weekly quota (budget: {1} %).", fmtNumber(used, 1), String(budget))
+          : t("This answer has used {0} % of a weekly quota – your budget is {1} %.", fmtNumber(used, 1), String(budget))}
       </div>
       <div className="watch-actions">
         {busy && !autoStopped && <>
@@ -164,7 +165,7 @@ export function DailyLimitCard({ usedPct, limitPct, onAllowToday, onToGemini, on
         <strong>{t("Daily quota limit reached")}</strong>
       </div>
       <div className="watch-text">
-        {t("Today's sessions have used {0} % of a weekly quota (daily limit: {1} %).", usedPct.toFixed(1), String(limitPct))}
+        {t("Today's sessions have used {0} % of a weekly quota (daily limit: {1} %).", fmtNumber(usedPct, 1), String(limitPct))}
       </div>
       <div className="watch-actions">
         <button type="button" className="lv-btn primary" onClick={onToGemini}>

@@ -2,7 +2,7 @@
   "name": "levity",
   "displayName": "Levity – Antigravity's Black Box, Agents, Quota & Claude ACP",
   "description": "%ext.description%",
-  "version": "0.9.1",
+  "version": "0.10.0",
   "publisher": "Levity",
   "license": "MIT",
   "repository": {
@@ -376,279 +376,349 @@
         "when": "editorTextFocus"
       }
     ],
-    "configuration": {
-      "title": "Levity",
-      "properties": {
-        "levity.agyPath": {
-          "type": "string",
-          "default": "",
-          "scope": "machine",
-          "markdownDescription": "%cfg.agyPath%"
-        },
-        "levity.defaultProvider": {
-          "type": "string",
-          "default": "agy",
-          "enum": [
-            "agy",
-            "claude"
-          ],
-          "enumItemLabels": [
-            "Antigravity (agy)",
-            "Claude (ACP)"
-          ],
-          "enumDescriptions": [
-            "%cfg.defaultProvider.agy%",
-            "%cfg.defaultProvider.claude%"
-          ],
-          "markdownDescription": "%cfg.defaultProvider%"
-        },
-        "levity.claude.acpPath": {
-          "type": "string",
-          "default": "",
-          "scope": "machine",
-          "markdownDescription": "%cfg.claude.acpPath%"
-        },
-        "levity.claude.executablePath": {
-          "type": "string",
-          "default": "",
-          "scope": "machine",
-          "markdownDescription": "%cfg.claude.executablePath%"
-        },
-        "levity.defaultModel": {
-          "type": "string",
-          "default": "",
-          "markdownDescription": "%cfg.defaultModel%"
-        },
-        "levity.defaultMode": {
-          "type": "string",
-          "default": "default",
-          "enum": [
-            "default",
-            "accept-edits",
-            "auto",
-            "plan"
-          ],
-          "markdownDescription": "%cfg.defaultMode%"
-        },
-        "levity.language": {
-          "type": "string",
-          "default": "auto",
-          "enum": [
-            "auto",
-            "en",
-            "de",
-            "es",
-            "zh-cn"
-          ],
-          "enumItemLabels": [
-            "%cfg.language.auto%",
-            "English",
-            "Deutsch",
-            "Español",
-            "简体中文"
-          ],
-          "markdownDescription": "%cfg.language%"
-        },
-        "levity.startAnimation": {
-          "type": "boolean",
-          "default": true,
-          "markdownDescription": "%cfg.startAnimation%"
-        },
-        "levity.defaultThinking": {
-          "type": "string",
-          "default": "",
-          "enum": [
-            "",
-            "low",
-            "medium",
-            "high"
-          ],
-          "markdownDescription": "%cfg.defaultThinking%"
-        },
-        "levity.openDiffOnEdit": {
-          "type": "boolean",
-          "default": false,
-          "markdownDescription": "%cfg.openDiffOnEdit%"
-        },
-        "levity.notifications": {
-          "type": "boolean",
-          "default": true,
-          "markdownDescription": "%cfg.notifications%"
-        },
-        "levity.accent": {
-          "type": "string",
-          "default": "feather",
-          "enum": [
-            "feather",
-            "ocean",
-            "forest",
-            "sunset",
-            "mono"
-          ],
-          "enumDescriptions": [
-            "%cfg.accent.feather%",
-            "%cfg.accent.ocean%",
-            "%cfg.accent.forest%",
-            "%cfg.accent.sunset%",
-            "%cfg.accent.mono%"
-          ],
-          "markdownDescription": "%cfg.accent%"
-        },
-        "levity.quotaReceipts": {
-          "type": "boolean",
-          "default": true,
-          "markdownDescription": "%cfg.quotaReceipts%"
-        },
-        "levity.quotaFallback": {
-          "type": "string",
-          "default": "auto",
-          "enum": [
-            "auto",
-            "sameModel",
-            "off"
-          ],
-          "enumDescriptions": [
-            "%cfg.quotaFallback.auto%",
-            "%cfg.quotaFallback.sameModel%",
-            "%cfg.quotaFallback.off%"
-          ],
-          "markdownDescription": "%cfg.quotaFallback%"
-        },
-        "levity.fallbackModel": {
-          "type": "string",
-          "default": "",
-          "markdownDescription": "%cfg.fallbackModel%"
-        },
-        "levity.sidebar.hiddenQuotaGroups": {
-          "type": "array",
-          "items": {
-            "type": "string"
+    "configuration": [
+      {
+        "title": "%cfg.group.general%",
+        "order": 1,
+        "properties": {
+          "levity.language": {
+            "type": "string",
+            "default": "auto",
+            "enum": [
+              "auto",
+              "en",
+              "de",
+              "es",
+              "zh-cn"
+            ],
+            "enumItemLabels": [
+              "%cfg.language.auto%",
+              "English",
+              "Deutsch",
+              "Español",
+              "简体中文"
+            ],
+            "markdownDescription": "%cfg.language%",
+            "order": 1
           },
-          "default": [],
-          "markdownDescription": "%cfg.sidebar.hiddenQuotaGroups%"
-        },
-        "levity.gemini.maxTokens": {
-          "type": "number",
-          "default": 15000,
-          "minimum": 1000,
-          "markdownDescription": "%cfg.gemini.maxTokens%"
-        },
-        "levity.gemini.openIn": {
-          "type": "string",
-          "enum": [
-            "app",
-            "external",
-            "integrated"
-          ],
-          "enumDescriptions": [
-            "%cfg.gemini.openIn.app%",
-            "%cfg.gemini.openIn.external%",
-            "%cfg.gemini.openIn.integrated%"
-          ],
-          "default": "app",
-          "markdownDescription": "%cfg.gemini.openIn%"
-        },
-        "levity.gemini.notebookPath": {
-          "type": "string",
-          "default": "",
-          "scope": "resource",
-          "markdownDescription": "%cfg.gemini.notebookPath%"
-        },
-        "levity.gemini.slimHandoff": {
-          "type": "boolean",
-          "default": false,
-          "markdownDescription": "%cfg.gemini.slimHandoff%"
-        },
-        "levity.answerBudget": {
-          "type": "number",
-          "default": 0,
-          "minimum": 0,
-          "maximum": 100,
-          "markdownDescription": "%cfg.answerBudget%"
-        },
-        "levity.answerBudgetAction": {
-          "type": "string",
-          "default": "autoStop",
-          "enum": [
-            "autoStop",
-            "warn"
-          ],
-          "enumDescriptions": [
-            "%cfg.answerBudgetAction.autoStop%",
-            "%cfg.answerBudgetAction.warn%"
-          ],
-          "markdownDescription": "%cfg.answerBudgetAction%"
-        },
-        "levity.dailyQuotaLimit": {
-          "type": "number",
-          "default": 0,
-          "minimum": 0,
-          "maximum": 100,
-          "markdownDescription": "%cfg.dailyQuotaLimit%"
-        },
-        "levity.watchdog": {
-          "type": "boolean",
-          "default": true,
-          "markdownDescription": "%cfg.watchdog%"
-        },
-        "levity.watchdogAction": {
-          "type": "string",
-          "default": "autoStopLoops",
-          "enum": [
-            "autoStopLoops",
-            "autoStopAll",
-            "warn"
-          ],
-          "enumDescriptions": [
-            "%cfg.watchdogAction.autoStopLoops%",
-            "%cfg.watchdogAction.autoStopAll%",
-            "%cfg.watchdogAction.warn%"
-          ],
-          "markdownDescription": "%cfg.watchdogAction%"
-        },
-        "levity.watchdogSensitivity": {
-          "type": "string",
-          "default": "balanced",
-          "enum": [
-            "strict",
-            "balanced",
-            "relaxed"
-          ],
-          "enumDescriptions": [
-            "%cfg.watchdogSensitivity.strict%",
-            "%cfg.watchdogSensitivity.balanced%",
-            "%cfg.watchdogSensitivity.relaxed%"
-          ],
-          "markdownDescription": "%cfg.watchdogSensitivity%"
-        },
-        "levity.highlightAgentChanges": {
-          "type": "boolean",
-          "default": true,
-          "markdownDescription": "%cfg.highlightAgentChanges%"
-        },
-        "levity.fixWithAgy": {
-          "type": "boolean",
-          "default": true,
-          "markdownDescription": "%cfg.fixWithAgy%"
-        },
-        "levity.notificationSound": {
-          "type": "boolean",
-          "default": false,
-          "markdownDescription": "%cfg.notificationSound%"
-        },
-        "levity.compactHintTokens": {
-          "type": "number",
-          "default": 120000,
-          "minimum": 0,
-          "markdownDescription": "%cfg.compactHintTokens%"
-        },
-        "levity.ecoContext": {
-          "type": "boolean",
-          "default": true,
-          "markdownDescription": "%cfg.ecoContext%"
+          "levity.defaultProvider": {
+            "type": "string",
+            "default": "agy",
+            "enum": [
+              "agy",
+              "claude"
+            ],
+            "enumItemLabels": [
+              "Antigravity (agy)",
+              "Claude (ACP)"
+            ],
+            "enumDescriptions": [
+              "%cfg.defaultProvider.agy%",
+              "%cfg.defaultProvider.claude%"
+            ],
+            "markdownDescription": "%cfg.defaultProvider%",
+            "order": 2
+          },
+          "levity.agyPath": {
+            "type": "string",
+            "default": "",
+            "scope": "machine",
+            "markdownDescription": "%cfg.agyPath%",
+            "order": 3
+          },
+          "levity.claude.acpPath": {
+            "type": "string",
+            "default": "",
+            "scope": "machine",
+            "markdownDescription": "%cfg.claude.acpPath%",
+            "order": 4
+          },
+          "levity.claude.executablePath": {
+            "type": "string",
+            "default": "",
+            "scope": "machine",
+            "markdownDescription": "%cfg.claude.executablePath%",
+            "order": 5
+          },
+          "levity.accent": {
+            "type": "string",
+            "default": "feather",
+            "enum": [
+              "feather",
+              "ocean",
+              "forest",
+              "sunset",
+              "mono"
+            ],
+            "enumDescriptions": [
+              "%cfg.accent.feather%",
+              "%cfg.accent.ocean%",
+              "%cfg.accent.forest%",
+              "%cfg.accent.sunset%",
+              "%cfg.accent.mono%"
+            ],
+            "markdownDescription": "%cfg.accent%",
+            "order": 6
+          },
+          "levity.startAnimation": {
+            "type": "boolean",
+            "default": true,
+            "markdownDescription": "%cfg.startAnimation%",
+            "order": 7
+          }
+        }
+      },
+      {
+        "title": "%cfg.group.chat%",
+        "order": 2,
+        "properties": {
+          "levity.defaultModel": {
+            "type": "string",
+            "default": "",
+            "markdownDescription": "%cfg.defaultModel%",
+            "order": 1
+          },
+          "levity.defaultMode": {
+            "type": "string",
+            "default": "default",
+            "enum": [
+              "default",
+              "accept-edits",
+              "auto",
+              "plan"
+            ],
+            "markdownDescription": "%cfg.defaultMode%",
+            "enumItemLabels": [
+              "%cfg.defaultMode.default%",
+              "%cfg.defaultMode.acceptEdits%",
+              "%cfg.defaultMode.auto%",
+              "%cfg.defaultMode.plan%"
+            ],
+            "order": 2
+          },
+          "levity.defaultThinking": {
+            "type": "string",
+            "default": "",
+            "enum": [
+              "",
+              "low",
+              "medium",
+              "high"
+            ],
+            "markdownDescription": "%cfg.defaultThinking%",
+            "enumItemLabels": [
+              "%cfg.defaultThinking.none%",
+              "%cfg.defaultThinking.low%",
+              "%cfg.defaultThinking.medium%",
+              "%cfg.defaultThinking.high%"
+            ],
+            "order": 3
+          },
+          "levity.notifications": {
+            "type": "boolean",
+            "default": true,
+            "markdownDescription": "%cfg.notifications%",
+            "order": 4
+          },
+          "levity.notificationSound": {
+            "type": "boolean",
+            "default": false,
+            "markdownDescription": "%cfg.notificationSound%",
+            "order": 5
+          },
+          "levity.openDiffOnEdit": {
+            "type": "boolean",
+            "default": false,
+            "markdownDescription": "%cfg.openDiffOnEdit%",
+            "order": 6
+          },
+          "levity.highlightAgentChanges": {
+            "type": "boolean",
+            "default": true,
+            "markdownDescription": "%cfg.highlightAgentChanges%",
+            "order": 7
+          },
+          "levity.fixWithAgy": {
+            "type": "boolean",
+            "default": true,
+            "markdownDescription": "%cfg.fixWithAgy%",
+            "order": 8
+          }
+        }
+      },
+      {
+        "title": "%cfg.group.quota%",
+        "order": 3,
+        "properties": {
+          "levity.quotaReceipts": {
+            "type": "boolean",
+            "default": true,
+            "markdownDescription": "%cfg.quotaReceipts%",
+            "order": 1
+          },
+          "levity.quotaFallback": {
+            "type": "string",
+            "default": "auto",
+            "enum": [
+              "auto",
+              "sameModel",
+              "off"
+            ],
+            "enumDescriptions": [
+              "%cfg.quotaFallback.auto%",
+              "%cfg.quotaFallback.sameModel%",
+              "%cfg.quotaFallback.off%"
+            ],
+            "markdownDescription": "%cfg.quotaFallback%",
+            "order": 2
+          },
+          "levity.fallbackModel": {
+            "type": "string",
+            "default": "",
+            "markdownDescription": "%cfg.fallbackModel%",
+            "order": 3
+          },
+          "levity.sidebar.hiddenQuotaGroups": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": [],
+            "markdownDescription": "%cfg.sidebar.hiddenQuotaGroups%",
+            "order": 4
+          },
+          "levity.compactHintTokens": {
+            "type": "number",
+            "default": 120000,
+            "minimum": 0,
+            "markdownDescription": "%cfg.compactHintTokens%",
+            "order": 5
+          },
+          "levity.ecoContext": {
+            "type": "boolean",
+            "default": true,
+            "markdownDescription": "%cfg.ecoContext%",
+            "order": 6
+          }
+        }
+      },
+      {
+        "title": "%cfg.group.firewall%",
+        "order": 4,
+        "properties": {
+          "levity.answerBudget": {
+            "type": "number",
+            "default": 0,
+            "minimum": 0,
+            "maximum": 100,
+            "markdownDescription": "%cfg.answerBudget%",
+            "order": 1
+          },
+          "levity.answerBudgetAction": {
+            "type": "string",
+            "default": "autoStop",
+            "enum": [
+              "autoStop",
+              "warn"
+            ],
+            "enumDescriptions": [
+              "%cfg.answerBudgetAction.autoStop%",
+              "%cfg.answerBudgetAction.warn%"
+            ],
+            "markdownDescription": "%cfg.answerBudgetAction%",
+            "order": 2
+          },
+          "levity.dailyQuotaLimit": {
+            "type": "number",
+            "default": 0,
+            "minimum": 0,
+            "maximum": 100,
+            "markdownDescription": "%cfg.dailyQuotaLimit%",
+            "order": 3
+          },
+          "levity.watchdog": {
+            "type": "boolean",
+            "default": true,
+            "markdownDescription": "%cfg.watchdog%",
+            "order": 4
+          },
+          "levity.watchdogAction": {
+            "type": "string",
+            "default": "autoStopLoops",
+            "enum": [
+              "autoStopLoops",
+              "autoStopAll",
+              "warn"
+            ],
+            "enumDescriptions": [
+              "%cfg.watchdogAction.autoStopLoops%",
+              "%cfg.watchdogAction.autoStopAll%",
+              "%cfg.watchdogAction.warn%"
+            ],
+            "markdownDescription": "%cfg.watchdogAction%",
+            "order": 5
+          },
+          "levity.watchdogSensitivity": {
+            "type": "string",
+            "default": "balanced",
+            "enum": [
+              "strict",
+              "balanced",
+              "relaxed"
+            ],
+            "enumDescriptions": [
+              "%cfg.watchdogSensitivity.strict%",
+              "%cfg.watchdogSensitivity.balanced%",
+              "%cfg.watchdogSensitivity.relaxed%"
+            ],
+            "markdownDescription": "%cfg.watchdogSensitivity%",
+            "order": 6
+          }
+        }
+      },
+      {
+        "title": "%cfg.group.gemini%",
+        "order": 5,
+        "properties": {
+          "levity.gemini.openIn": {
+            "type": "string",
+            "enum": [
+              "app",
+              "external",
+              "integrated"
+            ],
+            "enumDescriptions": [
+              "%cfg.gemini.openIn.app%",
+              "%cfg.gemini.openIn.external%",
+              "%cfg.gemini.openIn.integrated%"
+            ],
+            "default": "app",
+            "markdownDescription": "%cfg.gemini.openIn%",
+            "order": 1
+          },
+          "levity.gemini.maxTokens": {
+            "type": "number",
+            "default": 15000,
+            "minimum": 1000,
+            "markdownDescription": "%cfg.gemini.maxTokens%",
+            "order": 2
+          },
+          "levity.gemini.slimHandoff": {
+            "type": "boolean",
+            "default": false,
+            "markdownDescription": "%cfg.gemini.slimHandoff%",
+            "order": 3
+          },
+          "levity.gemini.notebookPath": {
+            "type": "string",
+            "default": "",
+            "scope": "resource",
+            "markdownDescription": "%cfg.gemini.notebookPath%",
+            "order": 4
+          }
         }
       }
-    },
+    ],
     "walkthroughs": [
       {
         "id": "levity.start",

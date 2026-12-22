@@ -44,7 +44,7 @@ body { background: var(--lv-bg); }
 
 .an-head h1 {
   margin: 0;
-  font-size: 17px;
+  font-size: var(--lv-fs-xl);
   font-weight: 600;
   display: inline-flex;
   align-items: center;
@@ -84,7 +84,7 @@ body { background: var(--lv-bg); }
   border-radius: 5px;
   cursor: pointer;
   font: inherit;
-  font-size: 12px;
+  font-size: var(--lv-fs-s);
   font-weight: 500;
   white-space: nowrap;
   flex: none;
@@ -125,7 +125,7 @@ body { background: var(--lv-bg); }
 .an-tip-cta,
 .an-empty-actions .lv-btn {
   min-height: 26px;
-  font-size: 12px;
+  font-size: var(--lv-fs-s);
   white-space: nowrap;
 }
 
@@ -180,12 +180,12 @@ body { background: var(--lv-bg); }
   align-items: center;
   gap: 6px;
   font-weight: 600;
-  font-size: 12.5px;
+  font-size: var(--lv-fs-m);
   white-space: nowrap;
 }
 
 .an-fw-label > svg {
-  color: var(--lv-brand);
+  color: var(--lv-brand-text);
 }
 
 .an-fw-pills {
@@ -199,7 +199,7 @@ body { background: var(--lv-bg); }
   border: 1px solid var(--lv-border);
   background: var(--lv-bg);
   padding: 2px 9px;
-  font-size: 11.5px;
+  font-size: var(--lv-fs-s);
 }
 
 .an-fw-pill.is-warn {
@@ -233,19 +233,19 @@ body { background: var(--lv-bg); }
   align-items: center;
   justify-content: center;
   background: color-mix(in srgb, var(--lv-brand) 16%, transparent);
-  color: var(--lv-brand);
+  color: var(--lv-brand-text);
 }
 
 .an-empty h2 {
   margin: 2px 0 0;
-  font-size: 15px;
+  font-size: var(--lv-fs-l);
   font-weight: 600;
 }
 
 .an-empty p {
   margin: 0;
   max-width: 540px;
-  font-size: 12.5px;
+  font-size: var(--lv-fs-m);
 }
 
 .an-empty-actions {
@@ -280,7 +280,7 @@ body { background: var(--lv-bg); }
 }
 
 .an-kpi-label {
-  font-size: 11.5px;
+  font-size: var(--lv-fs-s);
   font-weight: 600;
   color: var(--lv-muted);
 }
@@ -307,7 +307,7 @@ body { background: var(--lv-bg); }
 }
 
 .an-kpi-sub {
-  font-size: 11.5px;
+  font-size: var(--lv-fs-s);
   color: var(--lv-muted);
 }
 
@@ -319,7 +319,7 @@ body { background: var(--lv-bg); }
 }
 
 .an-kpi-chips .lv-pill {
-  font-size: 10.5px;
+  font-size: var(--lv-fs-xs);
 }
 
 @media (max-width: 960px) {
@@ -343,7 +343,7 @@ body { background: var(--lv-bg); }
 
 .an-sec-title {
   margin: 0;
-  font-size: 11.5px;
+  font-size: var(--lv-fs-s);
   font-weight: 700;
   letter-spacing: .04em;
   text-transform: uppercase;
@@ -381,12 +381,12 @@ body { background: var(--lv-bg); }
 }
 
 .an-tip-title {
-  font-size: 12.5px;
+  font-size: var(--lv-fs-m);
   font-weight: 600;
 }
 
 .an-tip-detail {
-  font-size: 12px;
+  font-size: var(--lv-fs-s);
 }
 
 /* ---------- Daily Activity Bar Chart ---------- */
@@ -406,7 +406,7 @@ body { background: var(--lv-bg); }
 
 .an-card-title {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--lv-fs-m);
   font-weight: 600;
 }
 
@@ -430,7 +430,7 @@ body { background: var(--lv-bg); }
   justify-content: space-between;
   align-items: flex-end;
   padding-bottom: 22px;
-  font-size: 10.5px;
+  font-size: var(--lv-fs-xs);
   color: var(--lv-muted);
   font-variant-numeric: tabular-nums;
   min-width: 34px;
@@ -542,7 +542,7 @@ body { background: var(--lv-bg); }
   top: 0;
   left: 50%;
   transform: translateX(-50%);
-  font-size: 10.5px;
+  font-size: var(--lv-fs-xs);
   color: var(--lv-muted);
   white-space: nowrap;
 }
@@ -559,7 +559,7 @@ body { background: var(--lv-bg); }
 }
 
 .an-chart-caption {
-  font-size: 11.5px;
+  font-size: var(--lv-fs-s);
   min-height: 17px;
   font-variant-numeric: tabular-nums;
 }
@@ -599,7 +599,7 @@ body { background: var(--lv-bg); }
   width: 100%;
   border-collapse: separate;
   border-spacing: 0;
-  font-size: 12px;
+  font-size: var(--lv-fs-s);
 }
 
 .an-table-wrap thead {
@@ -617,7 +617,7 @@ body { background: var(--lv-bg); }
 }
 
 .an-table-wrap thead th {
-  font-size: 11px;
+  font-size: var(--lv-fs-xs);
   font-weight: 600;
   color: var(--lv-muted);
   background: color-mix(in srgb, var(--vscode-foreground) 6%, var(--lv-bg));
@@ -708,7 +708,7 @@ body { background: var(--lv-bg); }
 
 .an-table-empty {
   margin: 4px 0 0;
-  font-size: 12px;
+  font-size: var(--lv-fs-s);
 }
 
 /* ---------- Prompt Cache Health & Diagnostics ---------- */
@@ -733,13 +733,13 @@ body { background: var(--lv-bg); }
 }
 
 .an-cache-rate.is-ok {
-  color: var(--lv-ok);
+  color: var(--lv-ok-text);
   border-color: color-mix(in srgb, var(--lv-ok) 40%, transparent);
 }
 
 .an-cache-rate.is-warn,
 .an-cache-causes .is-warn {
-  color: var(--lv-warn);
+  color: var(--lv-warn-text);
   border-color: color-mix(in srgb, var(--lv-warn) 45%, transparent);
 }
 
@@ -767,7 +767,7 @@ body { background: var(--lv-bg); }
   display: flex;
   justify-content: space-between;
   gap: 12px;
-  font-size: 11.5px;
+  font-size: var(--lv-fs-s);
   font-variant-numeric: tabular-nums;
   flex-wrap: wrap;
 }
@@ -780,7 +780,7 @@ body { background: var(--lv-bg); }
 
 .an-cache-note {
   margin: 0;
-  font-size: 11.5px;
+  font-size: var(--lv-fs-s);
 }
 
 @container (width < 320px) {
@@ -804,3 +804,10 @@ body { background: var(--lv-bg); }
     background: Highlight;
   }
 }
+
+.an-chart-caption { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 14px; }
+.an-legend-dot { display: inline-flex; align-items: center; gap: 5px; color: var(--lv-muted); }
+.an-legend-dot .an-bar-saving-dot { margin: 0; }
+
+.an-fw-pill { max-width: 100%; box-sizing: border-box; white-space: normal; border-radius: 12px; }
+.an-fw-pill .lv-dot { flex: none; }

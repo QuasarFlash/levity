@@ -52,7 +52,9 @@ export function AgentMapView({
   const [view, setView] = useState<View>({ x: PAD, y: PAD, k: 1 });
   const [pulses, setPulses] = useState<Pulse[]>([]);
   const [manualMode, setManualMode] = useState<AgentMapViewMode | null>(null);
-  const [filter, setFilter] = useState<AgentMapFilter>(defaultFilter);
+  // Ohne eigene Wahl: laufende zeigen – und alle, sobald keiner mehr läuft (sonst wirkt die Karte leer)
+  const [picked, setFilter] = useState<AgentMapFilter | null>(defaultFilter === "active" ? null : defaultFilter);
+  const filter: AgentMapFilter = picked ?? (nodes.some((n) => n.parentId !== null && n.state === "running") ? "active" : "all");
   const [query, setQuery] = useState("");
   const seenMsgs = useRef<Set<string> | null>(null);
   const stage = useRef<HTMLDivElement>(null);
@@ -125,18 +127,19 @@ export function AgentMapView({
     return () => clearTimeout(h);
   }, [pulses]);
 
-  function fit() {
+  /** `auto`: beim Öffnen nie so klein, dass die Schrift unlesbar wird; der Knopf „Einpassen“ zeigt immer alles. */
+  function fit(auto = false) {
     const el = stage.current;
     if (!el || !lay.width) return;
     const r = el.getBoundingClientRect();
     if (!r.width || !r.height) return;
-    const k = Math.min(1.15, Math.max(0.25, Math.min((r.width - PAD * 2) / lay.width, (r.height - PAD * 2) / lay.height)));
+    const k = Math.min(1.15, Math.max(auto ? 0.5 : 0.25, Math.min((r.width - PAD * 2) / lay.width, (r.height - PAD * 2) / lay.height)));
     setView({ k, x: (r.width - lay.width * k) / 2, y: Math.max(PAD, (r.height - lay.height * k) / 2) });
   }
 
-  useLayoutEffect(() => { if (viewMode === "tree" && autoFit.current) fit(); }, [viewMode, lay.width, lay.height, isOverlay]);
+  useLayoutEffect(() => { if (viewMode === "tree" && autoFit.current) fit(true); }, [viewMode, lay.width, lay.height, isOverlay]);
   useEffect(() => {
-    const onResize = () => { if (viewMode === "tree" && autoFit.current) fit(); };
+    const onResize = () => { if (viewMode === "tree" && autoFit.current) fit(true); };
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   }, [viewMode, lay.width, lay.height]);
@@ -241,13 +244,13 @@ export function AgentMapView({
 
         <div className="map-toolbar-end">
           {viewMode === "tree" && (
-            <button type="button" className="lv-btn map-fit" onClick={() => { autoFit.current = true; fit(); }} title={t("Fit to view")}>
-              <Icon name="fit" size={13} /> {t("Fit")}
+            <button type="button" className="lv-btn map-fit" onClick={() => { autoFit.current = true; fit(); }} title={t("Fit to view")} aria-label={t("Fit to view")}>
+              <Icon name="fit" size={13} /> <span>{t("Fit")}</span>
             </button>
           )}
           {onDockBeside && (
-            <button type="button" className="lv-btn" onClick={onDockBeside} title={t("Dock beside chat")}>
-              <Icon name="dock" size={13} /> {t("Dock beside")}
+            <button type="button" className="lv-btn" onClick={onDockBeside} title={t("Dock beside chat")} aria-label={t("Dock beside chat")}>
+              <Icon name="dock" size={13} /> <span>{t("Dock beside")}</span>
             </button>
           )}
           {isOverlay && onClose && (

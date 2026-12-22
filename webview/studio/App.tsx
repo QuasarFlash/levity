@@ -9,6 +9,7 @@ import { onHostMessage, post } from "../shared/vscode";
 import { setLocale, t } from "../shared/i18n";
 import { Icon } from "../shared/Icon";
 import { TeamRunDialog } from "../shared/TeamRun";
+import { isDirty, markSaved, openDraft, syncDrafts, type Draft, type DraftState } from "./drafts";
 
 const send = (m: StudioToHost) => post(m);
 const KNOWN_TOOLS = ["read_file", "edit_file", "write_file", "run_command", "send_message"];
@@ -106,6 +107,11 @@ const STARTER_TEMPLATES: StarterTemplate[] = [
     },
   },
 ];
+let newSeq = 0;
+/** Neuer Agent; `unsaved`: enthält schon Inhalt, der nicht verloren gehen darf (z. B. aus einem Chat übernommen). */
+const newDraft = (agent: StudioAgent, unsaved = false): Draft<StudioAgent> => ({ key: `new:${++newSeq}`, value: agent, base: unsaved ? "" : JSON.stringify(agent) });
+const fileDraft = (agent: StudioAgent): Draft<StudioAgent> => ({ key: agent.path!, path: agent.path, value: agent, base: JSON.stringify(agent) });
+
 const NO_RESOURCES: AgentResources = { mcp: [], plugins: [], skills: [] };
 
 export function App() {
@@ -115,7 +121,9 @@ export function App() {
   const [resources, setResources] = useState<AgentResources>(NO_RESOURCES);
   const [hasWs, setHasWs] = useState(true);
   const [tab, setTab] = useState<"agents" | "teams">("agents");
-  const [edit, setEdit] = useState<{ agent: StudioAgent; previousPath?: string } | null>(null);
+  const [drafts, setDrafts] = useState<DraftState<StudioAgent>>({ cur: null, kept: [] });
+  const saving = useRef<{ key: string; value: StudioAgent } | null>(null);
+  const open = (d: Draft<StudioAgent> | null) => { setError(null); setSaved(false); setDrafts((s) => openDraft(s, d)); };
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [savedTeam, setSavedTeam] = useState<{ id: string; path: string; n: number } | null>(null);
@@ -136,14 +144,16 @@ export function App() {
         setTeams(m.teams);
         setBuiltins(m.builtins);
         setResources(m.resources ?? NO_RESOURCES);
-        setEdit((cur) => (cur?.previousPath && !m.agents.some((a) => a.path === cur.previousPath) ? null : cur));
+        setDrafts((s) => syncDrafts(s, m.agents));
       }
       if (m.type === "error") { setError(m.message); setSaved(false); setSavedTeam(null); }
       if (m.type === "focus") { setTab(m.focus.tab); setFocus({ ...m.focus, n: Date.now() }); }
       if (m.type === "teamLive") setLives(m.lives);
       if (m.type === "saved") {
         setError(null); setSaved(true);
-        setEdit((e) => (e ? { ...e, previousPath: m.path } : e));
+        const done = saving.current;
+        saving.current = null;
+        if (done) setDrafts((s) => markSaved(s, done.key, m.path, done.value));
         setTimeout(() => setSaved(false), 1800);
       }
       if (m.type === "teamSaved") {
@@ -163,14 +173,13 @@ export function App() {
   useEffect(() => {
     if (!focus || focus.tab !== "agents") return;
     if (focus.draftAgent) {
-      setError(null);
-      setEdit({ agent: { ...blank(hasWs ? "workspace" : "global"), ...focus.draftAgent } });
+      open(newDraft({ ...blank(hasWs ? "workspace" : "global"), ...focus.draftAgent }, true));
       setFocus(null);
       return;
     }
-    if (focus.create) { setError(null); setEdit({ agent: blank(hasWs ? "workspace" : "global") }); setFocus(null); return; }
+    if (focus.create) { open(newDraft(blank(hasWs ? "workspace" : "global"))); setFocus(null); return; }
     const x = agents.find((a) => a.path === focus.path);
-    if (x) { setError(null); setEdit({ agent: x, previousPath: x.path }); setFocus(null); }
+    if (x) { open(fileDraft(x)); setFocus(null); }
   }, [focus, agents, hasWs]);
 
   return (
@@ -182,8 +191,11 @@ export function App() {
           <button role="tab" aria-selected={tab === "teams"} className={tab === "teams" ? "on" : ""} onClick={() => setTab("teams")}><Icon name="users" size={13} /> {t("Team presets")}</button>
         </div>
       </header>
-      {error && <div className="st-error" role="alert"><Icon name="warn" size={13} /> {error}<button className="lv-btn" onClick={() => setError(null)}><Icon name="x" size={11} /></button></div>}
-      {tab === "agents" && <AgentsTab agents={agents} edit={edit} setEdit={(e) => { setError(null); setEdit(e); }} hasWs={hasWs} saved={saved} resources={resources} />}
+      {error && <div className="st-error" role="alert"><Icon name="warn" size={13} /> {error}<button className="lv-btn" title={t("Close")} aria-label={t("Close")} onClick={() => setError(null)}><Icon name="x" size={11} /></button></div>}
+      {tab === "agents" && <AgentsTab agents={agents} drafts={drafts} open={open} hasWs={hasWs} saved={saved} resources={resources}
+        onChange={(value) => { setSaved(false); setDrafts((s) => (s.cur ? { ...s, cur: { ...s.cur, value } } : s)); }}
+        onDiscard={() => { setError(null); setDrafts((s) => { const x = s.cur?.path ? agents.find((a) => a.path === s.cur!.path) : undefined; return { ...s, cur: x ? fileDraft(x) : null }; }); }}
+        onSave={(d) => { setError(null); saving.current = { key: d.key, value: d.value }; send({ type: "saveAgent", agent: d.value, previousPath: d.path }); }} />}
       {/* Nach dem ersten Öffnen eingehängt lassen, damit ein ungespeicherter Entwurf den Tab-Wechsel übersteht */}
       {teamsOpened.current && <div style={{ display: tab === "teams" ? "contents" : "none" }}>
         <TeamsTab teams={teams} lives={lives} hasWs={hasWs} savedTeam={savedTeam} onClearError={() => setError(null)}
@@ -194,24 +206,38 @@ export function App() {
   );
 }
 
-function AgentsTab({ agents, edit, setEdit, hasWs, saved, resources }: {
-  agents: StudioAgent[]; edit: { agent: StudioAgent; previousPath?: string } | null;
-  setEdit: (e: { agent: StudioAgent; previousPath?: string } | null) => void; hasWs: boolean; saved: boolean; resources: AgentResources;
+function AgentsTab({ agents, drafts, open, onChange, onDiscard, onSave, hasWs, saved, resources }: {
+  agents: StudioAgent[]; drafts: DraftState<StudioAgent>; open: (d: Draft<StudioAgent> | null) => void;
+  onChange: (a: StudioAgent) => void; onDiscard: () => void; onSave: (d: Draft<StudioAgent>) => void;
+  hasWs: boolean; saved: boolean; resources: AgentResources;
 }) {
   const [customTool, setCustomTool] = useState("");
-  const a = edit?.agent;
-  const set = (patch: Partial<StudioAgent>) => a && setEdit({ ...edit!, agent: { ...a, ...patch } });
+  const edit = drafts.cur;
+  const a = edit?.value;
+  const dirty = isDirty(edit);
+  const onDisk = edit?.path ? agents.find((x) => x.path === edit.path) : undefined;
+  const set = (patch: Partial<StudioAgent>) => a && onChange({ ...a, ...patch });
+  // Neue, noch nie gespeicherte Entwürfe stehen oben in der Liste – so findet man sie wieder
+  const fresh = [...drafts.kept, ...(edit && dirty ? [edit] : [])].filter((d) => !d.path).sort((x, y) => x.key.localeCompare(y.key));
+  const unsaved = (path?: string) => (edit?.path === path && dirty) || drafts.kept.some((d) => d.path === path);
   return (
     <div className="st-split">
       <aside className="st-list">
-        <button className="lv-btn primary st-new" onClick={() => setEdit({ agent: blank(hasWs ? "workspace" : "global") })}><Icon name="plus" size={12} /> {t("New agent")}</button>
+        <button className="lv-btn primary st-new" onClick={() => open(newDraft(blank(hasWs ? "workspace" : "global")))}><Icon name="plus" size={12} /> {t("New agent")}</button>
+        {fresh.map((d) => (
+          <button key={d.key} className={`st-item ${edit?.key === d.key ? "on" : ""}`} aria-current={edit?.key === d.key} onClick={() => open(d)}>
+            <span className="st-item-name">{d.value.name || t("New agent")}</span>
+            <span className="st-unsaved">{t("Unsaved changes")}</span>
+          </button>
+        ))}
         {agents.length === 0 && <p className="lv-muted st-empty">{t("No custom agents yet. Create one – agy can then delegate work to it.")}</p>}
         {agents.map((x) => (
-          <button key={x.path} className={`st-item ${edit?.previousPath === x.path ? "on" : ""}`} onClick={() => setEdit({ agent: x, previousPath: x.path })}>
+          <button key={x.path} className={`st-item ${edit?.path === x.path ? "on" : ""}`} aria-current={edit?.path === x.path} onClick={() => open(fileDraft(x))}>
             <span className="st-item-name"><span className="st-dot" style={{ ["--tr-hue" as string]: String(agentHue(x.name)) }} />{x.name}</span>
             <span className="st-item-meta">
               <span className="lv-pill">{x.scope === "global" ? t("Global") : t("Workspace")}</span>
-              {x.model !== "inherit" && <span className="lv-pill">{x.model}</span>}
+              {x.model !== "inherit" && <span className="lv-pill">{x.model === "flash" ? "Flash" : "Pro"}</span>}
+              {unsaved(x.path) && <span className="st-unsaved">{t("Unsaved changes")}</span>}
             </span>
             <span className="st-item-desc">{x.description}</span>
           </button>
@@ -229,19 +255,19 @@ function AgentsTab({ agents, edit, setEdit, hasWs, saved, resources }: {
                   type="button"
                   key={tpl.id}
                   className="st-starter-card"
-                  onClick={() => setEdit({ agent: { ...tpl.agent, scope: hasWs ? "workspace" : "global" } })}
+                  onClick={() => open(newDraft({ ...tpl.agent, scope: hasWs ? "workspace" : "global" }))}
                 >
                   <strong>{t(tpl.label)}</strong>
-                  <span>{tpl.agent.description}</span>
+                  <span>{t(tpl.agent.description)}</span>
                 </button>
               ))}
             </div>
           </div>
         </div>
       ) : (
-        <form className="st-form" onSubmit={(e) => { e.preventDefault(); send({ type: "saveAgent", agent: a, previousPath: edit!.previousPath }); }}>
+        <form className="st-form" onSubmit={(e) => { e.preventDefault(); onSave(edit!); }}>
           <div className="st-row2">
-            <label>{t("Name")}<input value={a.name} placeholder="docs-writer" onChange={(e) => set({ name: e.target.value.trim() })} required pattern="[A-Za-z0-9][A-Za-z0-9_\-]*" /></label>
+            <label><span>{t("Name")} <span className="lv-muted">– {t("letters, digits, - and _")}</span></span><input value={a.name} placeholder="docs-writer" onChange={(e) => set({ name: e.target.value.trimStart().replace(/\s+/g, "-") })} required pattern="[A-Za-z0-9][A-Za-z0-9_\-]*" /></label>
             <label>{t("Saved in")}
               <select value={a.scope} onChange={(e) => set({ scope: e.target.value as StudioAgent["scope"] })}>
                 <option value="workspace" disabled={!hasWs}>{t("This workspace")} (.agents/agents)</option>
@@ -254,7 +280,7 @@ function AgentsTab({ agents, edit, setEdit, hasWs, saved, resources }: {
           </label>
           <div className="st-field">
             <span>{t("Model")}</span>
-            <div className="st-seg" role="radiogroup">
+            <div className="st-seg" role="radiogroup" aria-label={t("Model")}>
               {(["inherit", "flash", "pro"] as const).map((m) => (
                 <button type="button" key={m} role="radio" aria-checked={a.model === m} className={a.model === m ? "on" : ""} onClick={() => set({ model: m })}>
                   {m === "inherit" ? t("Same as parent") : m === "flash" ? "Flash" : "Pro"}
@@ -294,11 +320,13 @@ function AgentsTab({ agents, edit, setEdit, hasWs, saved, resources }: {
           </label>
           <div className="st-actions">
             <button type="submit" className="lv-btn primary">{saved ? <><Icon name="check" size={12} /> {t("Saved")}</> : t("Save")}</button>
-            {edit!.previousPath && <>
-              <button type="button" className="lv-btn secondary" onClick={() => send({ type: "tryAgent", name: a.name })}><Icon name="send" size={12} /> {t("Try in a new chat")}</button>
-              <button type="button" className="lv-btn secondary" onClick={() => send({ type: "openFile", path: edit!.previousPath! })}><Icon name="file" size={12} /> {t("Open file")}</button>
+            {dirty && <button type="button" className="lv-btn secondary" onClick={onDiscard}>{t("Discard")}</button>}
+            {dirty && <span className="st-unsaved">{t("Unsaved changes")}</span>}
+            {edit!.path && <>
+              <button type="button" className="lv-btn secondary" disabled={dirty} title={dirty ? t("Save the agent first") : undefined} onClick={() => send({ type: "tryAgent", name: onDisk?.name ?? a.name })}><Icon name="send" size={12} /> {t("Try in a new chat")}</button>
+              <button type="button" className="lv-btn secondary" onClick={() => send({ type: "openFile", path: edit!.path! })}><Icon name="file" size={12} /> {t("Open file")}</button>
               <span className="st-spacer" />
-              <button type="button" className="lv-btn st-danger" onClick={() => send({ type: "deleteAgent", path: edit!.previousPath!, name: a.name })}><Icon name="trash" size={12} /> {t("Delete")}</button>
+              <button type="button" className="lv-btn st-danger" onClick={() => send({ type: "deleteAgent", path: edit!.path!, name: onDisk?.name ?? a.name })}><Icon name="trash" size={12} /> {t("Delete")}</button>
             </>}
           </div>
         </form>
@@ -327,10 +355,26 @@ function TeamsTab({ teams, lives, hasWs, savedTeam, onClearError, palette, focus
   const lastSyncRef = useRef<{ key: string | null; json: string }>({ key: null, json: "" });
   const pendingPathRef = useRef<string | null>(null);
   const handledSaveRef = useRef<number>(0);
+  // Beim Wechseln behaltene Entwürfe: Schlüssel = Team oder "new:<n>"
+  const [kept, setKept] = useState<Record<string, TeamPreset>>({});
+  const [newKey, setNewKey] = useState<string | null>(null);
+  const untouchedRef = useRef("");
+  const savingKeyRef = useRef<string | null>(null);
+  const curKey = selKey ?? newKey;
+
+  const dropKept = (key: string) => setKept((k) => { const { [key]: _gone, ...rest } = k; return rest; });
 
   useEffect(() => {
     if (!savedTeam || savedTeam.n === handledSaveRef.current) return;
     handledSaveRef.current = savedTeam.n;
+    const savedKey = savingKeyRef.current;
+    savingKeyRef.current = null;
+    if (savedKey && savedKey !== curKey) {
+      // Während des Speicherns zu einem anderen Team gewechselt: dort bleiben, nur den gespeicherten Entwurf loslassen
+      dropKept(savedKey);
+      return;
+    }
+    setNewKey(null);
     if (savedTeam.path === selKey && sel) {
       pendingPathRef.current = null;
       lastSyncRef.current = { key: selKey, json: JSON.stringify(sel) };
@@ -348,28 +392,62 @@ function TeamsTab({ teams, lives, hasWs, savedTeam, onClearError, palette, focus
     const json = sel ? JSON.stringify(sel) : "";
     if (lastSyncRef.current.key === selKey && lastSyncRef.current.json === json) return;
     lastSyncRef.current = { key: selKey, json };
-    setDraft(sel ? structuredClone(sel) : null);
+    const mine = selKey ? kept[selKey] : undefined;
+    if (mine) dropKept(selKey!);
+    setDraft(mine ?? (sel ? structuredClone(sel) : null));
     if (!sel && selKey !== null) setSelKey(null);
   }, [selKey, teams]);
 
   const dirty = !!draft && (!sel || JSON.stringify(draft) !== JSON.stringify(sel));
   const showSaved = !!savedTeam && savedTeam.path === selKey && !dirty;
 
+  /** Vor jedem Wechsel: Geändertes behalten statt verwerfen. */
+  const stash = () => {
+    if (!draft || !dirty || !curKey || (!sel && JSON.stringify(draft) === untouchedRef.current)) return;
+    setKept((k) => ({ ...k, [curKey]: draft }));
+  };
   const selectTeam = (key: string) => {
     onClearError();
+    if (key === selKey) return;
+    stash();
     pendingPathRef.current = null;
+    setNewKey(null);
     setSelKey(key);
   };
-
-  const openUnsavedDraft = (name: string, members: TeamMember[]) => {
+  const resumeNew = (key: string) => {
+    if (key === curKey) return;
     onClearError();
+    stash();
+    pendingPathRef.current = null;
+    lastSyncRef.current = { key: null, json: "" };
+    untouchedRef.current = "";
+    setDraft(kept[key]);
+    dropKept(key);
+    setSelKey(null);
+    setNewKey(key);
+  };
+  const closeDraft = () => {
+    lastSyncRef.current = { key: null, json: "" };
+    pendingPathRef.current = null;
+    setSelKey(null);
+    setNewKey(null);
+    setDraft(null);
+  };
+  const discard = () => { onClearError(); if (sel) setDraft(structuredClone(sel)); else closeDraft(); };
+
+  const openUnsavedDraft = (name: string, members: TeamMember[], untouched = false) => {
+    onClearError();
+    stash();
     pendingPathRef.current = null;
     lastSyncRef.current = { key: null, json: "" };
     setSelKey(null);
-    setDraft({ id: "", name, scope: defaultScope(), members: withIds(members) });
+    const team: TeamPreset = { id: "", name, scope: defaultScope(), members: withIds(members) };
+    untouchedRef.current = untouched ? JSON.stringify(team) : "";
+    setNewKey(`new:${++newSeq}`);
+    setDraft(team);
   };
 
-  const newTeam = () => openUnsavedDraft(t("New team"), [{ id: "m1", agent: "self", model: "inherit", brief: "" }]);
+  const newTeam = () => openUnsavedDraft(t("New team"), [{ id: "m1", agent: "self", model: "inherit", brief: "" }], true);
 
   useEffect(() => {
     if (!focus) return;
@@ -395,6 +473,7 @@ function TeamsTab({ teams, lives, hasWs, savedTeam, onClearError, palette, focus
   const saveDraft = () => {
     if (!draft) return;
     onClearError();
+    savingKeyRef.current = curKey;
     send({ type: "saveTeam", team: draft, previousPath: sel?.path });
   };
 
@@ -402,6 +481,12 @@ function TeamsTab({ teams, lives, hasWs, savedTeam, onClearError, palette, focus
     <div className="st-split">
       <aside className="st-list st-list-narrow">
         <button className="lv-btn primary st-new" onClick={newTeam}><Icon name="plus" size={12} /> {t("New team")}</button>
+        {[...Object.entries(kept).filter(([k]) => k.startsWith("new:")), ...(newKey && draft ? [[newKey, draft] as const] : [])].sort(([x], [y]) => x.localeCompare(y)).map(([k, x]) => (
+          <button key={k} className={`st-item ${k === curKey ? "on" : ""}`} aria-current={k === curKey} onClick={() => resumeNew(k)}>
+            <span className="st-item-name">{x.name || t("New team")}</span>
+            <span className="st-unsaved">{t("Unsaved changes")}</span>
+          </button>
+        ))}
         {teams.map((x) => {
           const key = teamKey(x);
           const l = lives.find((v) => v.teamId === x.id);
@@ -413,6 +498,7 @@ function TeamsTab({ teams, lives, hasWs, savedTeam, onClearError, palette, focus
                   <span className="lv-pill">{x.scope === "global" ? t("Global") : t("Workspace")}</span>
                 </span>
               )}
+              {(kept[key] || (key === selKey && dirty)) && <span className="st-unsaved">{t("Unsaved changes")}</span>}
               <span className="st-item-desc">{x.members.length} {t(x.members.length === 1 ? "member" : "members")}</span>
             </button>
           );
@@ -436,6 +522,7 @@ function TeamsTab({ teams, lives, hasWs, savedTeam, onClearError, palette, focus
             <button className="lv-btn primary" disabled={!dirty} onClick={saveDraft}>
               {showSaved ? <><Icon name="check" size={12} /> {t("Saved")}</> : t("Save")}
             </button>
+            {dirty && <button className="lv-btn secondary" onClick={discard}>{t("Discard")}</button>}
             <button className="lv-btn secondary" disabled={dirty || !draft.members.length} title={dirty ? t("Save the team first") : undefined} onClick={() => setRunning(true)}>
               <Icon name="play" size={11} /> {t("Run team…")}
             </button>
@@ -444,22 +531,15 @@ function TeamsTab({ teams, lives, hasWs, savedTeam, onClearError, palette, focus
                 <Icon name="file" size={12} /> {t("Open file")}
               </button>
             )}
-            <button
+            {sel?.path && <button
               className="lv-btn st-danger"
               title={t("Delete team")}
               aria-label={t("Delete team")}
               onClick={() => {
                 onClearError();
-                if (!sel?.path) {
-                  lastSyncRef.current = { key: null, json: "" };
-                  pendingPathRef.current = null;
-                  setSelKey(null);
-                  setDraft(null);
-                } else {
-                  send({ type: "deleteTeam", path: sel.path, name: sel.name });
-                }
+                send({ type: "deleteTeam", path: sel.path!, name: sel.name });
               }}
-            ><Icon name="trash" size={12} /></button>
+            ><Icon name="trash" size={12} /></button>}
           </div>
           <div className="st-team-hint lv-muted">
             <Icon name="info" size={12} /> {t("Studio teams run predictable parallel or staged workflows tracked live in the Agent Map (unlike experimental /teamwork & /swarm).")}

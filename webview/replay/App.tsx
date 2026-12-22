@@ -8,7 +8,9 @@ import { buildForkPrompt, buildReplayTimelineSeries, filesAtCursor, type ReplayA
 import { compareRuns, formatComparisonMarkdown } from "../../src/shared/runCompare";
 import { onHostMessage, post } from "../shared/vscode";
 import { getLocale, setLocale, t } from "../shared/i18n";
+import { fmtPct, fmtTokens } from "../shared/format";
 import { Icon } from "../shared/Icon";
+import { PathLabel } from "../shared/PathLabel";
 import { CompareView } from "./CompareView";
 
 declare global {
@@ -21,7 +23,6 @@ declare global {
 const GITHUB_URL = "https://github.com/YoutscheenDerEchte/levity";
 const SPONSOR_URL = "https://ko-fi.com/levity_youtscheen";
 const ROW_H = 34;
-const LABEL_W = 260;
 const CURVE_H = 56;
 const CURVE_PAD_TOP = 6;
 const CURVE_PAD_BOTTOM = 6;
@@ -139,11 +140,6 @@ function fmtOffset(d: number): string {
   const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
   return h ? `${h}:${String(m).padStart(2, "0")}:${String(sec).padStart(2, "0")}` : `${m}:${String(sec).padStart(2, "0")}`;
 }
-
-const fmtTokens = (n: number) => {
-  const safe = Number.isFinite(n) && n > 0 ? n : 0;
-  return safe >= 1e6 ? `${(safe / 1e6).toFixed(1)}M` : safe >= 1e3 ? `${Math.round(safe / 1e3)}k` : String(Math.round(safe));
-};
 
 /** Agenten in Baumreihenfolge mit Tiefe. */
 function ordered(agents: ReplayAgent[]): { a: ReplayAgent; depth: number }[] {
@@ -374,7 +370,29 @@ function Replay({
   const recentMsgs = data.messages.filter((m) => ms(m.at) <= now).slice(-3).reverse();
   const traceNow = realDur === 0 ? t0 : (playing ? Math.min(t0 + dur, Math.floor(now / 200) * 200) : now);
   const fileTrace = useMemo(() => filesAtCursor(data, traceNow), [data, traceNow]);
-  const nameOf = (id: string) => data.agents.find((a) => a.id === id)?.role ?? id.slice(0, 8);
+  const nameOf = (id: string) => {
+    const a = data.agents.find((x) => x.id === id);
+    return a ? (a.parentId ? a.role : t("Main agent")) : id.slice(0, 8);
+  };
+  const anomalyTip = (an: ReplayAnomaly) => {
+    const label = data.agents.find((a) => a.id === an.agentId)?.steps[an.stepIndex]?.label ?? "";
+    const what = an.kind === "cache_drop" ? t("Cache drop: only {0} from cache", fmtPct((an.hitRate ?? 0) * 100))
+      : an.kind === "spike" ? t("Unusually many tokens: {0}", fmtTokens(an.tokens)) : t("Error");
+    return `${nameOf(an.agentId)} · ${what}${label ? ` · ${label}` : ""}`;
+  };
+  // Pfeiltasten auf der Zeitleiste: Schritt für Schritt durch alle Agenten
+  const allSteps = useMemo(() => data.agents
+    .flatMap((agent) => agent.steps.map((step) => ({ agent, step, at: ms(step.at) })))
+    .filter((s) => Number.isFinite(s.at)).sort((a, b) => a.at - b.at), [data]);
+  const stepBy = (dir: 1 | -1) => {
+    const cur = picked ? allSteps.findIndex((s) => s.step === picked.step) : -1;
+    const next = cur >= 0 ? allSteps[cur + dir]
+      : dir > 0 ? allSteps.find((s) => s.at >= now) : allSteps.findLast((s) => s.at <= now);
+    if (!next) return;
+    setPlaying(false);
+    setCursor(Math.max(0, Math.min(dur, next.at - t0)));
+    setPicked({ agent: next.agent, step: next.step });
+  };
   const axis = Array.from({ length: 6 }, (_, i) => (i / 5) * dur);
   const cursorX = Number.isFinite(cursor) && dur > 0 ? Math.max(0, Math.min(width, (cursor / dur) * width)) : 0;
 
@@ -570,6 +588,7 @@ function Replay({
               value={cursor}
               onChange={(e) => { setPlaying(false); setCursor(Number(e.target.value)); }}
               aria-label={t("Time")}
+              aria-valuetext={`${fmtOffset(displayCursor)} / ${fmtOffset(displayDur)}`}
             />
             <span className="rp-time lv-mono">{fmtOffset(displayCursor)} / {fmtOffset(displayDur)}</span>
           </div>
@@ -618,8 +637,18 @@ function Replay({
             </button>
           </div>
 
-          <div className="rp-timeline">
-            <div className="rp-labels" style={{ width: LABEL_W }}>
+          <div
+            className="rp-timeline"
+            tabIndex={0}
+            role="region"
+            aria-label={t("Replay timeline – step through with the arrow keys")}
+            onKeyDown={(e) => {
+              if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+              e.preventDefault();
+              stepBy(e.key === "ArrowRight" ? 1 : -1);
+            }}
+          >
+            <div className="rp-labels">
               {showCurve && (
                 <div className="rp-curve-label" style={{ height: CURVE_H }}>
                   <span className="rp-curve-title">{t("Tokens & cache")}</span>
@@ -669,7 +698,7 @@ function Replay({
                     const ax = Math.max(0, Math.min(width, ((anom.atMs - t0) / dur) * width));
                     const ay = curveYAtMs(insights.points, insights.maxCumTokens, anom.atMs);
                     if (!Number.isFinite(ax) || !Number.isFinite(ay)) return null;
-                    const tip = `${fmtOffset(anom.atMs - t0)} · ${anom.detail}`;
+                    const tip = `${fmtOffset(anom.atMs - t0)} · ${anomalyTip(anom)}`;
                     return (
                       <g
                         key={`${anom.kind}-${anom.agentId}-${anom.stepIndex}-${idx}`}
@@ -743,7 +772,7 @@ function Replay({
                               setPicked({ agent: a, step: cl.step });
                             }}
                           >
-                            <title>{cl.count > 1 ? `${fmtOffset(cl.atMs - t0)} · ${cl.count} steps · ${cl.step.label}` : `${fmtOffset(cl.atMs - t0)} · ${cl.step.label}`}</title>
+                            <title>{cl.count > 1 ? `${fmtOffset(cl.atMs - t0)} · ${cl.count} ${t("steps")} · ${cl.step.label}` : `${fmtOffset(cl.atMs - t0)} · ${cl.step.label}`}</title>
                           </circle>
                         );
                       })}
@@ -819,10 +848,10 @@ function Replay({
                             onClick={() => send({ type: "openFile", path: entry.path })}
                             title={`${entry.path} · ${entry.agentRole}`}
                           >
-                            <span className="rp-file-path">{entry.path}</span>
+                            <PathLabel path={entry.path} />
                           </button>
                         ) : (
-                          <span className="rp-file-text" title={`${entry.path} · ${entry.agentRole}`}>{entry.path}</span>
+                          <span className="rp-file-text" title={`${entry.path} · ${entry.agentRole}`}><PathLabel path={entry.path} /></span>
                         )}
                         {entry.count > 1 && <span className="rp-file-count lv-muted">×{entry.count}</span>}
                       </li>

@@ -26,7 +26,15 @@ export function CustomTab({ busy, result, picked, hasWorkspace }: {
 
 function Card({ icon, title, sub, children }: { icon: string; title: string; sub: string; children: React.ReactNode }) {
   return (
-    <section className="cu-card">
+    <section
+      className="cu-card"
+      onKeyDown={(e) => {
+        // Eingabetaste in einem Feld löst den Hauptknopf der Karte aus (gesperrt = keine Wirkung)
+        if (e.key !== "Enter" || e.nativeEvent.isComposing || !(e.target instanceof HTMLInputElement)) return;
+        e.preventDefault();
+        e.currentTarget.querySelector<HTMLButtonElement>(".cu-foot .lv-btn.primary")?.click();
+      }}
+    >
       <header className="cu-head">
         <span className="cu-badge"><Icon name={icon} size={14} /></span>
         <div><h2>{title}</h2><p>{sub}</p></div>
@@ -82,6 +90,7 @@ function McpForm({ busy, result }: { busy?: string; result?: CustomResult }) {
       </label>
       <label className="cu-field"><span>{t("Name")}</span>
         <input value={name} placeholder="vuetify" spellCheck={false} onChange={(e) => setName(e.target.value)} />
+        {!!name.trim() && !/^[\w.-]+$/.test(name.trim()) && <small className="cu-hint" role="status">{t("Allowed: letters, digits, dots, - and _")}</small>}
       </label>
       {target.trim() && (http
         ? <Pairs label={t("Headers")} rows={headers} setRows={setHeaders} placeholder="Authorization: Bearer …" />
@@ -107,7 +116,7 @@ function PluginForm({ busy, result, picked }: { busy?: string; result?: CustomRe
     <Card icon="bolt" title={t("Plugin")} sub={t("Bundles skills, MCP servers, agents and rules.")}>
       <div className="cu-field"><span>{t("Source")}</span>
         <div className="cu-pair">
-          <input value={source} placeholder="https://github.com/owner/repo/tree/main/plugins/name" spellCheck={false} onChange={(e) => setSource(e.target.value)} />
+          <input aria-label={t("Source")} value={source} placeholder="https://github.com/owner/repo/tree/main/plugins/name" spellCheck={false} onChange={(e) => setSource(e.target.value)} />
           <button type="button" className="lv-btn secondary" onClick={() => send({ type: "pickFolder", purpose: "plugin" })}><Icon name="folder" size={12} /> {t("Folder…")}</button>
         </div>
         <small className="lv-muted">{t("GitHub address, local folder or name@marketplace.")}</small>
@@ -132,13 +141,13 @@ function SkillForm({ busy, result, picked, hasWorkspace }: { busy?: string; resu
     <Card icon="book" title={t("Skill")} sub={t("A folder with a SKILL.md – instructions agy loads when they fit the task.")}>
       <div className="cu-field"><span>{t("Source")}</span>
         <div className="cu-pair">
-          <input value={source} placeholder="https://github.com/owner/repo/tree/main/skills/name" spellCheck={false} onChange={(e) => setSource(e.target.value)} />
+          <input aria-label={t("Source")} value={source} placeholder="https://github.com/owner/repo/tree/main/skills/name" spellCheck={false} onChange={(e) => setSource(e.target.value)} />
           <button type="button" className="lv-btn secondary" onClick={() => send({ type: "pickFolder", purpose: "skill" })}><Icon name="folder" size={12} /> {t("Folder…")}</button>
         </div>
         <small className="lv-muted">{t("A folder with several skills adds all of them. GitHub needs git on this computer.")}</small>
       </div>
       <div className="cu-field"><span>{t("Available in")}</span>
-        <div className="cu-seg" role="radiogroup">
+        <div className="cu-seg" role="radiogroup" aria-label={t("Available in")}>
           <button type="button" role="radio" aria-checked={scope === "global"} className={scope === "global" ? "on" : ""} onClick={() => setScope("global")}>{t("All projects")}</button>
           <button type="button" role="radio" aria-checked={scope === "workspace"} className={scope === "workspace" ? "on" : ""} disabled={!hasWorkspace} onClick={() => setScope("workspace")}>{t("This project")}</button>
         </div>

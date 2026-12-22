@@ -7,6 +7,7 @@ import { post } from "../shared/vscode";
 import { t } from "../shared/i18n";
 import { Icon } from "../shared/Icon";
 import { Markdown } from "./Markdown";
+import { fmtPct } from "../shared/format";
 import { formatTokens } from "./exportMarkdown";
 
 const send = (m: ChatToHost) => post(m);
@@ -66,7 +67,7 @@ export function HandoffPreviewCard({ preview: p, sent, notebookState, onDismiss 
   const pct = p.budget > 0 ? Math.min(100, Math.round((p.totalTokens / p.budget) * 100)) : 0;
 
   if (sent) {
-    const keys = sent.mac ? "Cmd+V" : "Ctrl+V";
+    const keys = sent.mac ? "Cmd+V" : t("Ctrl+V");
     const showExternalBtn = sent.how !== "external" && !(sent.followUp && sent.how === "switch");
     return (
       <div className="handoff-card sent">
@@ -75,19 +76,23 @@ export function HandoffPreviewCard({ preview: p, sent, notebookState, onDismiss 
           <span className="handoff-title">{p.isMirror ? t("Mirrored to Gemini (Web)") : t("Copied for Gemini (Web)")}</span>
           <span className="lv-muted handoff-sub">{p.needRound ? t("requested files") : p.question.slice(0, 80)}</span>
         </div>
-        <div className="handoff-text">
-          {sent.how === "switch"
-            ? t("Switch to your open Gemini (Web) chat, paste with {0} and send.").replace("{0}", keys)
-            : sent.how === "focused"
-              ? t("Gemini (Web) brought to front — paste with {0} and send.").replace("{0}", keys)
-              : sent.how === "app"
-                ? t("In the Gemini (Web) app window, paste with {0} and send.").replace("{0}", keys)
-                : t("In Gemini (Web), paste with {0} and send.").replace("{0}", keys)}
-          {" "}
-          {p.mode === "chat"
-            ? t("Chat naturally — type /handoff there when you want to copy a summary back to Levity.")
-            : t("Then copy the code block of the answer back here.")}
-        </div>
+        <ol className="handoff-steps">
+          <li>
+            {sent.how === "switch"
+              ? t("Switch to your open Gemini (Web) chat, paste with {0} and send.").replace("{0}", keys)
+              : sent.how === "focused"
+                ? t("Gemini (Web) brought to front — paste with {0} and send.").replace("{0}", keys)
+                : sent.how === "app"
+                  ? t("In the Gemini (Web) app window, paste with {0} and send.").replace("{0}", keys)
+                  : t("In Gemini (Web), paste with {0} and send.").replace("{0}", keys)}
+          </li>
+          <li>
+            {p.mode === "chat"
+              ? t("Copy Gemini's answer. After a longer chat, type /handoff there first and copy the summary block.")
+              : t("Copy the code block of the answer.")}
+          </li>
+          <li>{t("Come back here and click \"Paste answer\".")}</li>
+        </ol>
         <div className="handoff-actions">
           <button type="button" className="lv-btn primary" onClick={() => send({ type: "handoffPaste" })}>
             <Icon name="download" size={12} /> {t("Paste answer")}
@@ -114,7 +119,7 @@ export function HandoffPreviewCard({ preview: p, sent, notebookState, onDismiss 
           {p.needRound ? t("Gemini (Web) needs more files") : p.isMirror ? t("Mirror to Gemini (Web)") : t("Gemini (Web) · 0 agy quota")}
         </span>
         <span className="lv-spacer" />
-        <button type="button" className="lv-btn cb-icon" title={t("Close")} onClick={onDismiss}><Icon name="x" size={11} /></button>
+        <button type="button" className="lv-btn cb-icon" title={t("Close")} aria-label={t("Close")} onClick={onDismiss}><Icon name="x" size={11} /></button>
       </div>
       {!p.needRound && (
         <div className="handoff-controls">
@@ -179,7 +184,7 @@ export function HandoffPreviewCard({ preview: p, sent, notebookState, onDismiss 
           <span style={{ width: `${pct}%` }} />
         </div>
         <div className={`handoff-total ${p.overBudget ? "over" : ""}`}>
-          {t("Total")}: <strong>{fmt(p.totalTokens)}</strong> / {formatTokens(p.budget)} {t("tokens")} ({pct}%)
+          {t("Total")}: <strong>{fmt(p.totalTokens)}</strong> / {formatTokens(p.budget)} {t("tokens")} ({fmtPct(pct)})
           {p.overBudget && <span> · {p.level === "large" ? t("over the limit – Gemini may not read everything") : t("over the limit")}</span>}
           <span className="lv-muted"> · {includedCount} {t("parts")}</span>
           {" · "}
@@ -190,7 +195,7 @@ export function HandoffPreviewCard({ preview: p, sent, notebookState, onDismiss 
       </div>
       {p.findings.length > 0 && (
         <div className="handoff-secrets">
-          <div className="handoff-secrets-head"><Icon name="warn" size={12} /> {t("Redacted {0} possible secrets").replace("{0}", String(hidden))}</div>
+          <div className="handoff-secrets-head"><Icon name="warn" size={12} /> {t("Possible secrets: {0}, of which redacted: {1}", p.findings.length, hidden)}</div>
           {p.findings.map((f) => (
             <div key={f.id} className="handoff-secret">
               <span>{f.part === "question" ? t("Question") : f.part}:{f.line} · {f.kind} · <code>{f.sample}</code></span>
@@ -297,6 +302,8 @@ export function HandoffAnswerCard({ answer: a, edits, provider, onAskAgy, onAskA
     const st = edits[e.path];
     return st?.state !== "applied" && st?.state !== "rejected";
   });
+  // Genau ein hervorgehobener nächster Schritt: Änderungen, sonst fehlende Dateien, sonst Übergabe
+  const next = openApplicable.length ? "edits" : a.needs.length ? "needs" : "plan";
   const agentLabel = provider === "claude" ? "Claude" : "agy";
   return (
     <div className="handoff-card answer">
@@ -382,7 +389,7 @@ export function HandoffAnswerCard({ answer: a, edits, provider, onAskAgy, onAskA
           <div className="lv-muted handoff-need-list">{a.needs.join(" · ")}</div>
           {a.suggestAgy && <div className="handoff-text">{t("Gemini asked for files a second time. {0} can read the project itself – consider asking {0} instead.", agentLabel)}</div>}
           <div className="handoff-actions">
-            <button type="button" className="lv-btn primary" onClick={() => send({ type: "handoffNeed", answerId: a.answerId })}>
+            <button type="button" className={`lv-btn ${next === "needs" ? "primary" : "secondary"}`} onClick={() => send({ type: "handoffNeed", answerId: a.answerId })}>
               <Icon name="plus" size={12} /> {t("Add these files")}
             </button>
             {a.suggestAgy && <button type="button" className="lv-btn" onClick={() => onAskAgy(false)}>{t("Ask {0} instead", agentLabel)}</button>}
@@ -394,11 +401,11 @@ export function HandoffAnswerCard({ answer: a, edits, provider, onAskAgy, onAskA
         <span>{t("Update AGENTS.md only if architecture/rules changed")}</span>
       </label>
       <div className="handoff-actions">
-        <button type="button" className="lv-btn primary" onClick={() => onAskAgyBrief(updateAgents)} title={t("Puts a concise execution briefing into the input field – nothing is sent")}>
+        <button type="button" className={`lv-btn ${next === "plan" ? "primary" : "secondary"}`} onClick={() => onAskAgyBrief(updateAgents)} title={t("Puts a concise execution briefing into the input field – nothing is sent")}>
           <Icon name="bolt" size={12} /> {t("Send plan to {0}", agentLabel)}
         </button>
-        <button type="button" className="lv-btn" onClick={() => onAskAgy(updateAgents)} title={t("Puts question and answer into the input field – nothing is sent")}>
-          <Icon name="send" size={12} /> {t("Pass to {0}", agentLabel)}
+        <button type="button" className="lv-btn secondary" onClick={() => onAskAgy(updateAgents)} title={t("Puts question and answer into the input field – nothing is sent")}>
+          <Icon name="send" size={12} /> {t("Pass question & answer to {0}", agentLabel)}
         </button>
       </div>
     </div>

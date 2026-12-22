@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.10.0 – 2026-12-22
 
 - **Claude without the Claude Code extension**: Claude sessions now use the unmodified Claude Code program that npm installs together with the ACP adapter, skip interrupted installs, and still fall back to an existing Claude Code installation. A new button in the Claude card updates the adapter to get new models.
 - **Your own Anthropic API key**: Enter or remove a key from the Claude card or the command palette. It is checked once, kept in VS Code's secret storage and passed only to the local Claude process. Subscription tokens are rejected, and a missing sign-in now shows a clear message instead of "Authentication required".
@@ -8,6 +8,10 @@
 - **Fixed – files**: Undo and Gemini (Web) edits keep non-UTF-8 files and BOMs intact, "Apply & save all" stops when a file changed in the meantime, and the Notebook export never overwrites a file it did not create.
 - **Fixed – secrets**: Mirrored diffs, Windows short names, data streams and links inside the project can no longer bring secret or ignored files into a Gemini (Web) package; more token names and unquoted YAML values are redacted.
 - **Fixed – quota and costs**: The Gemini Reserve (API) is only used after a fresh quota check and never while it is paused or off, its cost estimate uses agy's real token counts, and parallel chats no longer count the same quota twice.
+- **Polished – nothing gets lost**: Agent Studio keeps unsaved agents and teams when you switch entries and marks them, closing a Gemini (Web) package brings back your question with its files, and multi-line messages keep their line breaks.
+- **Polished – first start**: Without `agy` the sidebar now offers Claude as an alternative and hides sections that have no content yet. The Gemini (Web) handoff shows its three steps, and a failed quota check says what happened and what to do.
+- **Polished – layout**: Chat, changes card, model picker, Agent Studio, Replay, run compare, Usage Analytics and Agent Map fit narrow windows. A finished Agent Map shows all agents instead of an empty view.
+- **Polished – consistency**: One set of font sizes, button styles and number formats in your language, better text contrast, clearer selection in high contrast themes, more keyboard control, and settings sorted into five groups.
 
 ## 0.9.1 – 2026-12-21
 

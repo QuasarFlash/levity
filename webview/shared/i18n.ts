@@ -19,13 +19,14 @@ export function t(key: string, ...args: (string | number)[]): string {
 export function relativeTime(iso: string | undefined): string {
   if (!iso) return "";
   const diff = Date.now() - new Date(iso).getTime();
+  const unit = (n: number, u: "minute" | "hour" | "day") => new Intl.NumberFormat(locale, { style: "unit", unit: u, unitDisplay: "narrow" }).format(n);
   const m = Math.round(diff / 60000);
   if (m < 1) return t("now");
-  if (m < 60) return `${m}m`;
+  if (m < 60) return unit(m, "minute");
   const h = Math.round(m / 60);
-  if (h < 24) return `${h}h`;
+  if (h < 24) return unit(h, "hour");
   const d = Math.round(h / 24);
-  if (d < 30) return `${d}d`;
+  if (d < 30) return unit(d, "day");
   return new Date(iso).toLocaleDateString(locale);
 }
 

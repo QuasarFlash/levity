@@ -23,7 +23,7 @@
 .md blockquote.md-alert::before {
   content: attr(data-alert-label);
   display: block;
-  font-size: 10.5px;
+  font-size: var(--lv-fs-xs);
   font-weight: 700;
   letter-spacing: .04em;
   margin-bottom: 4px;
@@ -31,11 +31,11 @@
 .md blockquote.md-alert-note { border-left-color: var(--lv-brand-2); }
 .md blockquote.md-alert-note::before { color: var(--lv-brand-2); }
 .md blockquote.md-alert-tip { border-left-color: var(--lv-ok); }
-.md blockquote.md-alert-tip::before { color: var(--lv-ok); }
+.md blockquote.md-alert-tip::before { color: var(--lv-ok-text); }
 .md blockquote.md-alert-important { border-left-color: var(--lv-brand); }
-.md blockquote.md-alert-important::before { color: var(--lv-brand); }
+.md blockquote.md-alert-important::before { color: var(--lv-brand-text); }
 .md blockquote.md-alert-warning { border-left-color: var(--lv-warn); }
-.md blockquote.md-alert-warning::before { color: var(--lv-warn); }
+.md blockquote.md-alert-warning::before { color: var(--lv-warn-text); }
 .md blockquote.md-alert-caution { border-left-color: var(--lv-err); }
 .md blockquote.md-alert-caution::before { color: var(--lv-err); }
 .md table { border-collapse: collapse; margin: 8px 0; display: block; overflow-x: auto; }
@@ -45,9 +45,9 @@
 .md-code { margin: 8px 0; border: 1px solid var(--lv-border); border-radius: 6px; overflow: hidden; }
 .md-code-head {
   display: flex; justify-content: space-between; align-items: center; padding: 3px 6px 3px 10px;
-  background: var(--lv-subtle); font-size: 11px; color: var(--lv-muted);
+  background: var(--lv-subtle); font-size: var(--lv-fs-xs); color: var(--lv-muted);
 }
-.md-copy { border: none; background: none; cursor: pointer; color: var(--lv-muted); font-size: 11px; padding: 1px 6px; border-radius: 4px; }
+.md-copy { border: none; background: none; cursor: pointer; color: var(--lv-muted); font-size: var(--lv-fs-xs); padding: 1px 6px; border-radius: 4px; }
 .md-copy:hover { color: var(--lv-fg); background: var(--lv-subtle-2); }
 .md-code pre { margin: 0; padding: 10px 12px; overflow-x: auto; background: var(--vscode-textCodeBlock-background, transparent); }
 .md-code code { background: none; padding: 0; font-size: var(--vscode-editor-font-size, 12px); }

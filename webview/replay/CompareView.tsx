@@ -2,7 +2,9 @@
 import type { ReplayData, ReplaySessionChoice } from "../../src/shared/protocol";
 import type { BetterSide, MetricDelta, RunComparison } from "../../src/shared/runCompare";
 import { getLocale, t } from "../shared/i18n";
+import { fmtNumber, fmtPct, fmtTokens, fmtUsd } from "../shared/format";
 import { Icon } from "../shared/Icon";
+import { PathLabel } from "../shared/PathLabel";
 
 export interface CompareViewProps {
   runA: ReplayData;
@@ -25,16 +27,9 @@ function fmtInt(n: number | undefined, locale: string): string {
   return Math.round(n).toLocaleString(locale);
 }
 
-function fmtCompact(n: number | undefined, locale: string): string {
-  if (n === undefined || !Number.isFinite(n) || n <= 0) return "0";
-  if (n >= 999_500) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1).replace(/\.0$/, "")}k`;
-  return Math.round(n).toLocaleString(locale);
-}
-
 function fmtRate(rate: number | null | undefined): string {
   if (rate === null || rate === undefined || !Number.isFinite(rate)) return "—";
-  return `${(rate * 100).toFixed(1).replace(/\.0$/, "")}%`;
+  return fmtPct(rate * 100);
 }
 
 function fmtDuration(ms: number | undefined): string {
@@ -77,7 +72,7 @@ function formatDeltaBadge(
   if (unit === "pp") {
     if (Math.abs(d.delta) < 0.05) return { text: "0 pp", tone, title };
     const sign = d.delta > 0 ? "+" : "";
-    return { text: `${sign}${d.delta.toFixed(1).replace(/\.0$/, "")} pp`, tone, title };
+    return { text: `${sign}${fmtNumber(d.delta, 1)} pp`, tone, title };
   }
 
   const abs = Math.abs(d.delta);
@@ -88,17 +83,18 @@ function formatDeltaBadge(
   } else if (unit === "duration") {
     main = abs < 1 ? "0s" : `${sign}${fmtDuration(abs)}`;
   } else if (unit === "pct") {
-    main = abs < 0.05 ? "0%" : `${sign}${abs.toFixed(1).replace(/\.0$/, "")}%`;
+    main = abs < 0.05 ? "0%" : `${sign}${fmtPct(abs)}`;
   } else {
-    main = abs < 0.005 ? "$0.00" : `${sign}$${abs.toFixed(2)}`;
+    main = abs < 0.005 ? fmtUsd(0) : `${sign}${fmtUsd(abs)}`;
   }
 
   if (d.deltaPct !== null && Number.isFinite(d.deltaPct) && abs > 1e-9) {
     const pAbs = Math.abs(d.deltaPct);
-    const roundedPct = pAbs < 0.05 ? 0 : pAbs >= 10 ? Math.round(d.deltaPct) : Number(d.deltaPct.toFixed(1));
-    const pSign = roundedPct > 0 ? "+" : "";
-    const pctNum = roundedPct === 0 ? "0" : pAbs >= 10 ? String(roundedPct) : roundedPct.toFixed(1).replace(/\.0$/, "");
-    const pctText = `${pSign}${pctNum}%`;
+    // Sehr große Zuwächse als Vielfaches; „−100 %“ nur, wenn wirklich nichts übrig ist
+    const shown = d.deltaPct < 0 && d.deltaPct > -100 ? Math.max(d.deltaPct, -99.9) : d.deltaPct;
+    const pctText = pAbs < 0.05 ? fmtPct(0)
+      : d.deltaPct >= 900 ? `×${fmtNumber(1 + d.deltaPct / 100, d.deltaPct >= 9900 ? 0 : 1)}`
+        : `${shown > 0 ? "+" : ""}${fmtPct(pAbs >= 10 && pAbs < 99 ? Math.round(shown) : shown)}`;
     return { text: `${pctText} (${main})`, tone, title };
   }
 
@@ -297,8 +293,8 @@ function CompareKpiSection({ cmp, locale }: { cmp: RunComparison; locale: string
     rows.push({
       key: "weeklyQuotaPct",
       label: t("Weekly quota %"),
-      valA: cmp.a.weeklyQuotaPct !== undefined && Number.isFinite(cmp.a.weeklyQuotaPct) ? `${cmp.a.weeklyQuotaPct.toFixed(1)}%` : "—",
-      valB: cmp.b.weeklyQuotaPct !== undefined && Number.isFinite(cmp.b.weeklyQuotaPct) ? `${cmp.b.weeklyQuotaPct.toFixed(1)}%` : "—",
+      valA: cmp.a.weeklyQuotaPct !== undefined && Number.isFinite(cmp.a.weeklyQuotaPct) ? fmtPct(cmp.a.weeklyQuotaPct) : "—",
+      valB: cmp.b.weeklyQuotaPct !== undefined && Number.isFinite(cmp.b.weeklyQuotaPct) ? fmtPct(cmp.b.weeklyQuotaPct) : "—",
       delta: cmp.deltas.weeklyQuotaPct,
       unit: "pct",
     });
@@ -308,8 +304,8 @@ function CompareKpiSection({ cmp, locale }: { cmp: RunComparison; locale: string
     rows.push({
       key: "reserveUsd",
       label: t("Reserve USD"),
-      valA: cmp.a.reserveUsd !== undefined && Number.isFinite(cmp.a.reserveUsd) ? `$${cmp.a.reserveUsd.toFixed(2)}` : "—",
-      valB: cmp.b.reserveUsd !== undefined && Number.isFinite(cmp.b.reserveUsd) ? `$${cmp.b.reserveUsd.toFixed(2)}` : "—",
+      valA: cmp.a.reserveUsd !== undefined && Number.isFinite(cmp.a.reserveUsd) ? fmtUsd(cmp.a.reserveUsd) : "—",
+      valB: cmp.b.reserveUsd !== undefined && Number.isFinite(cmp.b.reserveUsd) ? fmtUsd(cmp.b.reserveUsd) : "—",
       delta: cmp.deltas.reserveUsd,
       unit: "usd",
     });
@@ -338,7 +334,7 @@ function CompareKpiSection({ cmp, locale }: { cmp: RunComparison; locale: string
                   <span title={cmp.b.title}>{t("Run B")}</span>
                 </span>
               </th>
-              <th scope="col" className="num">{t("Delta")}</th>
+              <th scope="col" className="num">{t("B vs. A")}</th>
             </tr>
           </thead>
           <tbody>
@@ -351,7 +347,7 @@ function CompareKpiSection({ cmp, locale }: { cmp: RunComparison; locale: string
                   <td className="num">{r.valB}</td>
                   <td className="num">
                     <span className={`cmp-delta ${badge.tone}`} title={badge.title}>
-                      {badge.text}
+                      {badge.tone !== "neutral" && <span className="cmp-mark" role="img" aria-label={badge.title}>{badge.tone === "good" ? "✓" : "✗"}</span>}{badge.text}
                     </span>
                   </td>
                 </tr>
@@ -403,8 +399,8 @@ function CompareBurnCurve({ cmp, locale }: { cmp: RunComparison; locale: string 
 
   const xTicks = [0, 25, 50, 75, 100];
   const yTicks = [
-    { label: rawMax > 0 ? fmtCompact(rawMax, locale) : "", y: PAD_T },
-    { label: rawMax > 0 ? fmtCompact(rawMax / 2, locale) : "", y: PAD_T + PLOT_H / 2 },
+    { label: rawMax > 0 ? fmtTokens(rawMax, locale) : "", y: PAD_T },
+    { label: rawMax > 0 ? fmtTokens(rawMax / 2, locale) : "", y: PAD_T + PLOT_H / 2 },
     { label: "0", y: BASE_Y },
   ];
 
@@ -413,20 +409,20 @@ function CompareBurnCurve({ cmp, locale }: { cmp: RunComparison; locale: string 
       <div className="cmp-card-head">
         <div>
           <h2 id="cmp-burn-heading" className="cmp-card-title">{t("Normalized token burn")}</h2>
-          <span className="cmp-burn-sub lv-muted">{t("0% to 100% progress")}</span>
+          <span className="cmp-burn-sub lv-muted">{t("Tokens")} · {t("0% to 100% progress")}</span>
         </div>
         <div className="cmp-legend">
           <span className="cmp-legend-item" title={cmp.a.title}>
             <i className="cmp-run-dot a" />
             <span className="cmp-legend-tag">A</span>
             <span className="cmp-legend-name">{cmp.a.title}</span>
-            <span className="lv-mono lv-muted">{fmtCompact(cmp.a.totalTokens, locale)}</span>
+            <span className="lv-mono lv-muted">{fmtTokens(cmp.a.totalTokens, locale)}</span>
           </span>
           <span className="cmp-legend-item" title={cmp.b.title}>
             <i className="cmp-run-dot b" />
             <span className="cmp-legend-tag">B</span>
             <span className="cmp-legend-name">{cmp.b.title}</span>
-            <span className="lv-mono lv-muted">{fmtCompact(cmp.b.totalTokens, locale)}</span>
+            <span className="lv-mono lv-muted">{fmtTokens(cmp.b.totalTokens, locale)}</span>
           </span>
         </div>
       </div>
@@ -518,12 +514,12 @@ function CompareFileDiff({
                         type="button"
                         className="rp-file-btn"
                         onClick={() => onOpenFile(filePath)}
-                        title={t("Click to open in editor")}
+                        title={`${filePath}\n${t("Click to open in editor")}`}
                       >
-                        <span className="rp-file-path">{filePath}</span>
+                        <PathLabel path={filePath} />
                       </button>
                     ) : (
-                      <span className="rp-file-text" title={filePath}>{filePath}</span>
+                      <span className="rp-file-text" title={filePath}><PathLabel path={filePath} /></span>
                     )}
                   </li>
                 ))}

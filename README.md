@@ -60,9 +60,10 @@ quota.** It shows where it goes, helps you spend less of it, and keeps you worki
   self-limit (`levity.dailyQuotaLimit`) with 1-click handoff or override.
 - **Eco-Context & smart compact guard**: avoids re-sending unchanged active editor files in the same chat (`levity.ecoContext`)
   and suggests `/compact` once context crosses `levity.compactHintTokens` (default `120000`) on 1M-token windows.
-- **Ask Gemini via the clipboard** ("To Gemini" next to the input field): simple questions go with project context – and
+- **Ask Gemini via the clipboard** (**Gemini (Web)** next to the input field): simple questions go with project context – and
   optionally the last 2 chat turns (redacted by the secret scanner) – to the Gemini web app you use yourself with zero
-  agy quota used. The answer comes back as a card; suggested changes are applied only after you accept the diff.
+  agy quota used. A card walks you through the three
+  steps – paste, copy the answer, **Paste answer** – and suggested changes are applied only after you accept the diff.
 - **Restart a subagent on Flash Lite** in one click, and **compact** a long conversation from the context meter.
 
 ![Ask Gemini via the clipboard: the package preview with levels, parts, token estimates and a redacted key, then the "Copied" card with Paste answer](media/screenshots/gemini.gif)
@@ -74,7 +75,7 @@ quota.** It shows where it goes, helps you spend less of it, and keeps you worki
   once your model has quota again.
 - **Local Claude ACP Backend (Multi-ACP)**: switch the sidebar to **Claude** (`Antigravity | Claude`) or run
   `Levity: New Claude Session (ACP)` to chat directly with Claude via `@agentclientprotocol/claude-agent-acp` using your
-  local Claude Code login or Anthropic API key (**0 agy quota**), with live 5h/weekly quota bars, model/mode/effort pickers,
+  own Anthropic API key or an existing Claude Code sign-in (**0 agy quota**) – no Claude Code extension and no `agy` needed, with live 5h/weekly quota bars, model/mode/effort pickers,
   1-click adapter installation, and a **Continue in Claude** button right on exhausted `agy` quota cards.
 - **Gemini reserve** (opt-in): when **every** quota of your plan is used up, the chat continues on **your own Gemini
   API key** and moves back once your plan has quota again (syncing the reserve conversation back cleanly). Enter your
@@ -97,13 +98,15 @@ Once you see how your agents work, take control: define your own agents and orch
   board side by side; drag, cut and re-wire connections like in a node editor. Teams are saved as Git-friendly YAML files
   (`.agents/teams/*.yaml` in your workspace or `~/.gemini/config/teams/*.yaml` globally).
 - **One click to run**: a team starts in a new chat; the agent map shows it working, stage by stage.
+- **Nothing gets lost**: unsaved agents and teams stay as drafts when you switch between them and are clearly marked.
 - Your agents and teams have their own section in the sidebar.
 
 ## Quick start
 
 1. **Install Levity** – from the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=Levity.levity),
    or from [Open VSX](https://open-vsx.org/extension/Levity/levity) in editors that use it.
-2. **Set up agy** – the walkthrough installs the Antigravity CLI and signs you in, if you don't have it yet.
+2. **Pick your backend** – the sidebar installs the Antigravity CLI (`agy`) and signs you in if you don't have it yet.
+   Prefer Claude? Click **Use Claude instead** and enter your own Anthropic API key – `agy` is not required.
 3. **Chat** – open the Levity sidebar and start a session. Subagents show up as live cards.
 
 ## More highlights
@@ -175,16 +178,18 @@ the clipboard", **you** paste the package into the Gemini app yourself – see [
   stays on your plan. Enter your prepaid AI Studio balance in the sidebar to track estimated spend on a progress bar
   with a draggable stop-limit slider (defaults to 90%). The sidebar shows the reserve's state under the account;
   `Levity: Remove Gemini reserve` deletes the key.
-- **Ask Gemini via the clipboard – details** ("To Gemini", `Levity: Ask Gemini (via clipboard)`, or the editor context
+- **Ask Gemini via the clipboard – details** (**Gemini (Web)**, `Levity: Ask Gemini (via clipboard)`, or the editor context
   menu): Levity builds a package locally – question, selection, open file, `@` files, their direct imports, problems,
   git diff, a short project map and `AGENTS.md` / `GEMINI.md` / README – and shows it first: level (*Question only*,
   *Normal*, *Large*), every part with its token estimate and a checkbox, and possible secrets it redacted.
   **Copy & open Gemini** copies the package and opens the Gemini web app beside the editor (VS Code's built-in
-  browser, or your normal browser). You paste and send it there yourself, copy the answer's code block and click
-  **Paste answer**. Suggested changes are only offered as diffs, one file at a time, and applied after you accept
+  browser, or your normal browser). You paste and send it there yourself, copy the answer (after a longer chat, type
+  `/handoff` there first and copy the summary block) and click **Paste answer**. Suggested changes are only offered as diffs, one file at a time, and applied after you accept
   (undo works as usual). If Gemini asks for more files, one click packs just those. Follow-up questions in the same
-  Gemini chat only send what is new or changed. **Pass to agy** puts question and answer into the input field.
+  Gemini chat only send what is new or changed. **Pass question & answer to agy** puts both into the input field.
   Levity never controls, reads or changes the Gemini page, and the handoff never calls agy.
+- **Fits your layout**: works in narrow sidebars and split editors, with the keyboard, and in high contrast themes; numbers
+  and dates follow your language.
 - **Quota warning** before you send when every quota is used up (or switching is off); new sessions switch to a model
   that still has quota.
 - **Context meter**: click it to compact the conversation (`/compact`); it turns orange from 80 %.
@@ -271,6 +276,8 @@ opened (e.g. a branch created in the reserve) are copied back into `~/.gemini/an
 <details>
 <summary>All settings</summary>
 
+In VS Code they are sorted into five groups: *General*, *Chat*, *Quota & context*, *Quota Firewall* and *Gemini (Web)*.
+
 | Setting | Default | |
 |---|---|---|
 | `levity.agyPath` | – | Path to `agy`, if it is not found automatically |
@@ -292,6 +299,8 @@ opened (e.g. a branch created in the reserve) are copied back into `~/.gemini/an
 | `levity.sidebar.hiddenQuotaGroups` | `[]` | Hide quota groups in the sidebar and status bar by part of their name, e.g. `["claude", "gpt"]`. Model switching is not affected |
 | `levity.gemini.maxTokens` | `15000` | Size limit of a "Gemini (Web)" package at level *Normal* (tokens estimated as characters / 4). Shortened in this order: project map, thoughts, imports, recent chat context, diff, project knowledge, open file; never the question or the selection. *Large* only warns |
 | `levity.gemini.openIn` | `app` | Where "Copy & open Gemini" opens the Gemini web app: `app` (a separate Chrome/Edge app window), `integrated` (VS Code's built-in browser beside the editor), or `external` (your normal browser) |
+| `levity.gemini.slimHandoff` | `false` | Leave out project knowledge and project map when a Levity Notebook Pack is attached to your Gemini Notebook |
+| `levity.gemini.notebookPath` | – | Output file or folder for the Notebook Pack; empty = `.levity/notebook-context.md` |
 | `levity.watchdog` | `true` | Watch subagents for loops, stalls, or rapid token burn |
 | `levity.watchdogAction` | `autoStopLoops` | Watchdog enforcement: `autoStopLoops`, `autoStopAll`, or `warn` |
 | `levity.watchdogSensitivity` | `balanced` | Watchdog thresholds: `strict`, `balanced`, or `relaxed` |
