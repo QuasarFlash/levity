@@ -1,5 +1,5 @@
 {
-  "ext.description": "Open Antigravity's black box & run local Claude ACP side by side: live subagents, Agent Map timeline, Time-Travel Swarm Replay & A/B Run Compare. Keep quota under control with 100% local Usage Analytics, Active Quota Firewall, Prompt Cache diagnostics, Gemini Reserve balance bar, clipboard handoff & Continue in Claude. Shape Git-native YAML teams in Agent Studio. Zero telemetry. Unofficial – not affiliated with Google or Anthropic.",
+  "ext.description": "Plan with Gemini in your browser, let Antigravity write the code. Levity Relay packs matching files, you paste the answer back and apply it as a diff. Plus live subagents, quota forecast, run replay and agent teams. Works with local Claude too. Free, open source, zero telemetry.",
   "view.sidebar": "Overview",
   "cmd.newSession": "New Session",
   "cmd.refresh": "Refresh",

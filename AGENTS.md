@@ -1,6 +1,6 @@
 # AGENTS.md — Levity
 
-Levity is an unofficial, MIT-licensed, zero-telemetry VS Code / Open VSX extension (`v0.11.0`, TypeScript + React + Vite + esbuild) wrapping the Antigravity CLI (`agy`) and local Claude Code ACP (`@agentclientprotocol/claude-agent-acp`).
+Levity is an unofficial, MIT-licensed, zero-telemetry VS Code / Open VSX extension (`v0.11.1`, TypeScript + React + Vite + esbuild) wrapping the Antigravity CLI (`agy`) and local Claude Code ACP (`@agentclientprotocol/claude-agent-acp`).
 
 ## Commands
 

@@ -1,5 +1,5 @@
 {
-  "ext.description": "Abre la caja negra de Antigravity y ejecuta Claude ACP local en paralelo: subagentes en vivo, línea de tiempo del mapa de agentes, Swarm Replay con viaje en el tiempo y comparativa A/B. Controla tu cuota con análisis de uso 100 % local, cortafuegos activo de cuota, diagnóstico de caché de prompt, barra de saldo de Reserva de Gemini, entrega por portapapeles y «Continuar en Claude». Equipos YAML nativos de Git en Agent Studio. Cero telemetría. No oficial: sin relación con Google ni Anthropic.",
+  "ext.description": "Planifique con Gemini en el navegador y deje que Antigravity escriba el código. Levity Relay reúne los archivos adecuados; usted pega la respuesta y la aplica como diff. Y subagentes en vivo, previsión de cuota, repetición y equipos. También con Claude local. Gratis, open source, sin telemetría.",
   "view.sidebar": "Resumen",
   "cmd.newSession": "Nueva sesión",
   "cmd.refresh": "Actualizar",

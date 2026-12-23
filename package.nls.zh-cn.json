@@ -1,5 +1,5 @@
 {
-  "ext.description": "打开 Antigravity 黑箱并并行使用本地 Claude ACP：实时子代理、代理地图时间线、时间旅行群体回放与 A/B 运行对比。借助 100% 本地用量分析、主动配额防火墙、提示词缓存诊断、Gemini 备用余额进度条、剪贴板交接与“在 Claude 中继续”全面掌控配额。在 Agent Studio 中构建 Git 原生 YAML 团队。零遥测。非官方，与 Google 或 Anthropic 无关联。",
+  "ext.description": "在浏览器中用 Gemini 规划，让 Antigravity 编写代码。Levity Relay 打包匹配的文件，你把回答粘贴回来，以差异形式应用。还有实时子代理、配额预测、运行回放和代理团队。也支持本地 Claude。免费、开源、零遥测。",
   "view.sidebar": "概览",
   "cmd.newSession": "新建会话",
   "cmd.refresh": "刷新",

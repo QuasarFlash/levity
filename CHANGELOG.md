@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.11.1 – 2026-12-23
+
+- **Clearer store page**: Levity Relay comes first, the short description says what Levity does, and the FAQ answers the first questions from users. No changes to the extension itself.
+
 ## 0.11.0 – 2026-12-23
 
 - **Levity Relay**: The handoff to Gemini (Web) has a name and four ways to work: **Ask**, **Plan**, **Grill me** and **Review** (`/relay`, `/relay-plan`, `/relay-grill`, `/relay-review`). Plan and grill in the browser, then let your agent do the work.

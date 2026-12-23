@@ -1,8 +1,8 @@
 {
   "name": "levity",
-  "displayName": "Levity – Antigravity's Black Box, Agents, Quota & Claude ACP",
+  "displayName": "Levity – Antigravity Chat, Live Agents, Quota & Relay to Gemini",
   "description": "%ext.description%",
-  "version": "0.11.0",
+  "version": "0.11.1",
   "publisher": "Levity",
   "license": "MIT",
   "repository": {
@@ -36,6 +36,7 @@
     "antigravity cli",
     "antigravity quota",
     "gemini",
+    "gemini web",
     "gemini api",
     "claude",
     "claude code",

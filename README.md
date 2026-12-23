@@ -1,4 +1,4 @@
-# Levity – see what your AI agents do, and what they cost
+# Levity – think in Gemini, code in Antigravity
 
 [![Open VSX](https://img.shields.io/open-vsx/v/Levity/levity?label=Open%20VSX&color=6c63ff)](https://open-vsx.org/extension/Levity/levity)
 [![Open VSX downloads](https://img.shields.io/open-vsx/dt/Levity/levity?label=downloads&color=6c63ff)](https://open-vsx.org/extension/Levity/levity)
@@ -9,15 +9,15 @@
 [![Languages: EN · DE · ES · 简体中文](https://img.shields.io/badge/Languages-EN%20%C2%B7%20DE%20%C2%B7%20ES%20%C2%B7%20%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-6c63ff.svg)](#everything-else)
 [![Support on Ko-fi](https://img.shields.io/badge/Ko--fi-Support%20Levity-ff5e5b.svg?logo=ko-fi&logoColor=white)](https://ko-fi.com/levity_youtscheen)
 
-A chat for the Antigravity CLI (`agy`) and local Claude, inside VS Code. It shows every subagent live, tells you what each answer cost, and keeps you working when a quota runs out.
+A VS Code extension with its own chat for the Antigravity CLI (`agy`) and local Claude. Ask and plan with Gemini in your browser, let Antigravity write the code, and see what every agent did and what it cost.
 
-**[▶ Try the live demo in your browser](https://youtscheenderechte.github.io/levity/)** – nothing to install.
+[![Levity Relay: ask a question in VS Code, paste it into Gemini, paste the answer back and apply the change](media/screenshots/relay-ask.gif)](https://youtscheenderechte.github.io/levity/#relay)
 
-![Levity in VS Code: three subagents work in parallel in the chat, then the changed files and the quota receipt with the cost per agent appear](media/screenshots/hero.gif)
+**[▶ Watch the video (1:22)](https://youtscheenderechte.github.io/levity/#relay)** · **[Try the live demo in your browser](https://youtscheenderechte.github.io/levity/)** – nothing to install.
 
+- **Think in the browser:** Levity Relay hands your question and the matching files to the Gemini web app. You paste the answer back and apply it as a diff. It uses no Antigravity quota.
 - **See inside:** live cards, a map and a replay for every subagent.
-- **Keep your quota:** usage, forecast, a receipt per answer, and a stop for runaway loops.
-- **Ask Gemini in the browser:** Levity Relay hands a question to the Gemini web app and brings the changes back, without Antigravity quota.
+- **Watch your quota:** usage, forecast, a receipt per answer, and a stop for runaway loops.
 - **Build teams:** give agents their own model, tools and instructions, then start them with one click.
 - **Stay private:** no telemetry, no server, open source (MIT).
 
@@ -29,40 +29,17 @@ A chat for the Antigravity CLI (`agy`) and local Claude, inside VS Code. It show
    Prefer Claude? Click **Use Claude instead** and enter your own Anthropic API key – `agy` is not required.
 3. **Chat** – open the Levity sidebar and start a session. Subagents show up as live cards.
 
-## See what happened
-
-![Swarm replay: one lane per agent, the token curve on top, activity, files and messages below](media/screenshots/replay.png)
-
-- **Subagent cards** in the chat show steps, status, model and tokens while agents work.
-- **The agent map** shows who started whom, as a tree or a timeline. Restart any agent on another model from there.
-- **Replay** lets you scrub through a finished run, jump to errors and spikes, compare two runs, or continue from any point in a new chat.
-
-## Keep your quota under control
-
-Levity doesn't give you more quota. It shows where it goes, helps you spend less, and keeps you working when it is empty.
-
-<img src="media/screenshots/quota.png" width="330" alt="Levity sidebar: percent used per quota, reset times, forecast and sessions">
-
-- **Live usage and forecast** in the sidebar and status bar, with the time of the next reset.
-- **A receipt after each answer:** cost per agent and how much came from the prompt cache.
-- **Loop protection:** confirmed tool loops are stopped automatically. Limits per answer and per day are optional.
-- **When a quota runs out:** continue on another model of your plan, on Claude, or on your own Gemini API key – or let Levity send your message after the reset.
-
-![Usage Analytics: quota used, tokens, cache hit rate and daily activity](media/screenshots/analytics.png)
-
 ## Levity Relay: ask Gemini in your browser
 
-Out of quota, or saving it for later? Hand the question to the Gemini web app. It uses **no Antigravity quota**.
-
-[![Levity Relay: ask a question in VS Code, paste it into Gemini, paste the answer back and apply the change](media/screenshots/relay-ask.gif)](https://youtscheenderechte.github.io/levity/#relay)
-
-**[▶ Watch the video (1:22)](https://youtscheenderechte.github.io/levity/#relay)**
+Many prompts aren't coding at all, they are questions about your own project. Hand those to the Gemini web app and keep Antigravity for the code. It uses **no Antigravity quota**.
 
 1. **Copy.** Click **Levity Relay**. Levity packs your question with the files that match it.
 2. **Ask.** Paste it into Gemini and send. Talk as long as you like, then type `/handoff`.
 3. **Paste back.** Copy Gemini's block and click **Paste answer**. Look at the changes, apply them with one click, undo them with another.
 
-You send everything yourself. Levity never reads or controls the Gemini page.
+You send everything yourself. Levity never reads or controls the Gemini page. That means some copying and pasting. Making it less is what comes next.
+
+**Good to know:** Levity finds files by the words in your question and by imports. It can miss code that uses a function under an unrelated name. Add such files yourself, or let your agent check the impact before you change something big.
 
 | Way to work | What it does | Command |
 | --- | --- | --- |
@@ -94,6 +71,29 @@ Gemini writes them for Levity. You only copy the block.
 | `@@END` | The block is complete. If it is missing, you copied too early, and Levity tells you |
 
 </details>
+
+## See what happened
+
+![Levity in VS Code: three subagents work in parallel in the chat, then the changed files and the quota receipt with the cost per agent appear](media/screenshots/hero.gif)
+
+![Swarm replay: one lane per agent, the token curve on top, activity, files and messages below](media/screenshots/replay.png)
+
+- **Subagent cards** in the chat show steps, status, model and tokens while agents work.
+- **The agent map** shows who started whom, as a tree or a timeline. Restart any agent on another model from there.
+- **Replay** lets you scrub through a finished run, jump to errors and spikes, compare two runs, or continue from any point in a new chat.
+
+## Keep your quota under control
+
+Levity doesn't give you more quota. It shows where it goes, helps you spend less, and keeps you working when it is empty.
+
+<img src="media/screenshots/quota.png" width="330" alt="Levity sidebar: percent used per quota, reset times, forecast and sessions">
+
+- **Live usage and forecast** in the sidebar and status bar, with the time of the next reset.
+- **A receipt after each answer:** cost per agent and how much came from the prompt cache.
+- **Loop protection:** confirmed tool loops are stopped automatically. Limits per answer and per day are optional.
+- **When a quota runs out:** continue on another model of your plan, on Claude, or on your own Gemini API key – or let Levity send your message after the reset.
+
+![Usage Analytics: quota used, tokens, cache hit rate and daily activity](media/screenshots/analytics.png)
 
 ## Build your own team
 
@@ -133,6 +133,14 @@ includes monthly Cloud credits you can claim in AI Studio. Set a spending limit 
 **Which editors are supported?**
 VS Code 1.90 or newer (VS Code Marketplace). Editors that install extensions from Open VSX can install Levity from
 there. Levity talks to the Antigravity CLI (`agy`) and/or local Claude Code over ACP (`@agentclientprotocol/claude-agent-acp`).
+
+**Does it run in the Antigravity IDE?**
+Not tested yet. Levity is built and used in VS Code. The Antigravity IDE can install extensions from Open VSX, so it may work.
+If you try it, please [tell us what happens](https://github.com/YoutscheenDerEchte/levity/issues).
+
+**Does Gemini read everything I paste?**
+In a test it did: pasted code arrived complete up to about 60,000 tokens (one account, model Helium). A package has about
+15,000 tokens by default. If something doesn't fit, Levity shortens it and marks the spot.
 
 **Does Levity send my code anywhere?**
 No. Levity has no server and collects no telemetry. Your prompts go only to the local ACP backend you chose (`agy` or
