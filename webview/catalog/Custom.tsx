@@ -138,7 +138,7 @@ function SkillForm({ busy, result, picked, hasWorkspace }: { busy?: string; resu
   useEffect(() => { if (picked) setSource(picked); }, [picked]);
   useEffect(() => { if (result?.ok) setSource(""); }, [result]);
   return (
-    <Card icon="book" title={t("Skill")} sub={t("A folder with a SKILL.md – instructions agy loads when they fit the task.")}>
+    <Card icon="book" title={t("Skill")} sub={t("A folder with a SKILL.md – instructions Antigravity loads when they fit the task.")}>
       <div className="cu-field"><span>{t("Source")}</span>
         <div className="cu-pair">
           <input aria-label={t("Source")} value={source} placeholder="https://github.com/owner/repo/tree/main/skills/name" spellCheck={false} onChange={(e) => setSource(e.target.value)} />

@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.11.0 – 2026-12-23
+
+- **Levity Relay**: The handoff to Gemini (Web) has a name and four ways to work: **Ask**, **Plan**, **Grill me** and **Review** (`/relay`, `/relay-plan`, `/relay-grill`, `/relay-review`). Plan and grill in the browser, then let your agent do the work.
+- **Second opinion**: One click on the changes card lets Gemini (Web) check what your agent just did, with a clear verdict: keep, fix or undo. Suggested fixes apply with one click (`/relay-opinion`).
+- **Commands inside the Gemini chat**: Type `/plan`, `/grill-me`, `/review`, `/ask` or `/handoff` in the middle of a Gemini (Web) conversation to change how it works with you.
+- **See which provider you use**: Antigravity and Claude have their own subtle colour in the chat and sidebar, and every session shows its provider. Opening a chat switches the sidebar, its quota and the status bar to that provider.
+- **Gemini (Web) always knows where you are**: A line above the input field shows what Gemini (Web) is missing and offers one next step: paste the answer, review its changes, or update it. Work from this chat now goes along with every handoff automatically.
+- **Your agent knows too**: After you apply changes from Gemini (Web), your next message tells the agent which files to read again.
+- **Finds the right files**: Ask a question without naming a file and Levity adds up to four project files that match it. The matching runs on your computer, and you see and can remove every file before you copy.
+- **Easier to copy back**: The answer block from `/handoff` now asks Gemini for a format with its own copy button, and the cards say which button to use.
+- **Copied too early?** If Gemini was still writing, the answer card says so and offers **Paste again**; the finished answer then replaces the half one.
+- **Fewer round trips**: When Gemini asks for more files, it now also gets the current state of the files it already changed and answers with the finished block right away. You no longer have to type `/handoff` again.
+- **Fixed – redacted keys**: Gemini never sees your keys, so its changes to lines with a key could not be applied. Levity now matches the placeholder to your real key on your computer and never writes a placeholder into your code.
+- **Fixed – code with backticks**: Gemini's web app removed line breaks from code with template strings, so such changes could not be applied. Levity now asks for a block format that keeps your code intact.
+- **Fixed – reopened chats**: Your agent's changes are known again after VS Code reloads, so a second opinion and the next update include them.
+- **Undo and redo**: Take back a wrongly pasted answer, cancel a handoff, and undo or redo applied changes.
+- **The right Gemini chat**: A new Levity chat always opens a new Gemini chat instead of reusing whatever is open. Later handoffs continue there, or start fresh with the whole state in one click.
+- **See who wrote what**: Answers from Gemini (Web) have a blue bar, your agent's answers carry its name, and Levity's own cards are labelled.
+- **More commands in Claude chats**: `/plan`, `/grill-me`, `/teamwork`, `/boost`, `/learn` and `/browser` now work with Claude too. The slash menu lists Claude's own commands first and skills separately, without entries that only make sense for `agy`.
+- **Plain names**: Levity says **Antigravity** instead of `agy`; the program itself is called Antigravity CLI, for example when you install it.
+- **Calmer sidebar**: A dot now only means that something is running. Low quota and problems use coloured text and bars, and account and version are no longer shown twice.
+- **Chats reopen**: After VS Code reloads, your chat tabs come back with their conversation.
+- **Agent Map for Claude**: See Claude's subagents live in the same map as in Antigravity chats: who started whom, model, tokens, steps and reports. Their cards in the chat update live too.
+- **Agent Map opens on the latest turn**: You first see the subagents of the last answer and everything still running, instead of all agents of the chat. **All** is one click away.
+- **Tidier Claude chats**: Levity Relay and Swarm Replay only appear in Antigravity chats.
+- **Smarter compact hints**: Long chats cost little while the prompt cache is warm, so Levity no longer pushes you to compact at 120k tokens. From 200k you see a calm hint, and once the cache has expired a new session is suggested first. In Antigravity chats Levity warns before the automatic compaction at about 512k tokens.
+- **Fixed – Gemini Reserve (API) costs**: Cached Gemini 4 tokens are now estimated at Google's current price (5 % instead of 10 % of the input price).
+- **Quota receipts for Claude**: Each answer shows how much of your 5-hour and weekly Claude limit it used. New tokens written to the cache are now counted, so the cache rate no longer always reads 100 %.
+- **Smooth loading**: Opening a saved chat shows a loading screen with the Levity logo right away and then the finished conversation, instead of jumping through every message.
+- **Fixed – saved chats**: Automatic summaries of long Claude conversations no longer appear as your own message, messages sent back to back stay separate, and your images are shown again.
+- **Fixed**: Work done before you pasted the Gemini answer, or after you only opened a package without copying it, is no longer left out of the next update.
+- **One click for all changes**: Apply and save everything Gemini (Web) suggests with one button, and undo it with another. Diffs are optional.
+- **Simpler cards**: The package shows your question and one button, the answer shows its changes and one button. Everything else is under **More**.
+
 ## 0.10.1 – 2026-12-22
 
 - **New website with a live demo**: Try the swarm replay in your browser at [youtscheenderechte.github.io/levity](https://youtscheenderechte.github.io/levity/).
@@ -54,6 +88,7 @@
 - **Ask Gemini via the clipboard** ("To Gemini" button, `Levity: Ask Gemini (via clipboard)`, editor context menu): hands simple questions with project context to the Gemini web app you use yourself, without using agy quota. Levity builds the package locally – question, selection, open file, `@` files, direct imports, problems, git diff of these files, a short project map (tree, languages, frameworks, scripts, important symbols) and `AGENTS.md` / `GEMINI.md` / README – in three levels (*Question only*, *Normal*, *Large*). The preview in the chat shows every part with its token estimate, lets you leave parts out and lists redacted possible secrets (lifted only one by one by you). `.env*`, keys, certificates, credential files, `.gitignore`d files, binaries, dependencies and build output are never included. `levity.gemini.maxTokens` (default 15,000) limits *Normal*; parts are shortened in a fixed order and marked as truncated, the question and selection never. **Copy & open Gemini** copies the package and opens the Gemini web app beside the editor (`levity.gemini.openIn`: VS Code's built-in browser or your normal browser). You paste, send and copy the answer yourself; **Paste answer** reads the clipboard once and shows a "Gemini (external)" card. Answers use a fixed block format with a random package id; incomplete, foreign and plain answers are recognised. Suggested changes are checked (only relative paths inside the workspace, never `.git`, secrets or excluded files; the SEARCH text must occur exactly once) and only applied after you accept the diff, as an undoable edit. Gemini can ask for up to 5 more files (one click packs just those; after the second request Levity suggests asking agy). Follow-up questions in the same Gemini chat send only new or changed parts; **New Gemini chat** sends everything again. **Pass to agy** puts question and answer into the input field without sending. Levity never controls, reads or changes the Gemini page, starts no agy process for it and writes no context file into the project.
 - **Quota shown as % used again**: the sidebar bars now fill up as a quota is used, and the time marker shows how much of the window has passed, so you can see at a glance whether you are ahead of the pace. The status bar reads e.g. "42% used" for the most used quota (warning icon from 90 %); its tooltip lists the used share of every active quota.
 - **Hide quota groups** (`levity.sidebar.hiddenQuotaGroups`, default empty): hide quota groups in the sidebar and status bar by part of their name, e.g. `["claude", "gpt"]`. Switching models when a quota runs out is not affected.
+- **Plain names**: Levity says **Antigravity** instead of `agy`; the program itself is called Antigravity CLI, for example when you install it.
 - **Calmer sidebar**: smaller "Today" / "Yesterday" headings with a hairline, tighter session rows, more compact quota rows (reset and forecast times with the full text on hover), and Agent Studio without the explanation text (just a "Create your first agent" link while you have no agents or teams).
 - **Account help without a detour**: when Google rejects an account (age check, verification), Levity now only links to Google's own fix and no longer offers "Use another account" next to it. The Gemini reserve setup names Google's Gemini API terms (18+, billing-enabled project in the EEA, Switzerland and the UK), and the Marketplace description says that Levity is unofficial.
 - **Fix**: the "available again" time of a quota group with several empty windows (e.g. 5-hour and weekly) now uses the latest reset instead of the earliest.

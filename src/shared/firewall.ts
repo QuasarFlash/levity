@@ -85,7 +85,7 @@ export function dailyWeeklyQuotaUsedPct(events: AnalyticsEvent[], now = Date.now
   const todayKey = localDateKey(now);
   let sum = 0;
   for (const e of events) {
-    if (e.type !== "turn") continue;
+    if (e.type !== "turn" || e.provider === "claude") continue; // the limit is for Antigravity quota
     const ts = Date.parse(e.at);
     if (!Number.isFinite(ts) || localDateKey(ts) !== todayKey) continue;
     let maxWeekly = 0;

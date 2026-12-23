@@ -64,50 +64,23 @@ export function App() {
   const firstRun = !ready && !claudeReady && !state.agy.checking && !state.sessions.length;
   // Rot erst, wenn wirklich jede Modellgruppe leer ist – sonst geht es ja mit einer anderen weiter
   const allEmpty = agyGroups.length > 0 && agyGroups.every((g) => g.buckets.some((b) => b.level === "empty"));
-  const agyTabDot = state.agy.checking ? "run"
-    : (!state.agy.found || state.eligibility || allEmpty) ? "err"
-    : (!ready || state.usageError || agyHealth.level === "empty" || agyHealth.level === "warn") ? "warn"
-    : "";
-  const claudeTabDot = state.claude?.installing ? "run"
-    : (state.claude?.error || claudeHealth.level === "empty") ? "err"
-    : ((state.claude && !claudeReady && state.claude.adapterFound) || state.claude?.needsAuth || claudeHealth.level === "warn") ? "warn"
-    : "";
-  const status = activeProvider === "claude"
-    ? (state.claude?.installing
-      ? t("Installing Claude ACP…")
-      : state.claude?.needsAuth
-        ? t("Not signed in")
-      : state.claude?.accountLabel
-        ? state.claude.accountLabel
-        : claudeReady
-          ? t("Claude ACP ready")
-          : t("Claude not set up"))
-    : state.agy.checking
-      ? t("Loading…")
-      : !state.agy.found
-        ? t("agy not found")
-        : !ready
-          ? t("Not signed in")
-          : `agy ${state.agy.version ?? ""}`.trim();
-  const statusDot = activeProvider === "claude"
-    ? (state.claude?.installing ? "run" : (state.claude?.error || claudeHealth.level === "empty") ? "err" : (!claudeReady || state.claude?.needsAuth || claudeHealth.level === "warn") ? "warn" : "ok")
-    : (state.agy.checking ? "run" : (!state.agy.found || allEmpty) ? "err" : (!ready || agyHealth.level === "empty" || agyHealth.level === "warn") ? "warn" : "ok");
+  // Für die Zeile des gerade nicht gewählten Anbieters: Farbe des Textes, kein eigener Punkt
+  const agyTone = state.eligibility || allEmpty ? "err" : (state.usageError || agyHealth.level === "empty" || agyHealth.level === "warn") ? "warn" : "";
+  const claudeTone = (state.claude?.error || claudeHealth.level === "empty") ? "err" : (state.claude?.needsAuth || claudeHealth.level === "warn") ? "warn" : "";
+  // Konto, Kontingent und Probleme zeigt die Karte darunter; die Version steht nur im Hover-Text
+  const version = state.agy.version ? `Antigravity CLI ${state.agy.version}` : undefined;
   const tools = state.tools;
   const toolCount = tools ? tools.mcp.length + tools.plugins.length + tools.schedules.length + (tools.skills?.length ?? 0) : 0;
   const agyWorstText = agyHealth.worst ? `${bucketLabel(agyHealth.worst.bucket)} ${agyHealth.worst.usedPct}%` : "";
   const claudeWorstText = claudeHealth.worst ? `${bucketLabel(claudeHealth.worst.bucket)} ${claudeHealth.worst.usedPct}%` : "";
 
   return (
-    <div className={`sb ${splash === "show" ? "sp-hold" : splash ? "sp-enter" : ""}`}>
+    <div className={`sb prov-${activeProvider} ${splash === "show" ? "sp-hold" : splash ? "sp-enter" : ""}`}>
       {splashEl}
       <header className="sb-brand">
         <img className="sb-logo" src={logo} alt="" />
-        <div className="sb-brand-text">
+        <div className="sb-brand-text" title={version}>
           <div className="sb-wordmark">Levity</div>
-          <div className="sb-status" title={status}>
-            <span className={`lv-dot ${statusDot}`} />
-            <span className="sb-status-text">{status}</span>
-          </div>
         </div>
         <button type="button" className="sb-cta" onClick={() => send({ type: "newSession", provider: activeProvider })} disabled={!canStartNew}
           title={activeProvider === "claude" ? t("New Claude session") : t("New session")}>
@@ -117,16 +90,14 @@ export function App() {
 
       <div className="sb-provider-switch" role="radiogroup" aria-label={t("Active backend")}>
         <button type="button" role="radio" aria-checked={activeProvider === "agy"}
-          className={`sb-prov-btn ${activeProvider === "agy" ? "on" : ""}`}
+          className={`sb-prov-btn prov-agy ${activeProvider === "agy" ? "on" : ""}`}
           onClick={() => send({ type: "setDefaultProvider", provider: "agy" })}>
           Antigravity
-          {agyTabDot && <span className={`lv-dot ${agyTabDot}`} aria-hidden="true" />}
         </button>
         <button type="button" role="radio" aria-checked={activeProvider === "claude"}
-          className={`sb-prov-btn ${activeProvider === "claude" ? "on" : ""}`}
+          className={`sb-prov-btn prov-claude ${activeProvider === "claude" ? "on" : ""}`}
           onClick={() => send({ type: "setDefaultProvider", provider: "claude" })}>
           Claude
-          {claudeTabDot && <span className={`lv-dot ${claudeTabDot}`} aria-hidden="true" />}
         </button>
       </div>
 
@@ -137,8 +108,8 @@ export function App() {
             <InactiveProviderStrip
               icon="user"
               name={state.tier ?? "Antigravity"}
-              summary={agyWorstText}
-              dot={agyTabDot || undefined}
+              summary={state.eligibility ? t("Account not eligible") : state.usageError ? t("Quota could not be loaded") : agyWorstText}
+              tone={agyTone}
               onSelect={() => send({ type: "setDefaultProvider", provider: "agy" })}
             />
           )}
@@ -156,8 +127,8 @@ export function App() {
             <InactiveProviderStrip
               icon="bot"
               name={state.claude.accountLabel || "Claude"}
-              summary={claudeWorstText}
-              dot={claudeTabDot || undefined}
+              summary={state.claude.needsAuth ? t("Not signed in") : claudeWorstText}
+              tone={claudeTone}
               onSelect={() => send({ type: "setDefaultProvider", provider: "claude" })}
               onNew={claudeReady ? () => send({ type: "newSession", provider: "claude" }) : undefined}
               newTitle={t("New Claude session")}
@@ -211,8 +182,8 @@ export function App() {
 const bucketLabel = (b: UsageBucket) => (b.window === "5h" ? t("5 hours") : b.window === "weekly" ? t("Weekly") : b.name);
 
 /** Schlanke 1-Zeilen-Statusleiste für das gerade inaktive Backend (Klick schaltet um). */
-function InactiveProviderStrip({ icon, name, summary, dot, onSelect, onNew, newTitle }: {
-  icon: string; name: string; summary?: string; dot?: string;
+function InactiveProviderStrip({ icon, name, summary, tone, onSelect, onNew, newTitle }: {
+  icon: string; name: string; summary?: string; tone?: string;
   onSelect: () => void; onNew?: () => void; newTitle?: string;
 }) {
   return (
@@ -220,8 +191,7 @@ function InactiveProviderStrip({ icon, name, summary, dot, onSelect, onNew, newT
       <button type="button" className="sb-inactive-btn" onClick={onSelect} title={name}>
         <Icon name={icon} size={12} />
         <span className="sb-inactive-name">{name}</span>
-        {summary && <span className={`sb-inactive-sum ${dot === "err" ? "err" : dot === "warn" ? "warn" : ""}`}>{summary}</span>}
-        {dot && <span className={`lv-dot ${dot}`} aria-hidden="true" />}
+        {summary && <span className={`sb-inactive-sum ${tone ?? ""}`}>{summary}</span>}
       </button>
       {onNew && (
         <button type="button" className="lv-btn sb-icon" title={newTitle} aria-label={newTitle} onClick={onNew}>
@@ -238,10 +208,6 @@ function ClaudeCard({ c, groups, health }: {
   groups: QuotaGroupView[];
   health: ReturnType<typeof summarizeQuotaHealth>;
 }) {
-  const dot = c.installing ? "run"
-    : (c.error || health.level === "empty") ? "err"
-    : (!c.available || c.needsAuth || health.level === "warn") ? "warn"
-    : "ok";
   const title = c.accountLabel || "Claude";
   return (
     <section className={`sb-quota sb-claude ${c.error || health.level === "empty" ? "has-warn" : ""}`} aria-label="Claude">
@@ -249,7 +215,6 @@ function ClaudeCard({ c, groups, health }: {
         <div className="sb-claude-head">
           <Icon name="bot" size={12} />
           <span className="sb-q-head-label">{title}</span>
-          <span className={`lv-dot ${dot}`} aria-hidden="true" />
         </div>
         <div className="sb-claude-actions">
           {c.available && (
@@ -283,7 +248,7 @@ function ClaudeCard({ c, groups, health }: {
 
       {!c.adapterFound && (
         <div className="sb-claude-note">
-          <div className="lv-muted sb-small">{t("Runs Claude locally with your own Anthropic API key or an existing Claude Code sign-in (0 agy quota).")}</div>
+          <div className="lv-muted sb-small">{t("Runs Claude locally with your own Anthropic API key or an existing Claude Code sign-in (no Antigravity quota).")}</div>
           <button type="button" className="lv-btn primary" disabled={!!c.installing} onClick={() => send({ type: "installClaudeAcp" })}>
             <Icon name="download" size={12} /> {c.installing ? t("Installing…") : t("Install Claude ACP")}
           </button>
@@ -311,7 +276,7 @@ function ClaudeCard({ c, groups, health }: {
 
       {c.available && !c.needsAuth && !c.apiKeySet && groups.length === 0 && !c.error && (
         <div className="sb-claude-note">
-          <div className="lv-muted sb-small">{t("Ready · 0 agy quota · live quota appears after the first turn.")}</div>
+          <div className="lv-muted sb-small">{t("Ready · no Antigravity quota · live quota appears after the first turn.")}</div>
         </div>
       )}
 
@@ -341,7 +306,7 @@ function Quota({ state, groups, open, onToggle, expanded, onToggleExpanded, fall
   const problem = state.eligibility ? t("Account not eligible") : state.usageError ? t("Quota could not be loaded") : undefined;
   const remoteOn = state.remote?.status === "running";
   const showDetails = open || !!problem;
-  const headLabel = problem ?? state.tier ?? t("agy account");
+  const headLabel = problem ?? state.tier ?? t("Antigravity account");
 
   return (
     <section className={`sb-quota ${problem ? "has-warn" : ""}`} aria-label={t("Account & usage")}>
@@ -614,7 +579,7 @@ function Tools({ tools }: { tools?: ToolsState }) {
         </li>
       ))}
       {tools.schedules.map((s) => (
-        <li key={`s-${s.id}`} className="sb-tl-row" title={[s.description, s.prompt, t("Schedules are switched on in agy's Automations dashboard.")].filter(Boolean).join("\n\n")}>
+        <li key={`s-${s.id}`} className="sb-tl-row" title={[s.description, s.prompt, t("Schedules are switched on in Antigravity's Automations dashboard.")].filter(Boolean).join("\n\n")}>
           <span className="sb-tl-lead sb-tl-icon"><Icon name="clock" size={11} /></span>
           <button type="button" className="sb-tl-name sb-tl-open" onClick={() => send({ type: "scheduleOpen", path: s.path })}>{s.name}</button>
           <span className="sb-tl-meta lv-mono">{s.cron}</span>
@@ -667,7 +632,7 @@ function Account({ state }: { state: SidebarState }) {
       {state.remote && <Remote r={state.remote} />}
       {state.usageError && !state.eligibility && (
         <div className="sb-card warn sb-small">
-          <div>{t("Levity could not reach agy's quota service. Check your network or proxy, then try again. You can keep chatting.")}</div>
+          <div>{t("Levity could not reach Antigravity's quota service. Check your network or proxy, then try again. You can keep chatting.")}</div>
           <div className="sb-elig-actions">
             <button type="button" className="lv-btn primary" disabled={state.loading} onClick={() => send({ type: "refresh" })}>{t("Check again")}</button>
             <button type="button" className="lv-btn" onClick={() => send({ type: "login" })}>{t("Sign in again")}</button>
@@ -696,7 +661,7 @@ function Eligibility({ e }: { e: NonNullable<SidebarState["eligibility"]> }) {
         {!e.url && e.kind === "age" && <button type="button" className="lv-btn primary" onClick={() => send({ type: "openUrl", url: AGE_HELP_URL })}>{t("Open Google account")}</button>}
         <button type="button" className="lv-btn" onClick={() => send({ type: "refresh" })}>{t("Check again")}</button>
       </div>
-      <details className="sb-elig-raw"><summary>{t("agy's message")}</summary><div className="lv-mono">{e.message}</div></details>
+      <details className="sb-elig-raw"><summary>{t("Antigravity's message")}</summary><div className="lv-mono">{e.message}</div></details>
     </div>
   );
 }
@@ -711,7 +676,7 @@ function Remote({ r }: { r: NonNullable<SidebarState["remote"]> }) {
     <div className={`sb-remote ${on ? "on" : ""}`} title={r.error ?? (on ? r.text : t("Starts a background service. Then continue at antigravity.google.com with the same Google account."))}>
       <span className="sb-remote-icon"><Icon name="phone" size={12} /></span>
       <div className="sb-who-text">
-        <span className="sb-remote-name">{t("Remote Control")}{on && <span className="lv-dot ok" />}</span>
+        <span className="sb-remote-name">{t("Remote Control")}</span>
         <span className={`sb-who-sub ${r.error ? "sb-err" : ""}`}>{r.error ? r.error : sub}</span>
         {on && !r.busy && (
           <button type="button" className="sb-link sb-small sb-remote-link" title={t("Sign in with the same Google account and pick this computer")} onClick={() => send({ type: "openUrl", url: REMOTE_CONTROL_URL })}>
@@ -816,7 +781,6 @@ function Reserve({ r }: { r: NonNullable<SidebarState["account"]["reserve"]> }) 
         ) : (
           <span className="sb-res-inline-val">{t("~{0} this month", fmtUsd(spent))}</span>
         )}
-        {on && r.chats > 0 && <span className="lv-dot ok" aria-hidden="true" />}
         <span className="sb-res-spacer" />
         <div className="sb-res-actions">
           <button type="button" className="lv-btn sb-icon" title={t("Open AI Studio billing")} aria-label={t("Open AI Studio billing")}
@@ -914,7 +878,7 @@ function JobProgress({ job }: { job: NonNullable<SetupInfo["job"]> }) {
         <>
           <div className="sb-job-head">
             <span className="lv-dot run" />
-            <span>{job.kind === "update" ? t("Updating agy…") : t("Installing agy…")}</span>
+            <span>{job.kind === "update" ? t("Updating Antigravity CLI…") : t("Installing Antigravity CLI…")}</span>
             {pct !== undefined && <span className="sb-job-pct">{pct}%</span>}
           </div>
           <div className={`sb-progress ${pct === undefined ? "indeterminate" : ""}`}><div style={pct !== undefined ? { width: `${pct}%` } : undefined} /></div>
@@ -961,21 +925,21 @@ function Setup({ state }: { state: SidebarState }) {
         <li className={installDone ? "done" : "active"}>
           <div className="sb-step-head">
             <span className="sb-step-num">{installDone ? <Icon name="check" size={11} /> : 1}</span>
-            {s.step === "update" ? t("Update agy") : installDone ? t("agy installed") : t("Install agy")}
+            {s.step === "update" ? t("Update Antigravity CLI") : installDone ? t("Antigravity CLI installed") : t("Install Antigravity CLI")}
             {installDone && state.agy.version && <span className="lv-muted sb-small sb-step-meta">{state.agy.version}</span>}
           </div>
           {s.step === "install" && (
             <div className="sb-step-body">
               {s.job ? <JobProgress job={s.job} /> : <>
-                <div className="lv-muted sb-small">{t("Levity works with Google's Antigravity CLI (agy). It installs in about a minute.")}</div>
+                <div className="lv-muted sb-small">{t("Levity works with Google's Antigravity CLI. It installs in about a minute.")}</div>
                 <button type="button" className="lv-btn primary sb-big" disabled={!!s.waiting} onClick={() => send({ type: "runInstall" })}>
-                  <Icon name="download" size={14} /> {t("Install agy")}
+                  <Icon name="download" size={14} /> {t("Install Antigravity CLI")}
                 </button>
                 {waiting("install")}
                 <details className="sb-more sb-small">
                   <summary>{t("More options")}</summary>
                   <div className="sb-more-body">
-                    <button type="button" className="sb-link" onClick={() => send({ type: "openSettings" })}>{t("Already installed? Set the path to agy")}</button>
+                    <button type="button" className="sb-link" onClick={() => send({ type: "openSettings" })}>{t("Already installed? Set the path to Antigravity CLI")}</button>
                     <button type="button" className="sb-link" onClick={() => send({ type: "installTerminal" })}>{t("Install in a terminal instead")}</button>
                     <button type="button" className="sb-link" onClick={() => send({ type: "installHelp" })}>{t("Install guide")}</button>
                     <div className="sb-cmd">
@@ -987,7 +951,7 @@ function Setup({ state }: { state: SidebarState }) {
                 </details>
                 {state.claude && (
                   <div className="sb-alt-start">
-                    <div className="lv-muted sb-small">{t("Prefer Claude? You can start without agy.")}</div>
+                    <div className="lv-muted sb-small">{t("Prefer Claude? You can start without Antigravity CLI.")}</div>
                     <button type="button" className="lv-btn secondary" onClick={() => send({ type: "setDefaultProvider", provider: "claude" })}>
                       <Icon name="bot" size={12} /> {t("Use Claude instead")}
                     </button>
@@ -999,9 +963,9 @@ function Setup({ state }: { state: SidebarState }) {
           {s.step === "update" && (
             <div className="sb-step-body">
               {s.job ? <JobProgress job={s.job} /> : <>
-                <div className="lv-muted sb-small">{t("agy {0} is too old – Levity needs {1} or newer.").replace("{0}", s.outdatedVersion ?? "?").replace("{1}", s.minVersion)}</div>
+                <div className="lv-muted sb-small">{t("Antigravity CLI {0} is too old – Levity needs {1} or newer.").replace("{0}", s.outdatedVersion ?? "?").replace("{1}", s.minVersion)}</div>
                 <button type="button" className="lv-btn primary sb-big" disabled={!!s.waiting} onClick={() => send({ type: "runUpdate" })}>
-                  <Icon name="download" size={14} /> {t("Update agy")}
+                  <Icon name="download" size={14} /> {t("Update Antigravity CLI")}
                 </button>
                 {waiting("update")}
               </>}
@@ -1141,7 +1105,7 @@ function SessionList({ state, ui, setUi, hits, ready, provider }: { provider: "a
           ) : (
             !searching && (
               <>
-                <div className="lv-muted sb-small">{provider === "claude" ? t("Start a new session to talk to Claude.") : t("Start a new session to talk to agy.")}</div>
+                <div className="lv-muted sb-small">{provider === "claude" ? t("Start a new session to talk to Claude.") : t("Start a new session to talk to Antigravity.")}</div>
                 <div className="sb-empty-actions">
                   <button type="button" className="lv-btn primary" disabled={!ready} onClick={() => send({ type: "newSession" })}>
                     <Icon name="plus" size={12} /> {t("New session")}
@@ -1218,7 +1182,6 @@ function SessionRow({ s, snippet, query }: { s: SessionListItem; snippet?: strin
   const openReplay = () => { setMenuOpen(false); send({ type: "replaySession", sessionId: s.sessionId, title: s.title }); };
   const compare = () => { setMenuOpen(false); send({ type: "compareSession", sessionId: s.sessionId, title: s.title }); };
   const isClaude = s.provider === "claude";
-  const dotClass = s.waitingApproval ? "warn" : s.lastError ? "err" : s.busy ? "run" : s.open ? "ok" : "";
   return (
     <li ref={rowRef} className={`sb-row ${s.open ? "open" : ""} ${s.pinned ? "pinned" : ""} ${s.waitingApproval ? "approval" : ""} ${menuOpen ? "menu-open" : ""}`} data-session={s.sessionId}
       onContextMenu={(e) => { e.preventDefault(); openMenuAt(e.clientX, e.clientY); }}
@@ -1229,9 +1192,9 @@ function SessionRow({ s, snippet, query }: { s: SessionListItem; snippet?: strin
           if (e.key === "Delete" && !s.busy) { e.preventDefault(); remove(); }
           if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) { e.preventDefault(); openFromButton(e.currentTarget, true); }
         }}>
-        <span className={`lv-dot ${dotClass}`} />
+        {s.busy && !s.waitingApproval && <span className="lv-dot run" role="img" aria-label={t("Running")} title={t("Running")} />}
         <span className="sb-item-title">{s.title}</span>
-        {isClaude && <span className="sb-provider-tag" title="Claude ACP">Claude</span>}
+        <span className={`sb-provider-tag prov-${isClaude ? "claude" : "agy"}`} title={isClaude ? "Claude" : "Antigravity"}>{isClaude ? "Claude" : "Antigravity"}</span>
         {s.waitingApproval && (
           <span className="sb-badge warn" role="img" aria-label={t("Waiting for approval")} title={t("Waiting for approval")}><Icon name="warn" size={10} /><span className="sb-badge-text">{t("Approval")}</span></span>
         )}

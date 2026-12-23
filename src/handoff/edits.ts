@@ -5,7 +5,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { isExcludedPath, type GitIgnore } from "./ignore";
-import { isSecretPath } from "./secrets";
+import { isSecretPath, redactSecrets, scanSecrets } from "./secrets";
 import type { ParsedEdit } from "./answer";
 
 export type PathCheck = { ok: true; rel: string } | { ok: false; reason: string };
@@ -87,6 +87,36 @@ function occurrences(haystack: string, needle: string): number {
   return n;
 }
 
+const PLACEHOLDER = /\[REDACTED [^\]\n]+\]/g;
+const placeholders = (s: string): string[] => s.match(PLACEHOLDER) ?? [];
+
+/**
+ * Gemini kennt Geheimnisse nur geschwärzt und zitiert in SEARCH deshalb den Platzhalter. Die Stelle wird im genauso
+ * geschwärzten Dateitext gesucht und auf den echten Text zurückgerechnet. Ein Platzhalter passt nur auf ein erkanntes Geheimnis.
+ */
+function locateRedacted(text: string, search: string): { count: number; start: number; end: number; secrets: string[] } {
+  const marks: Array<{ from: number; to: number; start: number; end: number }> = [];
+  let red = "";
+  let pos = 0;
+  for (const f of scanSecrets(text)) {
+    if (f.start < pos) continue;
+    red += text.slice(pos, f.start);
+    const from = red.length;
+    red += redactSecrets(text.slice(f.start, f.end), [{ ...f, start: 0, end: f.end - f.start }]);
+    marks.push({ from, to: red.length, start: f.start, end: f.end });
+    pos = f.end;
+  }
+  red += text.slice(pos);
+  const a = red.indexOf(search);
+  const b = a + search.length;
+  const count = occurrences(red, search);
+  // Der Treffer darf keinen Platzhalter zerschneiden
+  const cut = marks.some((m) => (a > m.from && a < m.to) || (b > m.from && b < m.to));
+  if (count !== 1 || cut) return { count: cut ? 0 : count, start: 0, end: 0, secrets: [] };
+  const back = (i: number) => { const m = marks.filter((x) => x.to <= i).at(-1); return m ? m.end + (i - m.to) : i; };
+  return { count, start: back(a), end: back(b), secrets: marks.filter((m) => m.from >= a && m.to <= b).map((m) => text.slice(m.start, m.end)) };
+}
+
 /**
  * Änderungen je Datei planen (Reihenfolge wie in der Antwort). read liefert den aktuellen Inhalt –
  * auch ungespeicherte Änderungen im Editor – oder undefined, wenn die Datei nicht existiert.
@@ -109,19 +139,36 @@ export function planEdits(edits: ParsedEdit[], read: (rel: string) => string | u
       plans.set(pc.rel, plan);
     }
     const search = e.search.replace(/\r\n/g, "\n");
-    const replace = e.replace.replace(/\r\n/g, "\n");
+    let replace = e.replace.replace(/\r\n/g, "\n");
+    let kept = placeholders(replace);
+    const wouldWrite = "it would write a [REDACTED] placeholder into the file";
     if (!search) {
       if (plan.before !== null || plan.lf !== null) { plan.rejected.push({ index, reason: "empty SEARCH only creates new files, but this file already exists" }); return; }
+      if (kept.length) { plan.rejected.push({ index, reason: wouldWrite }); return; }
       plan.lf = replace.endsWith("\n") || !replace ? replace : `${replace}\n`;
       plan.applied++;
       return;
     }
     if (plan.lf === null) { plan.rejected.push({ index, reason: "the file does not exist" }); return; }
-    const n = occurrences(plan.lf, search);
+    let n = occurrences(plan.lf, search);
+    let start = plan.lf.indexOf(search);
+    let end = start + search.length;
+    const quoted = placeholders(search);
+    if (n > 0) kept = kept.filter((p) => !quoted.includes(p)); // steht wörtlich so in der Datei
+    else if (quoted.length) {
+      const hit = locateRedacted(plan.lf, search);
+      ({ count: n, start, end } = hit);
+      // Unverändert übernommene Platzhalter werden hier, nur lokal, wieder zum echten Text
+      if (n === 1 && kept.length && kept.join("\n") === quoted.join("\n")) {
+        let k = 0;
+        replace = replace.replace(PLACEHOLDER, () => hit.secrets[k++]);
+        kept = [];
+      }
+    }
     if (n === 0) { plan.rejected.push({ index, reason: "SEARCH text not found in the file" }); return; }
     if (n > 1) { plan.rejected.push({ index, reason: `SEARCH text found ${n} times – it must be unique` }); return; }
-    const i = plan.lf.indexOf(search);
-    plan.lf = plan.lf.slice(0, i) + replace + plan.lf.slice(i + search.length);
+    if (kept.length) { plan.rejected.push({ index, reason: wouldWrite }); return; }
+    plan.lf = plan.lf.slice(0, start) + replace + plan.lf.slice(end);
     plan.applied++;
   });
   const out: FilePlan[] = [];

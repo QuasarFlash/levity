@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { AgentNode } from "../src/shared/protocol";
-import { analyzeAgentMap, filterAgentIds } from "../src/shared/agentTimeline";
+import { agentTurnStart, analyzeAgentMap, filterAgentIds } from "../src/shared/agentTimeline";
 
 function mkNode(overrides: Partial<AgentNode> & { id: string }): AgentNode {
   return {
@@ -52,7 +52,7 @@ test("analyzeAgentMap keeps tree as default view even when a parent has > 5 dire
   assert.equal(s.waves.length, 6);
 });
 
-test("filterAgentIds supports active, latest, expensive, all, and search query", () => {
+test("filterAgentIds supports active, turn, expensive, all, and search query", () => {
   const root = mkNode({ id: "root", parentId: null, role: "Main" });
   const a1 = mkNode({ id: "a1", role: "Code Reviewer", state: "done", startedAt: "2026-12-17T10:00:00Z", lastActivityAt: "2026-12-17T10:01:00Z", tokens: { input: 50_000, output: 5_000, cache: 0 } });
   const a2 = mkNode({ id: "a2", role: "Test Runner", state: "running", startedAt: "2026-12-17T10:05:00Z", lastActivityAt: "2026-12-17T10:06:00Z", tokens: { input: 1_000, output: 100, cache: 0 }, model: "gemini-3-flash" });
@@ -62,7 +62,16 @@ test("filterAgentIds supports active, latest, expensive, all, and search query",
   const s = analyzeAgentMap(nodes, Date.parse("2026-12-17T10:06:00Z"));
 
   assert.deepEqual([...filterAgentIds(nodes, s, "active", "")], ["a2"]);
-  assert.deepEqual([...filterAgentIds(nodes, s, "latest", "")].sort(), ["a2", "a3"]);
+  assert.deepEqual([...filterAgentIds(nodes, s, "turn", "")].sort(), ["a2", "a3"], "unknown turn: last wave");
+  // Two turns: the later one without subagents does not hide the agents of the earlier one
+  const turns = ["2026-12-17T09:59:00Z", "2026-12-17T10:05:01Z", "2026-12-17T10:09:00Z"];
+  root.turnAt = agentTurnStart(turns, [a1, a2, a3]);
+  assert.equal(root.turnAt, turns[1]);
+  assert.deepEqual([...filterAgentIds(nodes, s, "turn", "")].sort(), ["a2", "a3"], "a2 started earlier but is still running");
+  a2.state = "done";
+  assert.deepEqual([...filterAgentIds(nodes, s, "turn", "")], ["a3"]);
+  a2.state = "running";
+  assert.equal(agentTurnStart(turns, []), undefined);
   assert.deepEqual([...filterAgentIds(nodes, s, "expensive", "", 1)], ["a1"]);
   assert.deepEqual([...filterAgentIds(nodes, s, "all", "flash")], ["a2"]);
   assert.deepEqual([...filterAgentIds(nodes, s, "all", "reviewer")], ["a1"]);

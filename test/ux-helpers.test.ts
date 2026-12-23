@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildPrSummaryFromChat, buildPrSummaryFromReplay, extractChatWorkflowDraft, extractStepFileTarget } from "../src/shared/prSummary";
 import { buildSlashItems, filterSlash, slashAt } from "../webview/chat/slash";
+import { CLAUDE_EXTRA_COMMANDS, collapseClaudeCommand, expandClaudeCommand } from "../src/shared/claudeCommands";
 import { initialState, reducer } from "../webview/chat/state";
 import type { AgentNode, ReplayData } from "../src/shared/protocol";
 import { initialSidebarUi, SIDEBAR_UI_VERSION } from "../src/shared/sidebarUi";
@@ -176,4 +177,31 @@ test("chat reducer & slash: tracks budgetHit.autoStopped, dailyGuard state, and 
   const usageIdx = slashItems.findIndex((i) => i.group === "levity" && i.name === "usage");
   assert.ok(usageIdx >= 0 && analyticsIdx === usageIdx + 1);
   assert.equal(filterSlash(slashItems, "analyt")[0]?.name, "analytics");
+});
+
+test("Claude chats: own commands first, agy-only and Relay entries hidden, native commands win", () => {
+  const native = [{ name: "usage", description: "native" }, { name: "pdf", description: "skill" }, { name: "code-review", description: "", input: { hint: "[low|high]" } }, { name: "mcp", description: "" }];
+  const items = buildSlashItems(native, [], "claude");
+  const names = items.map((i) => i.name);
+  assert.ok(!names.some((n) => /^(relay|mirror|plugins)/.test(n)));
+  assert.equal(names.filter((n) => n === "usage").length, 1, "no duplicates");
+  assert.equal(filterSlash(items, "")[0].name, "plan");
+  assert.equal(items.find((i) => i.name === "pdf")?.group, "skill");
+  assert.equal(items.find((i) => i.name === "code-review")?.needsArg, false, "optional arguments run at once");
+  assert.equal(buildSlashItems([{ name: "plan", description: "mine" }], [], "claude").find((i) => i.name === "plan")?.description, "mine");
+  assert.ok(buildSlashItems([], []).some((i) => i.name === "relay"), "agy keeps Relay");
+});
+
+test("Claude commands are expanded for Claude and shown as typed after reloading", () => {
+  const none = new Set<string>();
+  for (const c of CLAUDE_EXTRA_COMMANDS) {
+    for (const typed of [`/${c.name}`, `/${c.name} build a\nlogin`]) {
+      const sent = expandClaudeCommand(typed, none)!;
+      assert.ok(!sent.text.startsWith("/") && sent.text.includes(c.instructions));
+      assert.equal(collapseClaudeCommand(sent.text), typed);
+    }
+  }
+  assert.equal(expandClaudeCommand("/plan x", new Set(["plan"])), undefined, "a native command wins");
+  assert.equal(expandClaudeCommand("/compact", none), undefined);
+  assert.equal(collapseClaudeCommand("plain"), "plain");
 });

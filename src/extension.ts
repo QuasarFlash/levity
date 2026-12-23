@@ -35,6 +35,9 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand("levity.openSettings", () => vscode.commands.executeCommand("workbench.action.openSettings", "levity")),
     vscode.commands.registerCommand("levity.openAnalytics", () => manager.openAnalytics()),
     createStatusBar(manager),
+    vscode.window.registerWebviewPanelSerializer("levity.chat", {
+      deserializeWebviewPanel: async (tab, saved) => { void manager.restoreChat(tab, saved); },
+    }),
     vscode.window.registerWebviewViewProvider("levity.sidebar", sidebar, { webviewOptions: { retainContextWhenHidden: true } }),
     vscode.workspace.registerTextDocumentContentProvider(DIFF_SCHEME, manager.diff),
     vscode.workspace.registerTextDocumentContentProvider(PROPOSED_SCHEME, manager.diff),
@@ -79,7 +82,8 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand("levity.manageMcp", () => manager.mcpPick()),
     vscode.commands.registerCommand("levity.openCatalog", () => manager.openCatalog()),
     vscode.commands.registerCommand("levity.sendToGemini", async () => {
-      const panel = manager.focusedPanel() ?? await manager.activePanel();
+      const focused = manager.focusedPanel();
+      const panel = focused?.provider === "agy" ? focused : await manager.newSession("agy"); // Levity Relay gibt es nur in Antigravity-Chats
       panel.requestHandoff();
     }),
     vscode.commands.registerCommand("levity.exportNotebookPack", () => exportNotebookPackCommand(true)),

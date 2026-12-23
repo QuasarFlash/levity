@@ -1,0 +1,39 @@
+/* Logo-Animation: Startbild der Seitenleiste und Ladebildschirm im Chat.
+   Der Host setzt diese Datei beim Laden eines Chats direkt in die Seite (webviewHtml.ts), bevor base.css da ist:
+   Darum nur VS-Code-Variablen verwenden, keine --lv-*. */
+.sp-stage { position: relative; width: 128px; height: 128px; display: grid; place-items: center; animation: sp-pop .9s cubic-bezier(.2, .9, .25, 1.2) both; }
+.sp-logo { position: relative; width: 92px; height: 92px; border-radius: 24px; box-shadow: 0 14px 40px rgba(60, 40, 160, .45); z-index: 2; }
+.sp-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  z-index: 1;
+  background: conic-gradient(from 0deg, #00d4ff, #2f6bff, #8b5cf6, #ff5f45, #ffa000, #00d4ff);
+  -webkit-mask: radial-gradient(circle, transparent 58px, #000 59px, #000 63px, transparent 64px);
+  mask: radial-gradient(circle, transparent 58px, #000 59px, #000 63px, transparent 64px);
+  animation: sp-spin 2.4s linear infinite, sp-fade-in .6s .15s ease both;
+}
+.sp-glow {
+  position: absolute;
+  inset: -18px;
+  border-radius: 50%;
+  z-index: 0;
+  filter: blur(26px);
+  opacity: .55;
+  background: conic-gradient(from 90deg, #00d4ff, #8b5cf6, #ff5f45, #ffa000, #00d4ff);
+  animation: sp-spin 4s linear infinite reverse, sp-fade-in .8s ease both;
+}
+@keyframes sp-pop { from { opacity: 0; transform: scale(.55) rotate(-8deg); filter: blur(8px); } to { opacity: 1; transform: none; filter: none; } }
+@keyframes sp-spin { to { transform: rotate(360deg); } }
+@keyframes sp-fade-in { from { opacity: 0; } }
+.lv-loader {
+  position: fixed; inset: 0; z-index: 60;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px;
+  padding-bottom: 8vh;
+  background: radial-gradient(90% 60% at 50% 42%, color-mix(in srgb, #8b5cf6 9%, var(--vscode-editor-background)), var(--vscode-editor-background) 70%);
+  transition: opacity .28s ease;
+}
+.lv-loader .sp-stage { animation-duration: .45s; }
+.lv-loader.leave { opacity: 0; pointer-events: none; }
+.lv-loader-text { color: var(--vscode-descriptionForeground); font: 13px var(--vscode-font-family, sans-serif); animation: sp-fade-in .3s .1s ease both; }
+@media (prefers-reduced-motion: reduce) { .lv-loader * { animation-duration: .01s !important; animation-iteration-count: 1 !important; } }

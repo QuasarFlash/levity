@@ -60,7 +60,7 @@ export class ToolsCatalogService {
 
   private async toolCommand(label: string, args: string[], quiet = false): Promise<{ ok: boolean; message: string }> {
     const agy = await this.deps.resolveAgy();
-    if (!agy) return { ok: false, message: tr("agy was not found.") };
+    if (!agy) return { ok: false, message: tr("Antigravity CLI was not found.") };
     this.state = { ...(this.state ?? { mcp: [], plugins: [], schedules: [] }), busy: label };
     this.deps.onChange();
     let res: { ok: boolean; message: string };
@@ -69,7 +69,7 @@ export class ToolsCatalogService {
       this.deps.output.info(`agy ${redactCliArgs(args).join(" ")}: ${out.trim()}`);
       res = { ok: true, message: out.trim() };
     } catch (e) {
-      const msg = tr("agy {0} failed: {1}", args.slice(0, 2).join(" "), errorText(e));
+      const msg = tr("Antigravity CLI {0} failed: {1}", args.slice(0, 2).join(" "), errorText(e));
       if (!quiet) void vscode.window.showErrorMessage(msg);
       res = { ok: false, message: msg };
     }

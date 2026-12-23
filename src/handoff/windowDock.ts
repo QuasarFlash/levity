@@ -30,8 +30,11 @@ export function computeDrawerRect(workArea: DockRect): DockRect | undefined {
 export function buildWindowsDrawerScript(opts: {
   focusOnly: boolean;
   waitMs?: number;
+  /** Ein neues Fenster wurde gerade gestartet: nicht ein älteres Gemini-Fenster andocken. */
+  newWindow?: boolean;
 }): string {
   const focusOnly = opts.focusOnly ? "$true" : "$false";
+  const newWindow = opts.newWindow ? "$true" : "$false";
   const waitMs = Math.max(0, Math.min(8000, Math.round(opts.waitMs ?? (opts.focusOnly ? 0 : 4500))));
   return `
 $ErrorActionPreference = 'Stop'
@@ -98,11 +101,13 @@ public static class LevityWin {
 $browsers = @('chrome','msedge','brave','chromium','vivaldi')
 $editors = @('Code','Code - Insiders','Cursor','VSCodium','Windsurf')
 $focusOnly = ${focusOnly}
+$newWindow = ${newWindow}
 $deadline = [DateTime]::UtcNow.AddMilliseconds(${waitMs})
 $gem = [IntPtr]::Zero
 do {
   $gem = [LevityWin]::FindWindowBy($browsers, 'Gemini', $false)
-  if ($gem -ne [IntPtr]::Zero) { break }
+  # Das neue Fenster liegt ganz vorne; am Ende der Wartezeit gilt das oberste Gemini-Fenster
+  if ($gem -ne [IntPtr]::Zero -and (-not $newWindow -or $gem -eq [LevityWin]::GetForegroundWindow())) { break }
   if ($focusOnly -or [DateTime]::UtcNow -ge $deadline) { break }
   Start-Sleep -Milliseconds 200
 } while ($true)

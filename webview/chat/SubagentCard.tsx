@@ -78,7 +78,7 @@ function AgentCard({ node, agents, live, depth, onOpenAgentMap }: {
                 <Icon name={typeIcon(node.typeName)} size={14} />
                 <span className="sub-role">{node.role}</span>
                 {team
-                  ? <span className="lv-pill sub-type team" title={t("agy's teamwork: a lead agent plans the work and hands it to team members")}><Icon name="agents" size={10} /> {t("Team")} · {t("experimental")}</span>
+                  ? <span className="lv-pill sub-type team" title={t("Antigravity's teamwork: a lead agent plans the work and hands it to team members")}><Icon name="agents" size={10} /> {t("Team")} · {t("experimental")}</span>
                   : <span className="lv-pill sub-type">{node.typeName}</span>}
               </HoverInfo>
               <button type="button" className="sub-meta-btn" aria-expanded={open} onClick={toggle}>

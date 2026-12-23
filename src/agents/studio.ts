@@ -236,7 +236,7 @@ export function listStudioAgents(workspace: string | undefined, home = os.homedi
 
 export function validateAgent(a: StudioAgent): string | undefined {
   if (!AGENT_NAME_RE.test(a.name)) return "Use letters, digits, - and _ for the name (no spaces).";
-  if (!a.description.trim()) return "The description is required – agy uses it to decide when to delegate.";
+  if (!a.description.trim()) return "The description is required – Antigravity uses it to decide when to delegate.";
   if (!a.body.trim()) return "Write instructions for the agent.";
   return undefined;
 }

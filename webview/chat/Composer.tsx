@@ -1,8 +1,9 @@
 // Eingabefeld unten: mehrzeilig, Slash-Befehle, @-Dateien, Modell/Modus/Denkstufe, Senden/Stopp, Einreihen,
 // Kontext-Leiste (aktive Datei, Auswahl, Probleme), Bilder per Einfügen/Ziehen, Verzweigen.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { AvailableCommand, ChatToHost, ConfigOption, EditorContext, HostToChat, ImageAttachment, Mention, PromptExtras, ProviderId, SavedPrompt } from "../../src/shared/protocol";
-import { CACHE_COLD_COMPACT_TOKENS, cacheWarmth, type CacheWarmth, DEFAULT_COMPACT_HINT_TOKENS, shouldSuggestCompact } from "../../src/shared/cacheHealth";
+import type { AvailableCommand, ChatToHost, ConfigOption, EditorContext, HostToChat, ImageAttachment, Mention, PromptExtras, ProviderId, SavedPrompt, HandoffMode } from "../../src/shared/protocol";
+import { relayModes } from "./HandoffCards";
+import { AGY_AUTO_COMPACT_TOKENS, cacheWarmth, type CacheWarmth, CLAUDE_PLAN_CACHE_TTL_MS, compactHint, type CompactHint } from "../../src/shared/cacheHealth";
 import { lookupDefaultConfig, matchConfigOptionValue } from "../../src/shared/defaultConfig";
 import { argChoices, buildSlashItems, filterSlash, parseSlash, slashAt, type SlashGroup, type SlashItem } from "./slash";
 import { formatTokens } from "./exportMarkdown";
@@ -23,13 +24,15 @@ interface Props {
   lastTurnCacheHitRate?: number;
   compacted?: boolean;
   compactCount?: number;
-  ecoSettings?: { compactHintTokens: number; ecoContext: boolean };
+  ecoSettings?: { compactHintTokens: number; claudeCacheTtlMs: number; ecoContext: boolean };
   defaultConfigs?: Record<string, string>;
   queued: number;
   insert: { text: string; mentions?: Mention[]; extras?: PromptExtras; n: number; replace?: boolean } | null;
   onSend: (prompt: QueuedPrompt) => void;
   /** Gemini (Web) handoff: pass text and selected context to preview (or quick copy on Shift+Click). */
-  onHandoff: (prompt: { text: string; mentions: Mention[]; extras: PromptExtras; quickCopy?: boolean }) => void;
+  onHandoff: (prompt: { text: string; mentions: Mention[]; extras: PromptExtras; quickCopy?: boolean; mode?: HandoffMode }) => void;
+  /** Der Agent hat etwas geändert, das Gemini (Web) prüfen kann. */
+  canSecondOpinion: boolean;
   editorContext: EditorContext | null;
   onFork: () => void;
   onStop: () => void;
@@ -43,7 +46,7 @@ interface Props {
   openPrompts: number; // Zähler: Prompt-Bibliothek von außen öffnen (/prompts)
 }
 
-const GROUP_LABEL: Record<SlashGroup, string> = { levity: "Levity", agy: "agy", prompt: "Saved prompts" };
+const GROUP_LABEL: Record<SlashGroup, string> = { claude: "Claude", levity: "Levity", agy: "Antigravity", skill: "Skills and plugins", prompt: "Saved prompts" };
 
 /** Sucht ein "@wort" direkt vor dem Cursor. */
 function mentionAt(text: string, caret: number): { start: number; query: string } | null {
@@ -58,7 +61,7 @@ const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 interface PendingImage extends ImageAttachment { id: number; url: string }
 let imageSeq = 0;
 
-function warmthTooltip(w: CacheWarmth): string {
+function warmthTooltip(w: CacheWarmth, claudeTtlMs?: number): string {
   const mins = Math.floor(w.elapsedMs / 60_000);
   const idleText = mins < 1 ? t("< 1 min idle") : t("~{0} min idle", mins);
   const lines: string[] = [];
@@ -74,7 +77,13 @@ function warmthTooltip(w: CacheWarmth): string {
   if (w.lastHitRate !== undefined) {
     lines.push(t("Last turn measured cache hit: {0}%.", Math.round(w.lastHitRate * 100)));
   }
-  lines.push(t("Implicit prompt caching has no fixed TTL; switching model or thinking resets it. Consider /compact before long pauses on large chats."));
+  if (claudeTtlMs !== undefined) {
+    lines.push(claudeTtlMs >= CLAUDE_PLAN_CACHE_TTL_MS
+      ? t("Claude keeps the cache for one hour after the last message, or 5 minutes once your plan limit is used up. Switching the model resets it.")
+      : t("With your own API key, Claude keeps the cache for 5 minutes after the last message. Switching the model resets it."));
+    return lines.join("\n");
+  }
+  lines.push(t("There is no guaranteed cache lifetime in Antigravity; after an hour it is usually gone. Switching the model or thinking level resets it."));
   return lines.join("\n");
 }
 
@@ -101,7 +110,7 @@ export function Composer(p: Props) {
   const [ctxOn, setCtxOn] = useState({ file: true, selection: true, problems: false });
   const [fileOverride, setFileOverride] = useState<{ key: string; on: boolean } | null>(null);
   const sentFilesRef = useRef(new Map<string, number>());
-  const [compactDismissedAt, setCompactDismissedAt] = useState<number | null>(null);
+  const [compactDismissedAt, setCompactDismissedAt] = useState<{ used: number; hint: CompactHint } | null>(null);
   const [nowTick, setNowTick] = useState(() => Date.now());
   const [images, setImages] = useState<PendingImage[]>([]);
   const [imageError, setImageError] = useState<string | null>(null);
@@ -169,24 +178,25 @@ export function Composer(p: Props) {
     setCompactDismissedAt(null);
   }, [p.sessionId, p.compactCount]);
 
-  const warmth = cacheWarmth(p.lastTurnEndAt, p.context?.used, nowTick, p.lastTurnCacheHitRate);
+  const claudeTtlMs = p.provider === "claude" ? p.ecoSettings?.claudeCacheTtlMs ?? CLAUDE_PLAN_CACHE_TTL_MS : undefined;
+  const warmth = cacheWarmth(p.lastTurnEndAt, p.context?.used, nowTick, p.lastTurnCacheHitRate, claudeTtlMs);
   useEffect(() => {
     const now0 = Date.now();
     setNowTick(now0);
     if (!p.lastTurnEndAt || p.busy) return;
-    const initial = cacheWarmth(p.lastTurnEndAt, p.context?.used, now0, p.lastTurnCacheHitRate);
+    const initial = cacheWarmth(p.lastTurnEndAt, p.context?.used, now0, p.lastTurnCacheHitRate, claudeTtlMs);
     if (!initial || initial.state === "cold") return;
     const h = setInterval(() => {
       const now = Date.now();
       setNowTick(now);
-      const next = cacheWarmth(p.lastTurnEndAt, p.context?.used, now, p.lastTurnCacheHitRate);
+      const next = cacheWarmth(p.lastTurnEndAt, p.context?.used, now, p.lastTurnCacheHitRate, claudeTtlMs);
       if (!next || next.state === "cold") clearInterval(h);
     }, 15_000);
     return () => clearInterval(h);
-  }, [p.lastTurnEndAt, p.context?.used, p.lastTurnCacheHitRate, p.busy]);
+  }, [p.lastTurnEndAt, p.context?.used, p.lastTurnCacheHitRate, p.busy, claudeTtlMs]);
 
   // ---- Slash-Menü (am Anfang ODER mitten im Text nach Leerzeichen): Befehle, am Anfang auch Argumente ----
-  const allSlash = useMemo(() => buildSlashItems(p.commands, p.prompts), [p.commands, p.prompts]);
+  const allSlash = useMemo(() => buildSlashItems(p.commands, p.prompts, p.provider), [p.commands, p.prompts, p.provider]);
   const parsed = parseSlash(text);
   const activeSlash = slashAt(text, caret);
   const slashKey = activeSlash ? `${activeSlash.start}:${activeSlash.query}` : parsed ? `arg:${text}` : null;
@@ -344,18 +354,23 @@ export function Composer(p: Props) {
   }
 
   /** "Gemini (Web)": Frage + Kontext-Auswahl an die Übergabe-Vorschau geben (Shift+Klick = Schnellkopie bei 0 Secrets). */
-  function handoff(quickCopy = false) {
-    const v = text.trim();
+  function handoff(quickCopy = false, picked?: HandoffMode) {
+    // "/plan …" oder "/grill-me …" getippt und dann Relay geklickt: dasselbe in Gemini (Web)
+    const slashMode = /^\/(plan|grill-me)(?=\s|$)\s*/.exec(text.trim());
+    const mode = picked ?? (slashMode ? (slashMode[1] === "plan" ? "plan" : "grill") : "chat");
+    const v = text.trim().slice(slashMode?.[0].length ?? 0);
     const extras: PromptExtras = {};
     if (ctx && fileAttached) extras.file = true;
     if (ctx?.selection && ctxOn.selection) extras.selection = true;
     if (ctx?.problems.length && ctxOn.problems) extras.problems = true;
-    p.onHandoff({ text: v, mentions: mentions.filter((m) => v.includes(`@${m.rel}`)), extras, quickCopy });
+    p.onHandoff({ text: v, mentions: mentions.filter((m) => v.includes(`@${m.rel}`)), extras, quickCopy, mode });
+    setMenu(null);
     if (images.length) setImageError(t("Images are not copied to Gemini (Web) – add them there yourself."));
     setText("");
     setMentions([]);
   }
-  handoffRef.current = () => handoff(false);
+  const relay = p.provider !== "claude"; // Levity Relay spart agy-Kontingent und gehört nur in Antigravity-Chats
+  handoffRef.current = () => { if (relay) handoff(false); };
 
   function onKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
     if (e.nativeEvent.isComposing) return; // Eingabemethode (z. B. Chinesisch) nutzt Enter und Esc selbst
@@ -400,12 +415,30 @@ export function Composer(p: Props) {
   const extraOptions = p.configOptions.filter((o) => !knownIds.has(o.id) && o.options.length > 0);
   const defaultFor = (o: ConfigOption) => matchConfigOptionValue(o, lookupDefaultConfig(o, p.defaultConfigs));
   const ctxPct = p.context && p.context.size ? Math.round((p.context.used / p.context.size) * 100) : undefined;
-  const compactHintTokens = p.ecoSettings?.compactHintTokens ?? DEFAULT_COMPACT_HINT_TOKENS;
-  const compactCheck = shouldSuggestCompact(p.context, compactHintTokens);
-  const compactSuggested = compactCheck.suggest;
-  const coldLarge = warmth?.state === "cold" && (p.context?.used ?? 0) >= CACHE_COLD_COMPACT_TOKENS;
-  const warnDismissed = compactDismissedAt !== null && (p.context?.used ?? 0) < compactDismissedAt + 30_000;
-  const showCompactWarn = !p.busy && !warnDismissed && (compactSuggested || coldLarge);
+  const usedTokens = p.context?.used ?? 0;
+  const hint = compactHint(p.context, warmth, {
+    hintTokens: p.ecoSettings?.compactHintTokens,
+    fixedTtlMs: claudeTtlMs,
+    // Claude models in Antigravity have a much higher limit
+    autoCompactAt: claudeTtlMs !== undefined || /claude/i.test(model?.currentValue ?? "") ? undefined : AGY_AUTO_COMPACT_TOKENS,
+  });
+  const calmHint = hint !== "full" && hint !== "auto";
+  const newFirst = hint === "cold";
+  const hintDismissed = compactDismissedAt !== null && compactDismissedAt.hint === hint
+    && usedTokens < compactDismissedAt.used + (calmHint ? 100_000 : 30_000);
+  const compactText = (h: CompactHint): string => {
+    const size = formatTokens(usedTokens);
+    if (h === "full") return t("Context is {0}% full", ctxPct ?? 0);
+    if (h === "auto") return t("Antigravity compacts by itself at about {0} tokens (now {1}). Better do it at a good stopping point.", formatTokens(AGY_AUTO_COMPACT_TOKENS), size);
+    if (h === "expiring") return t("The cache expires in about {0} min. Compact now if you plan a longer break.", Math.max(1, Math.ceil((warmth?.remainingMs ?? 0) / 60_000)));
+    if (h === "cold") return t("The cache has probably expired ({0} tokens). For a new topic, a new session is cheapest.", size);
+    return t("Long chat ({0} tokens). Compacting pays off if you keep working here for a while.", size);
+  };
+  const newSessionButton = (
+    <button type="button" className={`lv-btn ${newFirst ? "secondary" : ""}`} onClick={() => post<ChatToHost>({ type: "runCommand", command: p.provider === "claude" ? "levity.newClaudeSession" : "levity.newSession" })}>
+      {t("New session")}
+    </button>
+  );
   const modeClass = mode ? `mode-${mode.currentValue.replace(/[^\w-]/g, "")}` : "";
   const libList = p.prompts.filter((x) => !libQuery || `${x.name} ${x.text}`.toLowerCase().includes(libQuery.toLowerCase()));
 
@@ -414,29 +447,23 @@ export function Composer(p: Props) {
       onDragOver={(e) => { if ([...e.dataTransfer.items].some((i) => i.type.startsWith("image/"))) { e.preventDefault(); setDragging(true); } }}
       onDragLeave={() => setDragging(false)}
       onDrop={onDrop}>
-      {showCompactWarn && p.context && (
-        <div className="ctx-meter-warn" role="status">
-          <Icon name="warn" size={12} />
-          <span>
-            {ctxPct !== undefined && ctxPct >= 75
-              ? t("Context is {0}% full", ctxPct)
-              : coldLarge && !compactSuggested
-                ? t("Cache expired at {0} tokens – compacting saves quota", formatTokens(p.context.used))
-                : t("Context is at {0} tokens – compacting saves quota", formatTokens(p.context.used))}
-          </span>
-          <span className="cb-spacer" />
-          <button type="button" className="lv-btn secondary" disabled={p.disabled} onClick={() => p.onSend({ text: "/compact", attachments: [] })}>
+      {!p.busy && !hintDismissed && hint && (
+        <div className={`ctx-meter-warn ${calmHint ? "calm" : ""}`} role="status">
+          <Icon name={!calmHint ? "warn" : hint === "expiring" ? "clock" : "info"} size={12} />
+          <span className="ctx-meter-text">{compactText(hint)}</span>
+          <span className="ctx-meter-actions">
+          {newFirst && newSessionButton}
+          <button type="button" className={`lv-btn ${newFirst ? "" : "secondary"}`} disabled={p.disabled} onClick={() => p.onSend({ text: "/compact", attachments: [] })}>
             {t("Compact (/compact)")}
           </button>
-          <button type="button" className="lv-btn" title={t("Offload a question or planning round to Gemini (Web) with 0 agy quota")} onClick={() => handoff(false)}>
+          {relay && <button type="button" className="lv-btn" title={t("Offload a question or planning round to Gemini (Web) without Antigravity quota")} onClick={() => handoff(false)}>
             <Icon name="sparkles" size={11} /> {t("Gemini (Web)")}
-          </button>
-          <button type="button" className="lv-btn" onClick={() => post<ChatToHost>({ type: "runCommand", command: p.provider === "claude" ? "levity.newClaudeSession" : "levity.newSession" })}>
-            {t("New session")}
-          </button>
-          <button type="button" className="lv-btn cb-icon" title={t("Close")} aria-label={t("Close")} onClick={() => setCompactDismissedAt(p.context!.used)}>
+          </button>}
+          {!newFirst && newSessionButton}
+          <button type="button" className="lv-btn cb-icon" title={t("Close")} aria-label={t("Close")} onClick={() => setCompactDismissedAt({ used: usedTokens, hint })}>
             <Icon name="x" size={11} />
           </button>
+          </span>
         </div>
       )}
       {(ctx || images.length > 0) && (
@@ -536,14 +563,14 @@ export function Composer(p: Props) {
         ref={ta}
         rows={1}
         value={text}
-        placeholder={p.busy ? t("Queue another message…") : p.provider === "claude" ? t("Ask Claude anything…") : t("Ask agy anything…")}
+        placeholder={p.busy ? t("Queue another message…") : p.provider === "claude" ? t("Ask Claude anything…") : t("Ask Antigravity anything…")}
         onChange={(e) => { setText(e.target.value); setCaret(e.target.selectionStart); setIdx(0); setDismissed(null); }}
         onSelect={(e) => setCaret((e.target as HTMLTextAreaElement).selectionStart)}
         onKeyDown={onKeyDown}
         onPaste={onPaste}
         onBlur={() => { setDismissed(mentionKey); setSlashDismissed(slashKey); }}
         disabled={p.disabled}
-        aria-label={p.provider === "claude" ? t("Ask Claude anything…") : t("Ask agy anything…")}
+        aria-label={p.provider === "claude" ? t("Ask Claude anything…") : t("Ask Antigravity anything…")}
         aria-autocomplete="list" aria-controls={listLen ? "lv-ac" : undefined} aria-activedescendant={listLen ? `lv-ac-${activeIdx}` : undefined}
       />
       {mentions.some((m) => text.includes(`@${m.rel}`)) && (
@@ -579,7 +606,7 @@ export function Composer(p: Props) {
         {warmth && !p.busy && (
           <span
             className={`cb-cache ${warmth.state}`}
-            title={warmthTooltip(warmth)}>
+            title={warmthTooltip(warmth, claudeTtlMs)}>
             {warmth.state === "warm"
               ? `⚡ ${t("Cache ~warm")}`
               : warmth.state === "uncertain"
@@ -593,17 +620,14 @@ export function Composer(p: Props) {
           </span>
         )}
         {ctxPct !== undefined && (
-          <button type="button" className={`cb-ctx ${compactSuggested || ctxPct >= 80 ? "warn" : ""}`} disabled={p.busy || p.disabled}
+          <button type="button" className={`cb-ctx ${hint === "full" || hint === "auto" || ctxPct >= 80 ? "warn" : ""}`} disabled={p.busy || p.disabled}
             title={`${t("Context")}: ${p.context!.used.toLocaleString(getLocale())} / ${p.context!.size.toLocaleString(getLocale())}\n${t("Click to compact the conversation (/compact)")}`}
             onClick={() => p.onSend({ text: "/compact", attachments: [] })}>
             <span className="cb-ctx-ring" style={{ ["--p" as string]: `${Math.min(100, ctxPct)}` }} />{ctxPct}%
           </button>
         )}
         <span className="cb-end">
-        <button type="button" className="lv-btn cb-gemini" title={!text.trim() && !ctx?.selection ? t("Type a question or select code first – then ask Gemini (Web) with 0 agy quota.") : t("Ask Gemini (Web) via the clipboard – 0 agy quota. Nothing is sent to agy. Shift+Click skips preview if 0 secrets.")}
-          onClick={(e) => handoff(e.shiftKey)} disabled={!text.trim() && !ctx?.selection}>
-          <Icon name="sparkles" size={12} /> {t("Gemini (Web)")}
-        </button>
+        {relay && <RelayButton open={menu === "relay"} setOpen={(o) => setMenu(o ? "relay" : null)} onRun={handoff} canSecondOpinion={p.canSecondOpinion} />}
         {p.busy ? (
           <button className="send stop" title={`${t("Stop")} (Esc)`} onClick={p.onStop}><Icon name="stop" /></button>
         ) : (
@@ -615,6 +639,47 @@ export function Composer(p: Props) {
   );
 }
 
+/** Levity Relay: Klick = fragen, Pfeil = Arbeitsweise wählen (Fragen, Plan, Grill me, Review). */
+function RelayButton({ open, setOpen, onRun, canSecondOpinion }: { canSecondOpinion: boolean; open: boolean; setOpen: (o: boolean) => void; onRun: (quickCopy?: boolean, mode?: HandoffMode) => void }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    ref.current?.querySelector<HTMLElement>("[role=menuitem]")?.focus();
+    const close = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
+    window.addEventListener("mousedown", close);
+    return () => window.removeEventListener("mousedown", close);
+  }, [open]);
+  const onKey = (e: React.KeyboardEvent) => {
+    if (!open) return;
+    const items = [...(ref.current?.querySelectorAll<HTMLElement>("[role=menuitem]") ?? [])];
+    const at = items.indexOf(document.activeElement as HTMLElement);
+    if (e.key === "ArrowDown") { e.preventDefault(); items[(at + 1) % items.length]?.focus(); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); items[(at - 1 + items.length) % items.length]?.focus(); }
+    else if (e.key === "Escape") { e.stopPropagation(); setOpen(false); ref.current?.querySelector<HTMLElement>(".cb-relay-more")?.focus(); }
+  };
+  return (
+    <span className="picker cb-relay" ref={ref} onKeyDown={onKey}>
+      <button type="button" className="lv-btn cb-gemini" onClick={(e) => onRun(e.shiftKey)}
+        title={t("Levity Relay: hands your question to Gemini (Web) instead of Antigravity and uses no Antigravity quota.\nLevity packs the right files, you paste the package into Gemini and bring the answer back with one click.\nShift+Click: copy right away, without the overview.")}>
+        <Icon name="sparkles" size={13} /> Levity Relay
+      </button>
+      <button type="button" className="lv-btn cb-gemini cb-relay-more" aria-haspopup="menu" aria-expanded={open}
+        title={t("Choose how Gemini (Web) should help: ask, plan, grill me or review")} aria-label={t("Choose how Gemini (Web) should help: ask, plan, grill me or review")} onClick={() => setOpen(!open)}>
+        <Icon name="chev-down" size={12} />
+      </button>
+      {open && (
+        <div className="popover relay-pop" role="menu" aria-label="Levity Relay">
+          {relayModes().filter(([m]) => m !== "edit" && (m !== "opinion" || canSecondOpinion)).map(([m, label, desc]) => (
+            <button key={m} type="button" role="menuitem" className="relay-item" onClick={() => onRun(false, m)}>
+              <strong>{label}</strong><span className="popover-desc">{desc}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </span>
+  );
+}
+
 /** Hebt die Suchtreffer im Befehlsnamen hervor. */
 function Highlight({ text, query }: { text: string; query: string }) {
   const i = query ? text.toLowerCase().indexOf(query.toLowerCase()) : -1;
@@ -622,17 +687,20 @@ function Highlight({ text, query }: { text: string; query: string }) {
   return <>{text.slice(0, i)}<mark>{text.slice(i, i + query.length)}</mark>{text.slice(i + query.length)}</>;
 }
 
+/** Eigene Beschreibungen sind übersetzt, die von agy und Claude kommen wie geliefert. */
+const slashText = (i: SlashItem) => (i.key.startsWith("levity:") || i.key.startsWith("claude:") ? t(i.description) : i.description);
+
 function SlashRow({ id, item, on, header, query, onPick, onHover }: {
   id: string; item: SlashItem; on: boolean; header: boolean; query: string; onPick: () => void; onHover: () => void;
 }) {
   return (
     <>
       {header && <li className="popover-title slash-group">{t(GROUP_LABEL[item.group])}</li>}
-      <li id={id} role="option" aria-selected={on} className={`slash-row ${on ? "on" : ""}`} title={item.promptText ?? item.description}
+      <li id={id} role="option" aria-selected={on} className={`slash-row ${on ? "on" : ""}`} title={item.promptText ?? slashText(item)}
         onMouseEnter={onHover} onMouseDown={(e) => { e.preventDefault(); onPick(); }}>
         <span className="slash-name">{item.group === "prompt" ? "" : "/"}<Highlight text={item.name} query={query} /></span>
         {item.hint && <span className="slash-hint">{item.hint}</span>}
-        <span className="slash-desc">{item.group === "levity" ? t(item.description) : item.description}</span>
+        <span className="slash-desc">{slashText(item)}</span>
       </li>
     </>
   );

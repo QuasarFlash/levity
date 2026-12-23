@@ -68,9 +68,6 @@ body { background: transparent; }
   background-clip: text;
   -webkit-text-fill-color: transparent;
 }
-.sb-status { display: flex; align-items: center; min-width: 0; gap: 5px; font-size: var(--lv-fs-xs); color: var(--lv-muted); white-space: nowrap; }
-.sb-status .lv-dot { width: 6px; height: 6px; }
-.sb-status-text { overflow: hidden; text-overflow: ellipsis; }
 
 .sb-cta {
   display: inline-flex;
@@ -100,12 +97,8 @@ body { background: transparent; }
 }
 
 /* ---------- Backend-Umschalter & inaktive Statuszeile ----------
-   Status-Punkt-Semantik (.lv-dot):
-   - ok   = gesund & bereit (nie bei 100 % Limit!)
-   - warn = >= 80 % verbraucht, bald leer oder Setup unvollständig
-   - err  = Limit erreicht (100 %) oder Fehler
-   - run  = aktiver Vorgang (Installation, laufender Turn)
-   - ohne = normal/inaktiv (kein visuelles Rauschen) */
+   Punkte (.lv-dot) bedeuten in der Seitenleiste nur eines: Hier läuft gerade etwas.
+   Knappes Kontingent und Fehler zeigen Text und Balken in Warnfarbe; offene Chats haben links einen Streifen. */
 .sb-provider-switch {
   display: flex;
   margin: 0 var(--sb-pad) 6px;
@@ -139,12 +132,11 @@ body { background: transparent; }
 .sb-prov-btn:hover { color: var(--lv-fg); background: var(--vscode-list-hoverBackground); }
 .sb-prov-btn.on {
   color: var(--lv-fg);
-  background: var(--lv-subtle-2);
-  border-color: var(--sb-card-border);
+  background: color-mix(in srgb, var(--lv-prov) 13%, transparent);
+  border-color: color-mix(in srgb, var(--lv-prov) 42%, transparent);
   font-weight: 600;
 }
 .sb-prov-btn:focus-visible { outline: 1px solid var(--lv-accent); outline-offset: -1px; }
-.sb-prov-btn .lv-dot { width: 6px; height: 6px; }
 
 .sb-inactive-strip {
   display: flex;
@@ -180,7 +172,6 @@ body { background: transparent; }
 .sb-inactive-sum { flex: none; font-size: var(--lv-fs-xs); font-variant-numeric: tabular-nums; color: var(--lv-muted); }
 .sb-inactive-sum.warn { color: var(--lv-warn-text); font-weight: 600; }
 .sb-inactive-sum.err { color: var(--lv-err); font-weight: 600; }
-.sb-inactive-btn .lv-dot { width: 6px; height: 6px; }
 
 .sb-claude-head {
   flex: 1;
@@ -194,7 +185,6 @@ body { background: transparent; }
   color: var(--lv-fg);
 }
 .sb-claude-head > .lv-icon:first-child { color: var(--lv-muted); flex: none; }
-.sb-claude-head .lv-dot { width: 6px; height: 6px; flex: none; }
 .sb-claude-actions {
   display: inline-flex;
   align-items: center;
@@ -637,8 +627,12 @@ body { background: transparent; }
   line-height: 15px;
   font-weight: 500;
   letter-spacing: .01em;
-  color: var(--lv-muted);
-  background: var(--lv-subtle-2);
+  color: color-mix(in srgb, var(--lv-prov) 35%, var(--lv-fg));
+  background: color-mix(in srgb, var(--lv-prov) 14%, transparent);
+}
+/* Schmale Seitenleiste: nur noch ein Farbpunkt, der Name steht im Hover-Text */
+@container (max-width: 270px) {
+  .sb-provider-tag { width: 8px; height: 8px; padding: 0; overflow: hidden; text-indent: 20px; background: color-mix(in srgb, var(--lv-prov) 80%, transparent); }
 }
 .sb-row.open .sb-item-title,
 .sb-row.approval .sb-item-title { font-weight: 600; }
@@ -984,7 +978,6 @@ body { background: transparent; }
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.sb-res-head .lv-dot { width: 6px; height: 6px; flex: none; }
 .sb-res-spacer { flex: 1; }
 .sb-res-status { font-size: var(--lv-fs-xs); color: var(--lv-muted); line-height: 1.25; }
 .sb-res-warn { color: var(--lv-warn-text); }
@@ -1223,28 +1216,6 @@ body { background: transparent; }
   background: radial-gradient(120% 70% at 50% 38%, color-mix(in srgb, var(--lv-brand) 14%, var(--vscode-sideBar-background, var(--lv-bg))), var(--vscode-sideBar-background, var(--lv-bg)) 70%);
   transition: opacity .3s ease, filter .3s ease;
 }
-.sp-stage { position: relative; width: 128px; height: 128px; display: grid; place-items: center; animation: sp-pop .9s cubic-bezier(.2, .9, .25, 1.2) both; }
-.sp-logo { position: relative; width: 92px; height: 92px; border-radius: 24px; box-shadow: 0 14px 40px rgba(60, 40, 160, .45); z-index: 2; }
-.sp-ring {
-  position: absolute;
-  inset: 0;
-  border-radius: 50%;
-  z-index: 1;
-  background: conic-gradient(from 0deg, #00d4ff, #2f6bff, #8b5cf6, #ff5f45, #ffa000, #00d4ff);
-  -webkit-mask: radial-gradient(circle, transparent 58px, #000 59px, #000 63px, transparent 64px);
-  mask: radial-gradient(circle, transparent 58px, #000 59px, #000 63px, transparent 64px);
-  animation: sp-spin 2.4s linear infinite, sp-fade-in .6s .15s ease both;
-}
-.sp-glow {
-  position: absolute;
-  inset: -18px;
-  border-radius: 50%;
-  z-index: 0;
-  filter: blur(26px);
-  opacity: .55;
-  background: conic-gradient(from 90deg, #00d4ff, #8b5cf6, #ff5f45, #ffa000, #00d4ff);
-  animation: sp-spin 4s linear infinite reverse, sp-fade-in .8s ease both;
-}
 .sp-word {
   font-size: 30px;
   font-weight: 700;
@@ -1260,9 +1231,6 @@ body { background: transparent; }
 .sp.leave { opacity: 0; filter: blur(6px); pointer-events: none; }
 .sp.leave .sp-stage { animation: sp-out .55s cubic-bezier(.5, 0, .75, 0) both; }
 .sp.leave .sp-word, .sp.leave .sp-line { animation: sp-word-out .4s ease both; }
-@keyframes sp-pop { from { opacity: 0; transform: scale(.55) rotate(-8deg); filter: blur(8px); } to { opacity: 1; transform: none; filter: none; } }
-@keyframes sp-spin { to { transform: rotate(360deg); } }
-@keyframes sp-fade-in { from { opacity: 0; } }
 @keyframes sp-word { from { opacity: 0; transform: translateY(10px); letter-spacing: .4em; } to { opacity: 1; transform: none; } }
 @keyframes sp-load { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 @keyframes sp-out { to { transform: translate(-38vw, -42vh) scale(.25); opacity: .2; } }

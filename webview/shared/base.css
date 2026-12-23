@@ -1,3 +1,4 @@
+@import "./loader.css";
 /* Grundlage: ausschließlich VS-Code-Theme-Variablen, damit Hell, Dunkel und Hoher Kontrast stimmen. */
 :root {
   --lv-fg: var(--vscode-foreground);
@@ -33,6 +34,18 @@
   --lv-radius: 8px;
   --lv-mono: var(--vscode-editor-font-family, ui-monospace, Consolas, monospace);
   --lv-font: var(--vscode-font-family);
+}
+
+/* Anbieter-Nuance: Antigravity = Akzentfarbe, Claude = warmer Tonfarbton. Bewusst dezent (Linien und Flächen, kein Text). */
+:root { --lv-agy: var(--lv-brand); --lv-claude: #d97757; }
+.prov-agy { --lv-prov: var(--lv-agy); }
+.prov-claude { --lv-prov: var(--lv-claude); }
+:root:not([data-accent-custom]) .prov-claude:not(.sb-provider-tag, .sb-prov-btn) {
+  --lv-brand: var(--lv-claude);
+  --lv-brand-2: #e0a05c;
+  --lv-brand-text: color-mix(in srgb, var(--lv-brand) 60%, var(--lv-fg));
+  --lv-brand-solid: color-mix(in srgb, var(--lv-brand) 72%, #000);
+  --lv-brand-2-solid: color-mix(in srgb, var(--lv-brand-2) 62%, #000);
 }
 
 * { box-sizing: border-box; }

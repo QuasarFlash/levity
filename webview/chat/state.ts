@@ -2,12 +2,15 @@
 import type { AgentNode, AgentSupport, AvailableCommand, ChangeSet, ConfigOption, EditorContext, HandoffAnswerView, HandoffNotebookStatus, HandoffOpenResult, HandoffPreview, HostToChat, Mention, PermissionOption, PromptExtras, PromptUsage, ProviderId, QuotaWait, SavedPrompt, SessionUpdate, ToolCall, TurnReceipt, UsageGroup, WatchAlert } from "../../src/shared/protocol";
 import { defaultConfigKey } from "../../src/shared/defaultConfig";
 import { unpackAgentPayload } from "../../src/shared/agentPayload";
+import { collapseClaudeCommand } from "../../src/shared/claudeCommands";
 import { isCompactCommand } from "../../src/shared/cacheHealth";
 
 export type Item =
-  | { kind: "user"; id: string; text: string; queued?: boolean; attachments?: string[]; images?: string[] }
+  | { kind: "user"; id: string; text: string; queued?: boolean; attachments?: string[]; images?: string[]; mid?: string }
+  // Automatische Zusammenfassung eines langen Gesprächs (kommt beim Laden als Nutzer-Nachricht an)
+  | { kind: "compact"; id: string; text: string; mid?: string }
   | { kind: "changes"; id: string; set: ChangeSet; undone: string[] }
-  | { kind: "text"; id: string; text: string }
+  | { kind: "text"; id: string; text: string; mid?: string }
   | { kind: "thought"; id: string; text: string; startedAt: number; endedAt?: number }
   | { kind: "tool"; id: string; call: ToolCall; startedAt: number; endedAt?: number }
   | { kind: "plan"; id: string; entries: { content: string; status: string }[] }
@@ -20,7 +23,7 @@ export type Item =
   | { kind: "budget"; id: string; used: number; budget: number; autoStopped?: boolean }
   // Gemini-Übergabe: Vorschau bzw. gesendetes Paket, übernommene Antwort, kurzer Hinweis
   | { kind: "handoff"; id: string; preview: HandoffPreview; sent?: { how: HandoffOpenResult; mac: boolean; followUp: boolean }; dismissed?: boolean }
-  | { kind: "handoffAnswer"; id: string; answer: HandoffAnswerView; edits: Record<string, { state: "applied" | "rejected" | "failed"; reason?: string }> }
+  | { kind: "handoffAnswer"; id: string; answer: HandoffAnswerView; edits: Record<string, { state: "applied" | "rejected" | "failed" | "undone"; reason?: string }>; told?: string[]; discarded?: boolean }
   | { kind: "handoffNotice"; id: string; notice: "empty" | "package" | "foreign"; packageId?: string };
 
 export interface ChatState {
@@ -56,7 +59,7 @@ export interface ChatState {
   supportBanner?: { reason: "subagents" | "watchdog" | "replay"; count?: number } | null;
   dailyGuard?: { usedPct: number; limitPct: number };
   lastTurnEndAt?: number;
-  ecoSettings?: { compactHintTokens: number; ecoContext: boolean };
+  ecoSettings?: { compactHintTokens: number; claudeCacheTtlMs: number; ecoContext: boolean };
   defaultConfigs: Record<string, string>;
   notebookState?: { status: HandoffNotebookStatus | null; error?: string };
   compactingTurn?: boolean;
@@ -77,7 +80,8 @@ const nid = () => `i${++seq}`;
 
 export type Action =
   | { type: "host"; msg: HostToChat }
-  | { type: "localPrompt"; text: string; attachments?: string[]; images?: string[] }
+  | { type: "hostBatch"; msgs: HostToChat[] }
+  | { type: "localPrompt"; text: string; attachments?: string[]; images?: string[]; toldEdits?: string[] }
   | { type: "enqueue"; prompt: QueuedPrompt }
   | { type: "dequeue" }
   | { type: "unqueue"; id: string }
@@ -87,6 +91,7 @@ export type Action =
   | { type: "dismissWatch"; id: string }
   | { type: "dismissSupport" }
   | { type: "dismissHandoff"; id: string }
+  | { type: "toggleAnswer"; id: string }
   | { type: "optimisticDefaultConfig"; configId: string; value: string; category?: string }
   | { type: "permissionChoice"; requestId: number; optionId: string | null };
 
@@ -96,6 +101,15 @@ function closeThought(items: Item[], now: number): Item[] {
     return [...items.slice(0, -1), { ...last, endedAt: now }];
   }
   return items;
+}
+
+/** Hinweise zur Zwischenablage gelten nur bis zum nächsten Schritt – sie sollen sich nicht stapeln. */
+const withoutNotices = (items: Item[]) => items.filter((it) => it.kind !== "handoffNotice");
+
+/** Der Agent erfährt mit dieser Nachricht von den übernommenen Gemini-Änderungen. */
+function markTold(items: Item[], paths: string[]): Item[] {
+  return items.map((it) => it.kind === "handoffAnswer"
+    ? { ...it, told: [...new Set([...(it.told ?? []), ...paths.filter((p) => it.edits[p]?.state === "applied")])] } : it);
 }
 
 function mergeCall(a: ToolCall, b: Partial<ToolCall>): ToolCall {
@@ -117,7 +131,7 @@ export function reducer(state: ChatState, action: Action): ChatState {
         compactingTurn: isCompactCommand(action.text),
         compacted: false,
         goalSince: /^\s*\/goal\b/.test(action.text) ? now : state.goalSince,
-        items: [...closeThought(state.items, now), { kind: "user", id: nid(), text: action.text, attachments: action.attachments, images: action.images }],
+        items: [...closeThought(action.toldEdits?.length ? markTold(state.items, action.toldEdits) : state.items, now), { kind: "user", id: nid(), text: action.text, attachments: action.attachments, images: action.images }],
       };
     case "enqueue":
       return { ...state, queue: [...state.queue, { ...action.prompt, id: action.prompt.id ?? `q${++seq}` }] };
@@ -138,8 +152,10 @@ export function reducer(state: ChatState, action: Action): ChatState {
       return { ...state, items: state.items.map((it) => it.kind === "watch" && it.id === action.id ? { ...it, dismissed: true } : it) };
     case "dismissSupport":
       return { ...state, supportBanner: null };
+    case "toggleAnswer":
+      return { ...state, items: state.items.map((it) => it.kind === "handoffAnswer" && it.id === action.id ? { ...it, discarded: !it.discarded } : it) };
     case "dismissHandoff":
-      return { ...state, items: state.items.map((it) => it.kind === "handoff" && it.id === action.id ? { ...it, dismissed: true } : it) };
+      return { ...state, items: withoutNotices(state.items).map((it) => it.kind === "handoff" && it.id === action.id ? { ...it, dismissed: true } : it) };
     case "optimisticDefaultConfig": {
       const next = { ...state.defaultConfigs };
       const key = defaultConfigKey({ id: action.configId, category: action.category });
@@ -155,6 +171,8 @@ export function reducer(state: ChatState, action: Action): ChatState {
       };
     case "host":
       return hostReducer(state, action.msg, now);
+    case "hostBatch":
+      return action.msgs.reduce((s, m) => hostReducer(s, m, now), state);
   }
 }
 
@@ -263,22 +281,24 @@ function hostReducer(state: ChatState, msg: HostToChat, now: number): ChatState 
     case "handoffPreview": {
       const idx = state.items.findIndex((it) => it.kind === "handoff" && it.preview.id === msg.preview.id);
       if (idx >= 0) return { ...state, items: state.items.map((it, i) => i === idx && it.kind === "handoff" ? { ...it, preview: msg.preview } : it) };
-      return { ...state, items: [...closeThought(state.items, now), { kind: "handoff", id: nid(), preview: msg.preview }] };
+      return { ...state, items: [...closeThought(withoutNotices(state.items), now), { kind: "handoff", id: nid(), preview: msg.preview }] };
     }
     case "handoffSent":
       return {
         ...state,
-        items: state.items.map((it) => it.kind === "handoff" && it.preview.id === msg.id ? { ...it, sent: { how: msg.how, mac: msg.mac, followUp: msg.followUp } } : it),
+        items: withoutNotices(state.items).map((it) => it.kind === "handoff" && it.preview.id === msg.id ? { ...it, sent: { how: msg.how, mac: msg.mac, followUp: msg.followUp } } : it),
       };
     case "handoffAnswer":
-      return { ...state, items: [...closeThought(state.items, now), { kind: "handoffAnswer", id: nid(), answer: msg.answer, edits: {} }] };
+      return { ...state, items: [...closeThought(withoutNotices(state.items), now)
+        // Halb kopierte Antwort: die neue ersetzt sie
+        .filter((it) => !(it.kind === "handoffAnswer" && it.answer.status === "incomplete" && it.answer.packageId === msg.answer.packageId)), { kind: "handoffAnswer", id: nid(), answer: msg.answer, edits: {} }] };
     case "handoffNotice":
-      return { ...state, items: [...state.items, { kind: "handoffNotice", id: nid(), notice: msg.kind, packageId: msg.id }] };
+      return { ...state, items: [...withoutNotices(state.items), { kind: "handoffNotice", id: nid(), notice: msg.kind, packageId: msg.id }] };
     case "handoffEditState":
       return {
         ...state,
         items: state.items.map((it) => it.kind === "handoffAnswer" && it.answer.answerId === msg.answerId
-          ? { ...it, edits: { ...it.edits, [msg.path]: { state: msg.state, reason: msg.reason } } } : it),
+          ? { ...it, edits: { ...it.edits, [msg.path]: { state: msg.state, reason: msg.reason } }, told: it.told?.filter((p) => p !== msg.path) } : it),
       };
     case "handoffNotebookState":
       return { ...state, notebookState: { status: msg.status, error: msg.error } };
@@ -295,13 +315,15 @@ function hostReducer(state: ChatState, msg: HostToChat, now: number): ChatState 
     case "dailyGuard":
       return { ...state, dailyGuard: { usedPct: msg.usedPct, limitPct: msg.limitPct } };
     case "ecoSettings":
-      return { ...state, ecoSettings: { compactHintTokens: msg.compactHintTokens, ecoContext: msg.ecoContext } };
+      return { ...state, ecoSettings: { compactHintTokens: msg.compactHintTokens, claudeCacheTtlMs: msg.claudeCacheTtlMs, ecoContext: msg.ecoContext } };
     case "defaultConfigs":
       return { ...state, defaultConfigs: msg.defaults };
     case "update":
       return applyUpdate({ ...state, lastActivityAt: state.busy ? now : state.lastActivityAt }, msg.update, now);
   }
 }
+
+const COMPACT_SUMMARY = /^\s*This session is being continued from a previous conversation that ran out of context\b/;
 
 function applyUpdate(state: ChatState, u: SessionUpdate, now: number): ChatState {
   const items = state.items;
@@ -310,15 +332,29 @@ function applyUpdate(state: ChatState, u: SessionUpdate, now: number): ChatState
     v && typeof v === "object" && typeof (v as { text?: unknown }).text === "string" ? (v as { text: string }).text : "";
   switch (u.sessionUpdate) {
     case "user_message_chunk": {
-      const text = contentText(u.content);
-      if (last?.kind === "user" && state.replaying) return { ...state, items: [...items.slice(0, -1), { ...last, text: last.text + text }] };
+      const text = state.provider === "claude" ? collapseClaudeCommand(contentText(u.content)) : contentText(u.content);
       if (!state.replaying) return state; // eigene Prompts haben wir lokal schon eingetragen
-      return { ...state, items: [...closeThought(items, now), { kind: "user", id: nid(), text }] };
+      const mid = typeof u.messageId === "string" ? u.messageId : undefined;
+      const { type, data, mimeType } = (u.content ?? {}) as { type?: string; data?: string; mimeType?: string };
+      const image = type === "image" && data && /^image\/[\w.+-]+$/.test(mimeType ?? "") ? `data:${mimeType};base64,${data}` : undefined;
+      if (!text && !image) return state;
+      // Nur Teile derselben Nachricht zusammenfügen; ohne Kennung (agy) gilt direkt Aufeinanderfolgendes als eine
+      if ((last?.kind === "user" || last?.kind === "compact") && last.mid === mid) {
+        const next = last.kind === "user" && image ? { ...last, images: [...(last.images ?? []), image] } : { ...last, text: last.text + text };
+        return { ...state, items: [...items.slice(0, -1), next] };
+      }
+      const item: Item = COMPACT_SUMMARY.test(text) ? { kind: "compact", id: nid(), text, mid }
+        : { kind: "user", id: nid(), text, mid, images: image ? [image] : undefined };
+      return { ...state, items: [...closeThought(items, now), item] };
     }
     case "agent_message_chunk": {
       const text = contentText(u.content);
-      if (last?.kind === "text") return { ...state, items: [...items.slice(0, -1), { ...last, text: last.text + text }] };
-      return { ...state, items: [...closeThought(items, now), { kind: "text", id: nid(), text }] };
+      const mid = typeof u.messageId === "string" ? u.messageId : undefined;
+      if (last?.kind === "text") {
+        const gap = state.replaying && mid && last.mid && mid !== last.mid ? "\n\n" : "";
+        return { ...state, items: [...items.slice(0, -1), { ...last, text: last.text + gap + text, mid: mid ?? last.mid }] };
+      }
+      return { ...state, items: [...closeThought(items, now), { kind: "text", id: nid(), text, mid }] };
     }
     case "agent_thought_chunk": {
       const text = contentText(u.content);

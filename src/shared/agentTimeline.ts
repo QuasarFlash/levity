@@ -2,7 +2,7 @@
 import type { AgentNode } from "./protocol";
 
 export type AgentMapViewMode = "timeline" | "tree";
-export type AgentMapFilter = "all" | "active" | "latest" | "expensive";
+export type AgentMapFilter = "all" | "active" | "turn" | "expensive";
 
 export interface AgentNodeMetrics {
   id: string;
@@ -180,6 +180,16 @@ export function analyzeAgentMap(nodes: AgentNode[], now = Date.now()): AgentMapS
   };
 }
 
+/** Start of the last turn in which subagents were started. Later turns without subagents do not count. */
+export function agentTurnStart(turnStarts: readonly string[], subagents: readonly AgentNode[]): string | undefined {
+  const last = Math.max(...subagents.map((n) => parseMs(n.startedAt) ?? -Infinity));
+  for (let i = turnStarts.length - 1; i >= 0; i--) {
+    const at = parseMs(turnStarts[i]);
+    if (at !== null && at <= last) return turnStarts[i];
+  }
+  return undefined;
+}
+
 /**
  * Returns the set of matching subagent IDs for the given filter preset and search query.
  */
@@ -197,9 +207,12 @@ export function filterAgentIds(
     case "active":
       candidates = subs.filter((n) => n.state === "running");
       break;
-    case "latest": {
-      const lastWave = summary.waves[summary.waves.length - 1];
-      candidates = lastWave ? lastWave.nodes : [];
+    case "turn": {
+      // Agents that still run in the background belong to what is going on now, whenever they started
+      const turn = parseMs(nodes.find((n) => n.parentId === null)?.turnAt);
+      candidates = turn === null
+        ? summary.waves[summary.waves.length - 1]?.nodes ?? []
+        : subs.filter((n) => n.state === "running" || (summary.metricsById.get(n.id)?.startMs ?? -Infinity) >= turn);
       break;
     }
     case "expensive": {

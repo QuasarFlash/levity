@@ -1,4 +1,5 @@
 // Chat-Verlauf als Markdown (für "Als Markdown exportieren"). Reine Funktion, testbar.
+import { newInputTokens } from "../../src/shared/receipt";
 import type { Item } from "./state";
 import { toolSummary } from "./toolSummary";
 import { parseRestartPrompt } from "../../src/shared/restart";
@@ -53,7 +54,7 @@ export function chatMarkdown(title: string, items: Item[], L: ExportLabels, now 
         out.push(it.tone === "error" ? `> **${L.error}:** ${it.text}` : `> ${it.text}`, "");
         break;
       case "usage":
-        out.push(`<sub>${L.tokens}: ↑${formatTokens(it.usage.inputTokens)} ↓${formatTokens(it.usage.outputTokens)}${it.usage.cachedReadTokens ? ` · cache ${formatTokens(it.usage.cachedReadTokens)}` : ""}</sub>`, "");
+        out.push(`<sub>${L.tokens}: ↑${formatTokens(newInputTokens(it.usage))} ↓${formatTokens(it.usage.outputTokens)}${it.usage.cachedReadTokens ? ` · cache ${formatTokens(it.usage.cachedReadTokens)}` : ""}</sub>`, "");
         break;
       case "handoffAnswer":
         // Gemini-Antworten kamen über die Zwischenablage – im Export klar als extern markiert.

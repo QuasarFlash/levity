@@ -139,7 +139,7 @@ export class HandoffSession {
 
   /** Klick auf "An Gemini": Kontext frisch sammeln und die Vorschau bauen. */
   async prepare(input: PrepareInput, level?: HandoffLevel): Promise<HandoffPreview> {
-    const isMirror = !!input.mirror;
+    const isMirror = !!input.mirror && !input.mirror.first;
     const req: CollectRequest = {
       question: input.question,
       selection: input.selection,
@@ -166,7 +166,7 @@ export class HandoffSession {
   async prepareNeed(answerId: string): Promise<HandoffPreview | undefined> {
     const a = this.answers.get(answerId);
     if (!a || a.parsed.status === "plain" || a.parsed.status === "empty" || a.parsed.status === "package" || !a.parsed.needs.length) return undefined;
-    const req: CollectRequest = { question: a.question, needFiles: a.parsed.needs };
+    const req: CollectRequest = { question: a.question, needFiles: [...new Set([...a.parsed.needs, ...a.plans.filter((p) => p.applied > 0).map((p) => p.rel)])] };
     const { parts, skipped } = await this.collect(req);
     const d: Draft = {
       id: newPackageId(), question: a.question, req, level: "normal", mode: a.mode ?? "edit", isMirror: false,
@@ -248,7 +248,7 @@ export class HandoffSession {
       const rec: AnswerRec = { answerId, question: last?.question ?? "", mode: last?.mode ?? "chat", slim: last?.slim ?? false, parsed, needRound: last?.needRound ?? 0, plans: [] };
       this.answers.set(answerId, rec);
       capMap(this.answers);
-      return { kind: "answer", answer: { answerId, status: "plain", markdown: parsed.text, edits: [], needs: [], suggestAgy: false, needRound: rec.needRound } };
+      return { kind: "answer", answer: { answerId, status: "plain", markdown: parsed.text, edits: [], needs: [], suggestAgy: false, needRound: rec.needRound, mode: rec.mode } };
     }
     const sent = this.sent.get(parsed.id);
     // Paket gilt erst bei vollständiger Antwort als bekannt (nicht bei abgebrochenem incomplete)
@@ -280,7 +280,7 @@ export class HandoffSession {
         status: parsed.status === "foreign" ? "foreign" : parsed.complete ? "ok" : "incomplete",
         markdown: parsed.answer, edits, needs: parsed.complete ? parsed.needs : [],
         suggestAgy: parsed.complete && parsed.needs.length > 0 && rec.needRound >= 1,
-        needRound: rec.needRound,
+        needRound: rec.needRound, mode: rec.mode,
       },
     };
   }

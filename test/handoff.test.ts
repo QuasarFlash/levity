@@ -10,7 +10,7 @@ import cp from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
 import { GitIgnore, isExcludedPath } from "../src/handoff/ignore";
 import { isSecretPath, redactSecrets, scanSecrets } from "../src/handoff/secrets";
-import { buildPackage, CUT_ORDER, estimateTokens, fenceFor, type SourcePart } from "../src/handoff/pack";
+import { answerFormat, buildPackage, CUT_ORDER, estimateTokens, fenceFor, type SourcePart } from "../src/handoff/pack";
 import { extractExecutionMirror } from "../src/shared/contextText";
 import { MAX_NEEDS, parseAnswer } from "../src/handoff/answer";
 import { checkEditPath, planEdits, resolveInside } from "../src/handoff/edits";
@@ -18,6 +18,7 @@ import { appLaunchCandidates, BROWSER_OPEN, GEMINI_FILTER, GEMINI_URL, openGemin
 import { buildMacDrawerScript, buildWindowsDrawerScript, computeDrawerRect } from "../src/handoff/windowDock";
 import { collectSources, type ContextDeps } from "../src/handoff/context";
 import { agentsFileStatus, directImports, KNOWLEDGE_WARN_TOKENS, projectKnowledge, renderTree, scanProject } from "../src/handoff/project";
+import { questionTerms, relatedFiles } from "../src/handoff/related";
 import { flattenSymbols, SymbolCache } from "../src/handoff/symbols";
 import { HandoffSession, type HandoffDeps } from "../src/handoff/session";
 import { AcpConnection } from "../src/agy/acpConnection";
@@ -49,7 +50,7 @@ test("package: levels pick the right parts; the answer format and a random id ar
   assert.deepEqual(q.parts.map((p) => p.kind), ["question", "selection"]);
   assert.match(q.text, /^LEVITY HANDOFF abc12345$/m);
   assert.match(q.text, /^@@LEVITY abc12345$/m);
-  assert.match(q.text, /four backticks/);
+  assert.match(q.text, /four tildes/);
   assert.match(q.text, /at most 5 files/);
   const n = buildPackage("q", sources, { id: "abc12345", level: "normal", maxTokens: 15000 });
   assert.deepEqual(n.parts.map((p) => p.kind), ["question", "selection", "openFile", "map"]);
@@ -59,8 +60,8 @@ test("package: levels pick the right parts; the answer format and a random id ar
   assert.ok(l.parts.some((p) => p.kind === "large"));
 });
 
-test("package: budget cuts in the fixed order (map, thoughts, import, chat, diff, knowledge, openFile) – question and selection never", () => {
-  assert.deepEqual(CUT_ORDER.slice(0, 7), ["map", "thoughts", "import", "chat", "diff", "knowledge", "openFile"]);
+test("package: budget cuts in the fixed order (map, thoughts, related, import, chat, diff, knowledge, openFile) – question and selection never", () => {
+  assert.deepEqual(CUT_ORDER.slice(0, 8), ["map", "thoughts", "related", "import", "chat", "diff", "knowledge", "openFile"]);
   const question = `Explain ${"q".repeat(3000)}`;
   const selection = big("SEL", 60);
   const sources = [
@@ -419,6 +420,8 @@ test("windowDock: right drawer geometry and script builders", () => {
   const ps = buildWindowsDrawerScript({ focusOnly: false, waitMs: 3000 });
   assert.match(ps, /SetWindowPos/);
   assert.match(ps, /\$focusOnly = \$false/);
+  assert.match(ps, /\$newWindow = \$false/);
+  assert.match(buildWindowsDrawerScript({ focusOnly: false, newWindow: true }), /\$newWindow = \$true/);
   const mac = buildMacDrawerScript({ focusOnly: true });
   assert.match(mac, /set focusOnly to true/);
 });
@@ -898,4 +901,77 @@ test("session: prepareNeed preserves mode, incomplete answers do not poison know
   assert.ok(fxCap.session.draftCount <= 50, `draftCount=${fxCap.session.draftCount}`);
   assert.ok(fxCap.session.sentCount <= 50, `sentCount=${fxCap.session.sentCount}`);
   assert.ok(fxCap.session.answerCount <= 50, `answerCount=${fxCap.session.answerCount}`);
+});
+
+test("without an open file the package brings the source files that match the question", async () => {
+  const root = mkTmp();
+  write(root, "src/discount.ts", "export interface Voucher { expires: string }\nexport function applyVoucher(total: number, v: Voucher) { return total; }\n");
+  write(root, "src/cart.ts", "import { applyVoucher } from './discount';\nexport const cartTotal = (cents: number) => applyVoucher(cents, { expires: '' });\n");
+  write(root, "src/mailer.ts", "export const receipt = (cents: number) => `Paid ${cents}`;\n");
+  write(root, "src/logo.ts", "export const logo = 1;\n");
+  write(root, ".env", "VOUCHER_TOTAL=1");
+  write(root, "ignored/voucher.ts", "voucher total");
+  write(root, ".gitignore", "ignored/\n");
+  const deps: ContextDeps = { readText: (f) => fs.readFileSync(f, "utf8"), problems: () => [], gitDiff: async () => undefined, symbols: async () => [] };
+  const related = async (question: string, extra: object = {}) =>
+    (await collectSources({ root, question, ...extra }, deps)).parts.filter((p) => p.kind === "related").map((p) => p.rel);
+
+  assert.deepEqual((await related("Vouchers stop too early, and some totals are wrong. Why?")).sort(), ["src/cart.ts", "src/discount.ts"]);
+  assert.deepEqual(await related("What is wrong here?"), [], "filler words alone match nothing");
+  assert.deepEqual(await related("Is mailer.ts ok?"), ["src/mailer.ts"], "a named file wins");
+  assert.deepEqual(await related("Vouchers and totals", { mentions: [path.join(root, "src", "logo.ts")] }), [], "the user's own choice is respected");
+  assert.ok(!(await related("Vouchers and totals", { openFile: path.join(root, "src", "cart.ts") })).includes("src/cart.ts"), "never twice");
+  assert.deepEqual(questionTerms("Warum wird der applyVoucher Rabatt nicht berechnet?"), ["apply", "vouch", "rabatt", "berechnet"].map((x) => questionTerms(x)[0]));
+  assert.deepEqual(relatedFiles("voucher", [], () => "", 4), []);
+});
+
+test("session: requested files are answered with a block at once and bring the edited files along", async () => {
+  const root = mkTmp();
+  const a = write(root, "src/a.ts", "const a = 1;\n");
+  write(root, "test/a.test.ts", "// tests\n");
+  const fx = sessionFixture(root);
+  const p = await fx.session.prepare({ question: "fix and test", openFile: a, mode: "chat" });
+  await fx.session.copy(p.id);
+  assert.match(fx.clipboard, /ONLY when the user writes `\/handoff`/);
+  fx.clipboard = answer(p.id, "@@ANSWER\nfix\n@@EDIT src/a.ts\n@@SEARCH\nconst a = 1;\n@@REPLACE\nconst a = 2;\n@@NEED test/a.test.ts\n@@END");
+  const r = await fx.session.paste();
+  assert.ok(r.kind === "answer");
+  if (r.kind !== "answer") return;
+  write(root, "src/a.ts", "const a = 2;\n");
+  const need = (await fx.session.prepareNeed(r.answer.answerId))!;
+  assert.deepEqual(need.parts.map((x) => x.label), ["test/a.test.ts", "src/a.ts"]);
+  await fx.session.copy(need.id);
+  assert.doesNotMatch(fx.clipboard, /ONLY when the user writes `\/handoff`/);
+  assert.match(fx.clipboard, /Reply with exactly ONE code block/);
+  assert.match(fx.clipboard, /const a = 2;/, "current state after applying");
+});
+
+test("edits: a redacted secret in SEARCH is matched locally and never written as a placeholder", () => {
+  const key = ["sk_demo_", "4f9a7c2e81b64d0fa35c9e7712bd08aa"].join("");
+  const file = `const config = {\r\n  from: "shop@example.com",\r\n  api_key: "${key}",\r\n};\r\nexport const x = 1;\r\n`;
+  const run = (search: string, replace: string) => planEdits([{ path: "src/m.ts", search, replace }], () => file).plans[0];
+  const red = redactSecrets(file.replace(/\r\n/g, "\n"), scanSecrets(file.replace(/\r\n/g, "\n"), "k"));
+  const line = red.split("\n")[2];
+  assert.match(line, /\[REDACTED /);
+  // Zeile mit dem Schlüssel entfernen
+  assert.equal(run(`  from: "shop@example.com",\n${line}\n};`, "  key: process.env.KEY,\n};").after, "const config = {\r\n  key: process.env.KEY,\r\n};\r\nexport const x = 1;\r\n");
+  // Umgebung ändern, Platzhalter bleibt: der echte Schlüssel bleibt stehen
+  const same = run(`${line}\n};`, `${line}\n  retries: 3,\n};`);
+  assert.ok(same.after.includes(`api_key: "${key}",\r\n  retries: 3,`));
+  assert.doesNotMatch(same.after, /REDACTED/);
+  // Platzhalter an neuer Stelle oder erfunden: abgelehnt
+  assert.match(run("export const x = 1;", `export const x = "[REDACTED secret value]";`).rejected[0].reason, /placeholder/);
+  assert.match(run(`${line}\n};`, `${line}\n${line}\n};`).rejected[0].reason, /placeholder/);
+  assert.match(run("  from: \"[REDACTED secret value]\",", "x").rejected[0].reason, /not found/);
+});
+
+test("format: the block uses a tilde fence, and code with template strings survives", () => {
+  for (const mode of ["edit", "chat", "plan", "grill", "review", "opinion"] as const) {
+    const f = answerFormat("abc", mode);
+    assert.match(f, /~~~~text/);
+    assert.doesNotMatch(f, /fenced with four backticks/);
+  }
+  const code = "const a = `x ${n}`;\n\nconst b = `y`;";
+  const r = parseAnswer(`~~~~text\n@@LEVITY abc\n@@ANSWER\nok\n@@EDIT a.ts\n@@SEARCH\n${code}\n@@REPLACE\n1\n@@END\n~~~~`, { knownIds: ["abc"] });
+  assert.ok(r.status === "ok" && r.edits[0].search === code);
 });

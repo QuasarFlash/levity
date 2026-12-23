@@ -77,7 +77,7 @@ export class WhatsNewPanel {
     // Unter dem Dach „Black Box öffnen“: erst Einblick, dann Kontingent, dann Gestalten.
     const highlights = [
       {
-        title: tr("Claude without agy or the Claude Code extension"),
+        title: tr("Claude without Antigravity CLI or the Claude Code extension"),
         desc: tr("Start with your own Anthropic API key or an existing Claude Code sign-in. The key stays in VS Code's secret storage and goes only to the local Claude process."),
         action: "claude",
         cta: tr("New Claude session"),
@@ -160,7 +160,7 @@ export class WhatsNewPanel {
       </article>`).join("")}
   </section>
   <footer class="footer">
-    <span>${esc(tr("Levity stays free, zero-telemetry, and tracks agy updates fast. Voluntary support keeps it maintained."))}</span>
+    <span>${esc(tr("Levity stays free, zero-telemetry, and tracks Antigravity updates fast. Voluntary support keeps it maintained."))}</span>
     <div class="footer-actions">
       <button type="button" data-action="changelog">${esc(tr("Full changelog"))}</button>
       <button type="button" class="primary" data-action="sponsor">${esc(tr("Support on Ko-fi"))}</button>

@@ -267,7 +267,7 @@ export class StudioPanel {
       if (secretServers.length) {
         const cont = tr("Save anyway");
         const detail = tr(
-          "The assigned MCP servers ({0}) contain headers or environment variables that agy stores inside the workspace agent file. Avoid committing secrets to Git, or save this agent globally instead.",
+          "The assigned MCP servers ({0}) contain headers or environment variables that Antigravity stores inside the workspace agent file. Avoid committing secrets to Git, or save this agent globally instead.",
           secretServers.join(", "),
         );
         const answer = await vscode.window.showWarningMessage(

@@ -47,10 +47,11 @@ export function installVscode(opts: { config: Record<string, unknown>; workspace
       createWebviewPanel: () => {
         const closed = new EventEmitter<void>();
         const incoming = new EventEmitter<any>();
+        const view = new EventEmitter<any>();
         const p: any = {
           messages: [], visible: true, active: false, viewColumn: 1,
           webview: { html: "", cspSource: "x", asWebviewUri: (u: any) => u, onDidReceiveMessage: (fn: any) => incoming.event(fn), postMessage: async (m: any) => { p.messages.push(m); return true; } },
-          onDidDispose: (fn: any) => closed.event(fn), onDidChangeViewState: () => disposable, reveal() { /* leer */ },
+          onDidDispose: (fn: any) => closed.event(fn), onDidChangeViewState: (fn: any) => view.event(fn), focus() { p.active = true; view.fire({ webviewPanel: p }); }, reveal() { /* leer */ },
           dispose() { closed.fire(); },
         };
         panels.push(p);

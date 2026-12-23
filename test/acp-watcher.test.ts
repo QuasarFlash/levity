@@ -123,6 +123,17 @@ test("QuotaQueue and TurnMeter: queuing, cancellation, and receipt calculation",
   assert.ok(receipt);
   assert.equal(receipt.buckets.length, 1);
   assert.ok(Math.abs(receipt.buckets[0].used - 0.1) < 1e-6);
+  assert.equal(receipt.quotaUnknown, undefined);
+
+  // Claude: always a receipt; "no change" only when both readings worked
+  for (const [reads, unknown] of [[[beforeUsage, beforeUsage], undefined], [[undefined, beforeUsage], true]] as const) {
+    let n = 0;
+    const claude = new TurnMeter({ freshUsage: async () => reads[n++], nodes: () => [], budget: () => 0, onBudget: () => {}, always: true });
+    claude.start(key, "s2");
+    const r = await claude.finish(key, "s2");
+    assert.deepEqual(r?.buckets, []);
+    assert.equal(r?.quotaUnknown, unknown);
+  }
   meter.dispose();
 });
 

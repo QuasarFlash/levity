@@ -15,7 +15,7 @@ export interface PaletteItem { name: string; builtin: boolean; description?: str
 
 export const modelLabel = (m: SubagentModel) => (m === "inherit" ? t("Same as parent") : m === "flash_lite" ? "Flash-Lite" : m === "flash" ? "Flash" : "Pro");
 const BUILTIN_LABEL: Record<string, string> = { self: "Helper", research: "Research", browser: "Browser" };
-const BUILTIN_TIP: Record<string, string> = { self: "agy itself, as a subagent", research: "Searches the web, docs and code", browser: "Works in a browser" };
+const BUILTIN_TIP: Record<string, string> = { self: "Antigravity itself, as a subagent", research: "Searches the web, docs and code", browser: "Works in a browser" };
 export const agentLabel = (name: string) => (BUILTIN_LABEL[name] ? t(BUILTIN_LABEL[name]) : name);
 const MT_MEMBER = "application/x-levity-member";
 const MT_AGENT = "application/x-levity-agent";
@@ -271,7 +271,7 @@ export function TeamCanvas({ team, onChange, palette, live, hover, onHover, onPi
         <div className="tc-lead-row">
           <div className={`tc-lead ${live?.leadBusy ? "busy" : ""}`} data-node={LEAD} title={t("lead – starts and combines")}>
             <span className="tc-lead-avatar"><Icon name="bot" size={13} /></span>
-            <span className="tc-lead-name">agy</span>
+            <span className="tc-lead-name">Antigravity</span>
             <span className="tc-lead-sub">{live?.leadBusy ? t("coordinating…") : t("Your task")}</span>
             <button type="button" className="tc-port" style={{ ["--tr-c" as string]: "var(--lv-brand)" }} title={t("Click: add a member that starts right away. Drag onto a card: it starts right away.")}
               aria-label={t("Add a member that starts right away")} onPointerDown={(e) => startPull(e, LEAD)} onClick={(e) => portKey(e, LEAD)} />
@@ -296,7 +296,7 @@ export function TeamCanvas({ team, onChange, palette, live, hover, onHover, onPi
             </div>
           </div>
         ))}
-        {!members.length && <div className="tc-empty">{t("Click an agent above – or the dot below agy – to add the first member.")}</div>}
+        {!members.length && <div className="tc-empty">{t("Click an agent above – or the dot below Antigravity – to add the first member.")}</div>}
 
         {menu && (
           <div ref={menuBox} className="tc-menu" role="menu" onKeyDown={onMenuKey} style={{ left: menu.at.x, top: menu.at.y }} onPointerDown={(e) => e.stopPropagation()}>

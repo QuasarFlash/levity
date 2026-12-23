@@ -11,7 +11,10 @@ export function createStatusBar(manager: SessionManager): vscode.Disposable {
   item.command = "levity.sidebar.focus";
 
   const render = () => {
-    const groups = visibleQuotaGroups(manager.usageGroups, manager.hiddenQuotaGroups());
+    // Wie die Seitenleiste: Kontingent des Anbieters, mit dem gerade gearbeitet wird
+    const groups = manager.defaultProvider() === "claude"
+      ? manager.quotaGroups("claude")
+      : visibleQuotaGroups(manager.usageGroups, manager.hiddenQuotaGroups());
     if (!groups?.length) {
       item.text = "$(sparkle) Levity";
       item.tooltip = "Levity";

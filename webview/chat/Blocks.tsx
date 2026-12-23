@@ -197,7 +197,7 @@ export function PermissionCard(props: {
   resolved: boolean; choice?: string; agentName?: string; onChoose: (requestId: number, optionId: string | null) => void;
 }) {
   const { label, detail, full } = toolSummary(props.toolCall);
-  const agent = props.agentName ?? "agy";
+  const agent = props.agentName ?? "Antigravity";
   const kind = props.toolCall.kind;
   const verb = kind === "execute" ? t("wants to run") : kind === "edit" ? t("wants to edit") : t("needs permission");
   const ds = diffs(props.toolCall);

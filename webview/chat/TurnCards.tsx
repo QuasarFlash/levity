@@ -21,7 +21,7 @@ export function ReceiptCard({ receipt }: { receipt: TurnReceipt }) {
   const cacheTone = cache ? (cache.isMiss ? "miss" : cachePct >= 50 ? "hit" : "mid") : "";
   const cacheReason = cache?.isMiss
     ? cache.missReason === "idle_gap"
-      ? t("Likely cause: idle > 5 min (cache TTL expired)")
+      ? t("Likely cause: the cache expired during a break")
       : cache.missReason === "model_switch"
         ? t("Likely cause: model changed mid-session")
         : t("Likely cause: context/prefix changed or upstream cache miss")
@@ -39,7 +39,7 @@ export function ReceiptCard({ receipt }: { receipt: TurnReceipt }) {
         <span className="receipt-title">{t("Quota receipt")}</span>
         {top
           ? <span className="receipt-main">{top.group} · {windowLabel(top.window)} <strong>+{pct(top.used)} %</strong></span>
-          : <span className="receipt-main lv-muted">{t("no measurable quota change")}</span>}
+          : !receipt.quotaUnknown && <span className="receipt-main lv-muted">{t("no measurable quota change")}</span>}
         {receipt.buckets.length > 1 && <span className="lv-muted">+{receipt.buckets.length - 1}</span>}
         {receipt.totalTokens > 0 && <span className="lv-muted">· {formatTokens(receipt.totalTokens)} {t("Tokens")}</span>}
         {cache && (

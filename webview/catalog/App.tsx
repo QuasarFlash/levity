@@ -61,7 +61,7 @@ export function App() {
         <button className="lv-btn secondary" onClick={() => send({ type: "openSidebar" })}><Icon name="list" size={12} /> {t("Manage installed")}</button>
         <button className="lv-btn secondary" title={t("Reload catalog")} aria-label={t("Reload catalog")} onClick={() => send({ type: "reload" })}><Icon name="refresh" size={12} spin={loading} /></button>
       </div>
-      <p className="cat-sub">{t("Plugins come from agy's own catalogs and are installed with agy. Levity loads the catalog only when you open this page.")}</p>
+      <p className="cat-sub">{t("Plugins come from Antigravity's own catalogs and are installed with Antigravity. Levity loads the catalog only when you open this page.")}</p>
 
       <div className="cat-tabs">
         <button type="button" aria-pressed={tab === "plugins"} className={`cat-tab ${tab === "plugins" ? "on" : ""}`} onClick={() => setTab("plugins")}><Icon name="bolt" size={12} /> {t("Plugins")}<span className="n">{plugins.length || ""}</span></button>

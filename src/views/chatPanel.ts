@@ -81,7 +81,7 @@ export interface ChatPanelHost {
   recordHandoffCopied(tokens: number): void;
   recordHandoffAnswered(): void;
   dailyGuardState(): { usedPct: number; limitPct: number };
-  ecoSettings(): { compactHintTokens: number; ecoContext: boolean };
+  ecoSettings(): { compactHintTokens: number; claudeCacheTtlMs: number; ecoContext: boolean };
   defaultConfigs(provider: ProviderId): Record<string, string>;
   setDefaultConfig(panel: ChatPanel, configId: string, value: string, category?: string): Promise<void>;
 }
@@ -100,6 +100,8 @@ export class ChatPanel {
   autoTitle = false;
   get waitingApproval(): boolean { return this.permissions.size > 0; }
   configOptions: ConfigOption[] = [];
+  /** Slash-Befehle, die der Anbieter selbst kennt. */
+  nativeCommands: ReadonlySet<string> = new Set();
   /** Was agy im laufenden Sendeversuch schon getan hat (für das Ausweichen bei leerem Kontingent). */
   readonly activity = new TurnActivity();
   /** Abbrechen wurde angefordert: nach einem Kontingent-Wechsel darf dann kein Prompt mehr rausgehen. */
@@ -130,17 +132,17 @@ export class ChatPanel {
     title: string,
     private readonly resumed: boolean,
     provider: ProviderId = "agy",
+    /** Nach einem Neuladen von VS Code: der wiederhergestellte Tab. */
+    restored?: vscode.WebviewPanel,
   ) {
     this.provider = provider;
     this.hasHistory = resumed;
     this.title = title;
-    this.panel = vscode.window.createWebviewPanel("levity.chat", title, vscode.ViewColumn.Active, {
-      enableScripts: true,
-      retainContextWhenHidden: true,
-      localResourceRoots: [vscode.Uri.joinPath(extensionUri, "dist", "webview")],
-    });
+    const options = { enableScripts: true, localResourceRoots: [vscode.Uri.joinPath(extensionUri, "dist", "webview")] };
+    this.panel = restored ?? vscode.window.createWebviewPanel("levity.chat", title, vscode.ViewColumn.Active, { ...options, retainContextWhenHidden: true });
+    if (restored) { restored.webview.options = options; restored.title = title; }
     this.panel.iconPath = vscode.Uri.joinPath(extensionUri, "media", "icon.png");
-    this.panel.webview.html = webviewHtml(this.panel.webview, extensionUri, "chat", title);
+    this.panel.webview.html = webviewHtml(this.panel.webview, extensionUri, "chat", title, resumed ? tr("Loading conversation…") : undefined);
     this.panel.webview.onDidReceiveMessage((m: unknown) => {
       void this.onMessage(m as ChatToHost).catch((e) => {
         this.post({ type: "error", message: String((e as Error)?.message ?? e) });
@@ -176,6 +178,10 @@ export class ChatPanel {
     } else if (update.sessionUpdate === "current_mode_update") {
       const mode = String((update as { currentModeId?: string }).currentModeId ?? "");
       if (mode) this.configOptions = this.configOptions.map((o) => (o.id === "mode" || o.category === "mode") ? { ...o, currentValue: mode } : o);
+    }
+    if (update.sessionUpdate === "available_commands_update") {
+      const list = (update as { availableCommands?: { name?: unknown }[] }).availableCommands;
+      if (Array.isArray(list)) this.nativeCommands = new Set(list.map((c) => String(c?.name ?? "")));
     }
     if (this.busy) {
       this.changes.observe(update); // nur eigene Antworten, nicht das Wiederladen
@@ -345,7 +351,7 @@ export class ChatPanel {
     if (!vscode.window.state.focused || !this.panel.visible) {
       this.host.notify(this, this.provider === "claude"
         ? tr("Claude needs your permission in \"{0}\".", this.title)
-        : tr("agy needs your permission in \"{0}\".", this.title), "approval");
+        : tr("Antigravity needs your permission in \"{0}\".", this.title), "approval");
     } else if (vscode.workspace.getConfiguration("levity").get<boolean>("notificationSound", false)) {
       this.post({ type: "sound", kind: "approval" });
     }
@@ -554,7 +560,7 @@ export class ChatPanel {
       // Gemini-Übergabe: läuft ganz ohne agy (src/handoff, src/views/geminiHandoff.ts)
       case "handoffPrepare": case "handoffUpdate": case "handoffCopy": case "handoffRecopy":
       case "handoffPreviewRaw": case "handoffPaste": case "handoffNeed":
-      case "handoffApply": case "handoffApplyAll": case "handoffNotebookStatus": case "handoffNotebookExport": case "handoffNotebookReveal":
+      case "handoffApply": case "handoffApplyAll": case "handoffUndoAll": case "handoffNotebookStatus": case "handoffNotebookExport": case "handoffNotebookReveal":
       case "handoffToAgy": case "handoffToAgyRaw": case "handoffSuggestAgents": case "handoffOpenExternal":
         await this.handoff().handle(m);
         break;

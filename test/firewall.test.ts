@@ -329,6 +329,9 @@ test("dailyWeeklyQuotaUsedPct aggregates max weekly delta per turn on today's lo
     }),
   ];
 
+  // Claude's own plan does not count towards the Antigravity limit
+  events.push(makeTurn({ at: todayEvening, provider: "claude", quotaDeltas: [{ group: "Claude", window: "weekly", used: 0.2 }] }));
+
   // 12 + 3.55 = 15.55
   assert.equal(dailyWeeklyQuotaUsedPct(events, now), 15.55);
 

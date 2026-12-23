@@ -11,11 +11,14 @@ import { accentColors } from "../shared/theme";
 import { packAgentPayload } from "../shared/agentPayload";
 import { EditorContextTracker } from "../editor/context";
 import { contextTextBlocks } from "../shared/contextText";
+import { expandClaudeCommand } from "../shared/claudeCommands";
+import { geminiEditsNote } from "../shared/handoffSync";
 import { buildRestartPrompt, canRestart, findReplacement, type PendingRestart } from "../shared/restart";
 import { execFile } from "node:child_process";
 import { BrainReader } from "../agents/brain";
 import { AgentDefinitions } from "../agents/definitions";
 import { AgentWatcher } from "../agents/watcher";
+import { claudeAgentDefinition, ClaudeAgentReader, ClaudeAgentWatcher } from "../agents/claudeAgents";
 import { AgentMapPanel } from "../views/agentMapPanel";
 import { ToolsCatalogService } from "./toolsService";
 import { RemoteControlService } from "./remoteService";
@@ -48,7 +51,8 @@ import { QuotaQueue } from "../features/quotaQueue";
 import { QuotaFallback, ReserveStuckError, type FallbackHint } from "../features/quotaFallback";
 import { AnalyticsStore } from "../features/analyticsStore";
 import { estimateReserveUsd, localDateKey, sessionAnalyticsMeta, type AnalyticsEvent } from "../shared/analytics";
-import { computeTurnCache, DEFAULT_COMPACT_HINT_TOKENS, isCompactCommand } from "../shared/cacheHealth";
+import { newInputTokens } from "../shared/receipt";
+import { CLAUDE_KEY_CACHE_TTL_MS, CLAUDE_PLAN_CACHE_TTL_MS, computeTurnCache, DEFAULT_COMPACT_HINT_TOKENS, isCompactCommand } from "../shared/cacheHealth";
 import { defaultConfigKey, lookupDefaultConfig, matchConfigOptionValue, orderConfigKeysForDefaults } from "../shared/defaultConfig";
 import { dailyWeeklyQuotaUsedPct, normalizeBudgetAction, normalizeWatchdogAction, normalizeWatchdogSensitivity, shouldAutoStopBudget, shouldAutoStopWatchdog, watchdogThresholds } from "../shared/firewall";
 import { CONTINUE_PROMPT, fallbackSetting, type FallbackSetting } from "../shared/fallback";
@@ -86,7 +90,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
   private usageTimer?: NodeJS.Timeout;
   private readonly brain = new BrainReader();
   private readonly agentDefs = new AgentDefinitions(() => this.workspaceFolders);
-  private watchers = new Map<string, AgentWatcher>();
+  private watchers = new Map<string, AgentWatcher | ClaudeAgentWatcher>();
   private agentMaps = new Map<string, AgentMapPanel>();
   private restarts = new Map<string, PendingRestart[]>(); // je Sitzung: angefragte Neustarts
   private replaced = new Map<string, Map<string, { id: string; model: string }>>(); // je Sitzung: alt → neu
@@ -113,6 +117,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
   private readonly editorCtx = new EditorContextTracker();
   private timers = new Set<NodeJS.Timeout>();
   private readonly meter: TurnMeter;
+  private readonly claudeMeter: TurnMeter;
   private readonly quotaQueue: QuotaQueue;
   private readonly fallback: QuotaFallback;
   private readonly reserveCoord: ReserveCoordinator;
@@ -176,6 +181,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
     }, USAGE_INTERVAL_MS);
     this.changed.event(() => this.pushTeamLive());
     this.agentsChanged.event(() => this.pushTeamLive());
+    this.claudeMeter = new TurnMeter({ freshUsage: () => this.claudeService.freshUsage(), nodes: () => [], budget: () => 0, onBudget: () => undefined, always: true });
     this.meter = new TurnMeter({
       freshUsage: () => this.freshUsage(),
       nodes: (id) => this.watchers.get(id)?.current ?? [],
@@ -316,6 +322,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
     });
     const readClaudeKey = () => void Promise.resolve(context.secrets.get(CLAUDE_KEY_SECRET)).then((k) => {
       this.claudeKeySet = !!k;
+      this.pushEcoSettingsAll();
       this.changed.fire();
     }, (e) => this.output.warn(`claude key: ${errorText(e)}`));
     readClaudeKey();
@@ -340,6 +347,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
     this.editorCtx.onDidChange((ctx) => { for (const p of this.panels) p.post({ type: "editorContext", ctx }); });
     context.subscriptions.push(vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration("levity.sidebar.hiddenQuotaGroups")) this.changed.fire();
+      if (e.affectsConfiguration("levity.defaultProvider")) { this.followedProvider = undefined; this.changed.fire(); }
       if (e.affectsConfiguration("levity.quotaFallback") || e.affectsConfiguration("levity.fallbackModel") || e.affectsConfiguration("levity.geminiReserve")) {
         this.pushFallbackAll();
         this.changed.fire();
@@ -394,16 +402,28 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
       return { groups: status.usage, error: status.error };
     }
     await this.refreshUsage();
-    if (!this.setupAuth.currentAgy) return { error: tr("agy was not found.") };
+    if (!this.setupAuth.currentAgy) return { error: tr("Antigravity CLI was not found.") };
     return { groups: this.usage, error: this.usageError };
   }
 
+  /** Anbieter des zuletzt geöffneten Chats. Nur im Speicher: Die Einstellung bleibt die Wahl des Nutzers. */
+  private followedProvider?: ProviderId;
+
+  /** Seitenleiste, Kontingent und neue Sitzungen folgen dem Chat, mit dem gerade gearbeitet wird. */
+  private followPanel(panel: ChatPanel): void {
+    if (panel.isClosed || panel.provider === this.defaultProvider()) return;
+    this.followedProvider = panel.provider;
+    if (panel.provider === "claude" && !this.claudeService.currentUsage) void this.refreshClaude();
+    this.changed.fire();
+  }
+
   defaultProvider(): ProviderId {
-    return normalizeProvider(vscode.workspace.getConfiguration("levity").get("defaultProvider"));
+    return this.followedProvider ?? normalizeProvider(vscode.workspace.getConfiguration("levity").get("defaultProvider"));
   }
 
   async setDefaultProvider(provider: ProviderId): Promise<void> {
     const next = normalizeProvider(provider);
+    this.followedProvider = next;
     const cfg = vscode.workspace.getConfiguration("levity");
     const info = cfg.inspect<ProviderId>("defaultProvider");
     const target = info?.workspaceValue !== undefined
@@ -481,6 +501,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
     if (this.claudeBusy()) return;
     await this.context.secrets.store(CLAUDE_KEY_SECRET, key);
     this.claudeKeySet = true;
+    this.pushEcoSettingsAll();
     this.output.info(`[claude] API key saved (${check.verdict})`);
     if (check.verdict === "ok") void vscode.window.showInformationMessage(tr("API key saved. Claude is ready."));
     else void vscode.window.showWarningMessage(tr("The API key could not be checked right now ({0}). It was saved anyway – Levity will see at the first use whether it works.", check.error ?? `HTTP ${check.status}`));
@@ -496,6 +517,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
     if (this.claudeBusy()) return;
     await this.context.secrets.delete(CLAUDE_KEY_SECRET);
     this.claudeKeySet = false;
+    this.pushEcoSettingsAll();
     this.output.info("[claude] API key removed");
     await this.restartClaude();
   }
@@ -717,7 +739,8 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
     const opts = await this.restoreOptions(conn, next, before, res?.configOptions ?? []);
     if (panel.isClosed) return;
     panel.attachSession(next, opts.length ? opts : before);
-    if (panel.provider !== "claude") { this.stopWatcher(id); this.startWatcher(panel); }
+    this.stopWatcher(id);
+    this.startWatcher(panel);
   }
 
   /** Modell, Modus und Denkstufe des Chats nach dem Laden wiederherstellen. */
@@ -779,7 +802,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
       // Chat läuft in der Reserve: nur deren Prozess neu starten; die Sitzung wird vor der nächsten Nachricht neu geladen
       this.reserveCoord.stop();
       panel.lastError = false;
-      panel.post({ type: "hint", message: tr("Reconnected to agy.") });
+      panel.post({ type: "hint", message: tr("Reconnected to Antigravity.") });
       this.changed.fire();
       return;
     }
@@ -792,7 +815,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
       if (claude) this.claudeService.reset(); else this.resetMain();
       failed = await this.reattach(all);
     }
-    if (!failed.has(panel)) panel.post({ type: "hint", message: claude ? tr("Reconnected to Claude.") : tr("Reconnected to agy.") });
+    if (!failed.has(panel)) panel.post({ type: "hint", message: claude ? tr("Reconnected to Claude.") : tr("Reconnected to Antigravity.") });
     this.changed.fire();
   }
 
@@ -854,6 +877,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
     for (const t of this.cancelTimers.values()) clearTimeout(t);
     this.cancelTimers.clear();
     this.meter.dispose();
+    this.claudeMeter.dispose();
     this.quotaQueue.dispose();
     this.marks.dispose();
     for (const w of this.watchers.values()) w.dispose();
@@ -974,6 +998,20 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
   private startWatcher(panel: ChatPanel): void {
     const id = panel.sessionId;
     if (!id || this.watchers.has(id)) return;
+    if (panel.provider === "claude") {
+      this.watchers.set(id, new ClaudeAgentWatcher(
+        new ClaudeAgentReader(id), () => ({ busy: panel.busy, title: panel.title }),
+        (nodes) => {
+          const packed = packAgentPayload(nodes);
+          panel.post({ type: "agents", nodes: packed.nodes, definitions: packed.definitions });
+          this.agentMaps.get(id)?.update(nodes, panel.title);
+          this.agentsChanged.fire();
+        },
+        (s) => this.output.debug(s),
+        (type) => claudeAgentDefinition(type, this.workspaceCwd),
+      ));
+      return;
+    }
     const watcher = new AgentWatcher(
       id, this.brain, this.agentDefs,
       () => ({ busy: panel.busy, title: panel.title }),
@@ -1198,7 +1236,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
     const answer = await vscode.window.showWarningMessage(
       resolvedProvider === "claude"
         ? tr("Delete the Claude session \"{0}\"? This cannot be undone.", title)
-        : tr("Delete the session \"{0}\"? This removes the conversation from agy and cannot be undone.", title),
+        : tr("Delete the session \"{0}\"? This removes the conversation from Antigravity and cannot be undone.", title),
       { modal: true }, del,
     );
     if (answer !== del) return;
@@ -1277,6 +1315,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
       panel.post({ type: "defaultConfigs", defaults: this.defaultConfigs("claude") });
       const usage = this.claudeService.currentUsage;
       if (usage) panel.post({ type: "quota", groups: usage });
+      this.startWatcher(panel);
       this.changed.fire();
     } catch (e) {
       if (!panel.isClosed) panel.post({ type: "error", message: this.claudeErrorText(e) });
@@ -1365,7 +1404,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
 
   async openSession(sessionId: string, title: string, provider?: ProviderId): Promise<void> {
     const existing = this.bySession.get(sessionId);
-    if (existing && !existing.isClosed) { existing.reveal(); return; }
+    if (existing && !existing.isClosed) { existing.reveal(); this.followPanel(existing); return; }
     const resolved: ProviderId = provider
       ?? (this.claudeService.sessions.some((s) => s.sessionId === sessionId) ? "claude" : "agy");
     await this.loadPanelSession(this.addPanel(title || tr("Session"), true, resolved), sessionId);
@@ -1393,6 +1432,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
         const usage = this.claudeService.currentUsage;
         if (usage) panel.post({ type: "quota", groups: usage });
         panel.post({ type: "replayDone" });
+        this.startWatcher(panel);
         this.changed.fire();
       } catch (e) {
         if (this.bySession.get(sessionId) === panel) this.bySession.delete(sessionId);
@@ -1465,9 +1505,33 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
     }
   }
 
-  private addPanel(title: string, resumed: boolean, provider: ProviderId = "agy"): ChatPanel {
-    const panel = new ChatPanel(this.context.extensionUri, this, title, resumed, provider);
+  /** Chat-Tab nach einem Neuladen von VS Code wiederherstellen (VS Code ruft das erst auf, wenn der Tab sichtbar wird). */
+  async restoreChat(tab: vscode.WebviewPanel, saved: unknown): Promise<void> {
+    const s = (saved && typeof saved === "object" ? saved : {}) as { sessionId?: unknown; provider?: unknown; title?: unknown };
+    const id = typeof s.sessionId === "string" && /^[\w.-]{1,128}$/.test(s.sessionId) ? s.sessionId : undefined;
+    // Nie benutzte, gelöschte oder schon offene Chats: leeren Tab schließen
+    if (!id || this.deletedSessions.has(id) || this.bySession.has(id)) { tab.dispose(); return; }
+    const provider = normalizeProvider(s.provider);
+    const title = this.customTitle(id) ?? (typeof s.title === "string" && s.title ? s.title.slice(0, 200) : tr("Session"));
+    const panel = this.addPanel(title, true, provider, tab);
+    this.register(id, panel); // sofort, damit ein Klick in der Seitenleiste keinen zweiten Tab öffnet
+    // Die Sitzungsliste kennt den Ordner der Sitzung
+    const known = provider === "claude" ? this.claudeService.sessions : this.remoteSessions;
+    if (!known.some((x) => x.sessionId === id)) {
+      try { await (provider === "claude" ? this.claudeService.refreshSessions() : this.refreshSessions()); } catch { /* Laden versucht es trotzdem */ }
+    }
+    if (!panel.isClosed) await this.loadPanelSession(panel, id);
+  }
+
+  private addPanel(title: string, resumed: boolean, provider: ProviderId = "agy", tab?: vscode.WebviewPanel): ChatPanel {
+    const panel = new ChatPanel(this.context.extensionUri, this, title, resumed, provider, tab);
     this.panels.add(panel);
+    const activate = () => {
+      this.followPanel(panel);
+      void vscode.commands.executeCommand("setContext", "levity.chatProvider", provider); // Knöpfe in der Titelleiste
+    };
+    panel.panel.onDidChangeViewState(() => { if (panel.panel.active) activate(); });
+    if (!tab || tab.active) activate();
     this.changed.fire();
     return panel;
   }
@@ -1497,13 +1561,13 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
     panel.cancelRequested = false;
     const turn = panel.turnSeq;
     const isClaude = panel.provider === "claude";
-    if (!isClaude) this.meter.start(panel, panel.sessionId);
+    (isClaude ? this.claudeMeter : this.meter).start(panel, panel.sessionId);
     let sessionId = panel.sessionId;
     const started = Date.now();
     panel.busy = true;
     panel.lastError = false;
     panel.post({ type: "turnStart" });
-    if (!isClaude) this.watchers.get(panel.sessionId)?.poke();
+    this.watchers.get(panel.sessionId)?.poke();
     this.changed.fire();
     let ok = false;
     let fromReserve = false; // Fehler der Reserve markieren nie den Google-Login als abgelaufen
@@ -1523,6 +1587,13 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
       const blocks = promptBlocks(text, mentions, extras, this.editorCtx.current);
       if (isClaude) {
         const c = await this.panelConn(panel);
+        const extra = expandClaudeCommand(text, panel.nativeCommands);
+        if (extra) blocks[0].text = extra.text;
+        if (extra?.name === "plan") {
+          // Claudes eigener Planmodus: Änderungen an Dateien sind bis zur Zustimmung gesperrt
+          const mode = panel.configOptions.find((o) => o.id === "mode" || o.category === "mode");
+          if (mode && mode.currentValue !== "plan" && mode.options.some((o) => o.value === "plan")) await this.setConfig(panel, mode.id, "plan");
+        }
         sessionId = panel.sessionId ?? sessionId;
         if (panel.cancelRequested || panel.isClosed || panel.turnSeq !== turn) {
           turnStopReason = "cancelled";
@@ -1598,7 +1669,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
         panel.post({ type: "turnEnd", stopReason: res?.stopReason ?? "end_turn", usage: res?.usage });
         if (Date.now() - started >= NOTIFY_AFTER_MS && res?.stopReason !== "cancelled") {
           if (!vscode.window.state.focused || !panel.panel.visible) {
-            this.notify(panel, tr("agy has finished in \"{0}\".", panel.title), "done");
+            this.notify(panel, tr("Antigravity has finished in \"{0}\".", panel.title), "done");
           } else if (vscode.workspace.getConfiguration("levity").get<boolean>("notificationSound", false)) {
             panel.post({ type: "sound", kind: "done" });
           }
@@ -1628,13 +1699,13 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
         const durationMs = Math.max(0, Date.now() - started);
         const nowMs = Date.now();
         const prevMeta = this.lastTurnMeta.get(sessionId);
-        const input = turnUsage?.inputTokens ?? 0;
+        const input = newInputTokens(turnUsage);
         const output = turnUsage?.outputTokens ?? 0;
         const cacheRead = turnUsage?.cachedReadTokens ?? 0;
         const thought = turnUsage?.thoughtTokens ?? 0;
         const isCompact = isCompactCommand(text);
         const cacheStats = turnExecuted && (input + cacheRead > 0)
-          ? computeTurnCache({ input, cacheRead }, prevMeta, { atMs: nowMs, model: turnModel })
+          ? computeTurnCache({ input, cacheRead }, prevMeta, { atMs: nowMs, model: turnModel }, isClaude ? this.claudeCacheTtlMs() : undefined)
           : undefined;
         if (turnExecuted && (ok || input + cacheRead > 0)) {
           if (isCompact && ok && turnStopReason !== "cancelled") this.lastTurnMeta.delete(sessionId);
@@ -1654,6 +1725,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
             workspace: turnWorkspace,
             model: isClaude && turnModel && !turnModel.toLowerCase().includes("claude") ? `claude-${turnModel}` : turnModel,
             source: fromReserve ? "reserve" : "plan",
+            ...(isClaude ? { provider: "claude" as const } : {}),
             durationMs,
             stopReason: turnStopReason,
             tokens: { input, output, cacheRead, thought, total },
@@ -1678,17 +1750,20 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
               agents: [],
               totalTokens: turnUsage?.totalTokens ?? (input + output + cacheRead),
               ms: durationMs,
+              ...(isClaude ? { quotaUnknown: true } : {}),
               cache,
             };
           }
           return undefined;
         };
         if (isClaude) {
-          const claudeReceipt = withCache(undefined);
-          if (claudeReceipt && vscode.workspace.getConfiguration("levity").get<boolean>("quotaReceipts", true)) {
-            panel.post({ type: "receipt", receipt: claudeReceipt });
-          }
-          recordTurn(undefined);
+          void this.claudeMeter.finish(panel, sessionId).catch((e) => { this.output.warn(`claude receipt: ${errorText(e)}`); return undefined; }).then((measured) => {
+            // Tokens come from the answer itself; without them only real consumption is worth a receipt
+            const withTokens = measured && { ...measured, totalTokens: turnUsage?.totalTokens ?? (input + output + cacheRead), ms: durationMs };
+            const receipt = withTokens && (cacheStats || withTokens.buckets.length) ? withCache(withTokens) : withCache(undefined);
+            if (receipt && vscode.workspace.getConfiguration("levity").get<boolean>("quotaReceipts", true)) panel.post({ type: "receipt", receipt });
+            recordTurn(receipt);
+          });
         } else {
           // Beleg: Kontingent vorher/nachher (lädt dabei auch die Anzeige neu)
           void this.meter.finish(panel, sessionId).then((receipt) => {
@@ -1816,6 +1891,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
     const ct = this.cancelTimers.get(panel);
     if (ct) { clearTimeout(ct); this.cancelTimers.delete(panel); }
     this.meter.stop(panel);
+    this.claudeMeter.stop(panel);
     this.quotaQueue.cancel(panel, false);
     const inReserve = panel.provider === "claude" ? false : this.reserveCoord.onPanelDisposed(panel);
     if (panel.sessionId) {
@@ -1883,12 +1959,16 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
     return { usedPct: this.todayWeeklyQuotaPct(), limitPct: this.dailyQuotaLimit() };
   }
 
-  ecoSettings(): { compactHintTokens: number; ecoContext: boolean } {
+  private claudeCacheTtlMs(): number {
+    return this.claudeKeySet ? CLAUDE_KEY_CACHE_TTL_MS : CLAUDE_PLAN_CACHE_TTL_MS;
+  }
+
+  ecoSettings(): { compactHintTokens: number; claudeCacheTtlMs: number; ecoContext: boolean } {
     const cfg = vscode.workspace.getConfiguration("levity");
     const rawTokens = cfg.get<number>("compactHintTokens", DEFAULT_COMPACT_HINT_TOKENS);
     const compactHintTokens = typeof rawTokens === "number" && Number.isFinite(rawTokens) && rawTokens >= 0 ? Math.round(rawTokens) : DEFAULT_COMPACT_HINT_TOKENS;
     const ecoContext = cfg.get<boolean>("ecoContext", true) !== false;
-    return { compactHintTokens, ecoContext };
+    return { compactHintTokens, claudeCacheTtlMs: this.claudeCacheTtlMs(), ecoContext };
   }
 
   private pushEcoSettingsAll(): void {
@@ -2087,7 +2167,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
 
   async replaySession(sessionId: string, title: string, initialMode: "replay" | "compare" = "replay"): Promise<void> {
     if (!isValidSessionId(sessionId) || !this.brain.exists(sessionId)) {
-      void vscode.window.showInformationMessage(tr("agy has no recorded activity for this session yet."));
+      void vscode.window.showInformationMessage(tr("Antigravity has no recorded activity for this session yet."));
       return;
     }
     try {
@@ -2095,7 +2175,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
       const events = this.analytics.readAll();
       const data = this.buildReplayData(sessionId, title, events, workspace);
       if (!data) {
-        void vscode.window.showInformationMessage(tr("agy has no recorded activity for this session yet."));
+        void vscode.window.showInformationMessage(tr("Antigravity has no recorded activity for this session yet."));
         return;
       }
       const sessions = this.listReplaySessions();
@@ -2347,6 +2427,7 @@ export class SessionManager implements ChatPanelHost, vscode.Disposable {
         provider: "claude",
         open: openIds.has(s.sessionId),
         busy: !!p?.busy,
+        agents: this.watchers.get(s.sessionId)?.runningSubagents || undefined,
         pinned: pinned.has(s.sessionId) || undefined,
         waitingApproval: p?.waitingApproval || undefined,
         lastError: p?.lastError || undefined,
@@ -2430,6 +2511,8 @@ export function promptBlocks(text: string, mentions?: Mention[], extras?: Prompt
     }
     for (const t of contextTextBlocks(ctx, extras)) blocks.push({ type: "text", text: t });
   }
+  const edited = Array.isArray(extras?.geminiEdits) ? extras.geminiEdits.filter((p) => typeof p === "string") : [];
+  if (edited.length) blocks.push({ type: "text", text: geminiEditsNote(edited) });
   for (const img of extras?.images ?? []) blocks.push({ type: "image", mimeType: img.mimeType, data: img.data });
   return blocks;
 }

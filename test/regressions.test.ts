@@ -128,7 +128,7 @@ test("markdown links with umlauts and spaces reach the host decoded, URLs stay u
 test("reserve cost: cache is not part of input, thinking is part of output (real agy numbers)", () => {
   // Messung: 2292 + 941 + 10293 = 13526 = totalTokens; 912 Denk-Tokens stecken in den 941
   const usd = estimateReserveUsd("gemini-4-neon", { input: 2292, output: 941, cacheRead: 10293, thought: 912 });
-  assert.equal(usd, Math.round((2292 * 3 + 941 * 15 + 10293 * 0.3) / 100) / 10_000);
+  assert.equal(usd, Math.round((2292 * 3 + 941 * 15 + 10293 * 0.15) / 100) / 10_000);
 });
 
 const model: ConfigOption = { id: "model", name: "Model", type: "select", currentValue: "g", options: [{ value: "g", name: "Gemini 4 Neon" }] };

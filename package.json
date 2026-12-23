@@ -2,7 +2,7 @@
   "name": "levity",
   "displayName": "Levity – Antigravity's Black Box, Agents, Quota & Claude ACP",
   "description": "%ext.description%",
-  "version": "0.10.1",
+  "version": "0.11.0",
   "publisher": "Levity",
   "license": "MIT",
   "repository": {
@@ -65,7 +65,8 @@
   "main": "./dist/extension.js",
   "l10n": "./l10n",
   "activationEvents": [
-    "onStartupFinished"
+    "onStartupFinished",
+    "onWebviewPanel:levity.chat"
   ],
   "contributes": {
     "viewsContainers": {
@@ -112,8 +113,7 @@
       },
       {
         "command": "levity.sendToGemini",
-        "title": "%cmd.sendToGemini%",
-        "category": "Levity"
+        "title": "%cmd.sendToGemini%"
       },
       {
         "command": "levity.exportNotebookPack",
@@ -347,7 +347,7 @@
         },
         {
           "command": "levity.openReplay",
-          "when": "activeWebviewPanelId == 'levity.chat'",
+          "when": "activeWebviewPanelId == 'levity.chat' && levity.chatProvider != 'claude'",
           "group": "navigation@3"
         },
         {
@@ -589,7 +589,7 @@
           },
           "levity.compactHintTokens": {
             "type": "number",
-            "default": 120000,
+            "default": 200000,
             "minimum": 0,
             "markdownDescription": "%cfg.compactHintTokens%",
             "order": 5

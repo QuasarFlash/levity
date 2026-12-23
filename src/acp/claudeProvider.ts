@@ -291,6 +291,17 @@ export class ClaudeAcpService {
     return this.usage;
   }
 
+  /** Reads the plan usage now. Undefined with an own API key or without a running session. */
+  async freshUsage(): Promise<UsageGroup[] | undefined> {
+    const conn = this.conn;
+    if (!conn?.initialized || !conn.running || this.connKey) return undefined;
+    const groups = parseClaudeQuota(await conn.request("quota/status", {}, 8_000));
+    if (!groups.length || this.conn !== conn) return undefined;
+    this.usage = groups;
+    this.deps.onChange();
+    return groups;
+  }
+
   get currentConnection(): AcpConnection | undefined {
     return this.conn;
   }

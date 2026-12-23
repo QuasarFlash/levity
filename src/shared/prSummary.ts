@@ -142,7 +142,7 @@ export function buildPrSummaryFromReplay(data: ReplayData): string {
 /** Extrahiert einen klickbaren Dateipfad + optionale Zeilennummer aus den Argumenten eines AgentStep. */
 export function extractStepFileTarget(step: AgentStep): { path: string; line?: number } | undefined {
   if (step.kind !== "tool" || !step.args) return undefined;
-  const pathKeys = ["AbsolutePath", "TargetFile", "FilePath", "Path", "File", "path", "file"];
+  const pathKeys = ["AbsolutePath", "TargetFile", "FilePath", "Path", "File", "path", "file", "file_path", "notebook_path"];
   let raw: string | undefined;
   for (const k of pathKeys) {
     const v = step.args[k];
@@ -153,7 +153,7 @@ export function extractStepFileTarget(step: AgentStep): { path: string; line?: n
   if (/^https?:\/\//i.test(raw)) return undefined;
   if (!/[\\/]/.test(raw) && !/\.[a-z0-9]{1,8}$/i.test(raw)) return undefined;
   const normalized = normalizeAgyPath(raw);
-  const lineKeys = ["StartLine", "Line", "line", "startLine", "StartLineNumber"];
+  const lineKeys = ["StartLine", "Line", "line", "startLine", "StartLineNumber", "offset"];
   let line: number | undefined;
   for (const k of lineKeys) {
     const v = step.args[k];

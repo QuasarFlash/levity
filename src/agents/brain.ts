@@ -5,6 +5,7 @@
 //     messages/*.json          → an diesen Agenten zugestellte Nachrichten
 // Alles defensiv: unbekannte oder fehlende Felder führen nie zu Fehlern, nur zu weniger Details.
 // Vermessen mit agy 1.5.27 – siehe docs/acp-capabilities.md.
+import { agentTurnStart } from "../shared/agentTimeline";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -51,6 +52,8 @@ export interface TranscriptState {
   tokens: { input: number; output: number; cache: number };
   model?: string;
   firstAt?: string;
+  /** Zeitpunkte der Nutzereingaben. */
+  turns?: string[];
   lastAt?: string;
   lastOpen: boolean; // letzter Schritt nicht abgeschlossen (status != DONE)
   /** Letzter Schritt ist eine fertige Modell-Antwort ohne Werkzeugaufrufe: der Agent hat seinen Durchlauf beendet. */
@@ -84,6 +87,7 @@ export function applyTranscriptLine(st: TranscriptState, line: Record<string, un
   if (!line || typeof line !== "object") return;
   const at = typeof line.created_at === "string" ? line.created_at : undefined;
   if (at) { st.firstAt ??= at; st.lastAt = at; }
+  if (at && line.type === "USER_INPUT") (st.turns ??= []).push(at);
   st.lastOpen = line.status !== undefined && line.status !== "DONE";
   const toolCalls = Array.isArray(line.tool_calls) ? line.tool_calls : [];
   st.turnDone = line.type === "PLANNER_RESPONSE" && line.status === "DONE" && toolCalls.length === 0;
@@ -333,6 +337,7 @@ export class BrainReader {
       }
     };
     walk(sessionId, 0);
+    nodes[0].turnAt = agentTurnStart(rootT.turns ?? [], nodes.slice(1));
     return nodes;
   }
 }

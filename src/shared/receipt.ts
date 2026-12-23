@@ -1,10 +1,13 @@
 // Kontingent-Beleg pro Antwort: Was hat die Antwort vom Kontingent verbraucht, und welcher Agent hat die Tokens erzeugt?
 // Ohne vscode-Abhängigkeit (testbar).
-import type { AgentNode, TurnReceipt, UsageGroup } from "./protocol";
+import type { AgentNode, PromptUsage, TurnReceipt, UsageGroup } from "./protocol";
 
 /** Unter dieser Änderung (Rundung in agy) zählt ein Fenster als unverändert. */
 const MIN_DELTA = 0.0005;
 const MAX_AGENTS = 6;
+
+/** New input of an answer. Claude reports the part it writes to the cache separately from inputTokens. */
+export const newInputTokens = (u: PromptUsage | undefined): number => (u?.inputTokens ?? 0) + (u?.cachedWriteTokens ?? 0);
 
 export type TokenSnapshot = Map<string, number>;
 

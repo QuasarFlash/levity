@@ -20,6 +20,7 @@ export interface RestartProps { rootId?: string; onRestart?: (agentId: string, m
 
 export const TYPE_ICONS: Record<string, string> = {
   main: "feather", self: "bot", research: "search", browser: "globe", deepagent: "brain", "review-agent": "eye",
+  Explore: "search", Plan: "brain", "web-fetch": "globe",
 };
 export const typeIcon = (typeName: string) => TYPE_ICONS[typeName] ?? "bot";
 
@@ -55,7 +56,7 @@ export function useNow(active: boolean): number {
 }
 
 const TOOL_ICONS: [RegExp, string][] = [
-  [/invoke_subagent/i, "agents"], [/search|grep|find/i, "search"], [/read|view|list/i, "eye"],
+  [/invoke_subagent|^(Agent|Task)$/, "agents"], [/search|grep|find/i, "search"], [/read|view|list/i, "eye"],
   [/write|edit|replace|create/i, "edit"], [/command|shell|run|exec/i, "terminal"], [/browser|url|fetch|web/i, "globe"],
   [/message|send|notify/i, "message"],
 ];
@@ -63,7 +64,7 @@ const toolIcon = (name: string) => TOOL_ICONS.find(([re]) => re.test(name))?.[1]
 
 function argSummary(args: Record<string, unknown> | undefined): string {
   if (!args) return "";
-  const pref = ["CommandLine", "Query", "SearchPath", "AbsolutePath", "TargetFile", "Url", "Path", "Role", "Prompt", "Message"];
+  const pref = ["CommandLine", "Query", "SearchPath", "AbsolutePath", "TargetFile", "Url", "Path", "Role", "Prompt", "Message", "file_path", "command", "pattern", "query", "url", "description", "prompt", "message"];
   for (const k of pref) {
     const v = args[k];
     if (typeof v === "string" && v.trim()) return v.trim();
@@ -157,7 +158,7 @@ function RestartSection({ node, rootId, onRestart }: { node: AgentNode; rootId?:
   if (node.replacedBy) {
     return <div className="ag-info-restart lv-muted"><Icon name="refresh" size={12} /> {t("Restarted with")} {subagentModelLabel(node.replacedBy.model)}</div>;
   }
-  if (node.state === "killed") return null;
+  if (node.noRestart || node.state === "killed") return null;
   if (!canRestart(node, rootId)) {
     return <div className="ag-info-restart lv-muted">{t("Only subagents started directly by the main agent can be restarted.")}</div>;
   }
@@ -240,6 +241,6 @@ export function HoverInfo({ node, children, onOpenFile, className, rootId, onRes
 
 /** Erklärung, warum die Agenten-Ansichten mit dieser agy-Version ausgeblendet sind. */
 export function unavailableText(s: { agyVersion?: string; testedWith: string; reason?: string }): string {
-  return `${t("Levity reads agy's internal agent data, which is not officially documented. With agy {0} its format is not recognized, so this view is hidden. Tested with agy {1}.")
+  return `${t("Levity reads Antigravity CLI's internal agent data, which is not officially documented. With Antigravity CLI {0} its format is not recognized, so this view is hidden. Tested with Antigravity CLI {1}.")
     .replace("{0}", s.agyVersion ?? "?").replace("{1}", s.testedWith)}${s.reason ? ` (${s.reason})` : ""}`;
 }

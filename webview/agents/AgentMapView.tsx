@@ -1,5 +1,5 @@
 // Wiederverwendbare Agenten-Karte (für das In-Chat-Overlay und den optionalen eigenen Tab).
-// Standard: Baumansicht ("tree") und Filter "active" (zeigt standardmäßig nur aktuell laufende Unteragenten).
+// Standard: Baumansicht ("tree") und Filter "turn" (Unteragenten der letzten Antwort, dazu alle noch laufenden).
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { AgentMessage, AgentNode, AgentSupport, SubagentModel } from "../../src/shared/protocol";
 import { analyzeAgentMap, filterAgentIds, type AgentMapFilter, type AgentMapViewMode } from "../../src/shared/agentTimeline";
@@ -28,7 +28,6 @@ export interface AgentMapViewProps {
   title: string;
   support: AgentSupport | null;
   isOverlay?: boolean;
-  defaultFilter?: AgentMapFilter;
   onClose?: () => void;
   onDockBeside?: () => void;
   onOpenDefinition: (path: string) => void;
@@ -41,7 +40,6 @@ export function AgentMapView({
   title,
   support,
   isOverlay = false,
-  defaultFilter = "active",
   onClose,
   onDockBeside,
   onOpenDefinition,
@@ -52,9 +50,7 @@ export function AgentMapView({
   const [view, setView] = useState<View>({ x: PAD, y: PAD, k: 1 });
   const [pulses, setPulses] = useState<Pulse[]>([]);
   const [manualMode, setManualMode] = useState<AgentMapViewMode | null>(null);
-  // Ohne eigene Wahl: laufende zeigen – und alle, sobald keiner mehr läuft (sonst wirkt die Karte leer)
-  const [picked, setFilter] = useState<AgentMapFilter | null>(defaultFilter === "active" ? null : defaultFilter);
-  const filter: AgentMapFilter = picked ?? (nodes.some((n) => n.parentId !== null && n.state === "running") ? "active" : "all");
+  const [filter, setFilter] = useState<AgentMapFilter>("turn");
   const [query, setQuery] = useState("");
   const seenMsgs = useRef<Set<string> | null>(null);
   const stage = useRef<HTMLDivElement>(null);
@@ -65,6 +61,7 @@ export function AgentMapView({
   const now = useNow(anyRunning);
   const byId = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
   const summary = useMemo(() => analyzeAgentMap(nodes, now), [nodes, now]);
+  const turnCount = useMemo(() => filterAgentIds(nodes, summary, "turn", "").size, [nodes, summary]);
   const viewMode: AgentMapViewMode = manualMode ?? summary.defaultView;
 
   const matchedSubIds = useMemo(
@@ -200,7 +197,7 @@ export function AgentMapView({
           </button>
         )}
         <Icon name="warn" size={22} />
-        <h2>{t("Not available with this agy version")}</h2>
+        <h2>{t("Not available with this Antigravity version")}</h2>
         <p className="lv-muted">{unavailableText(support)}</p>
       </div>
     );
@@ -287,6 +284,10 @@ export function AgentMapView({
           </div>
 
           <div className="map-filters">
+            <button type="button" className={`map-fbtn ${filter === "turn" ? "on" : ""}`} onClick={() => setFilter("turn")}
+              title={t("Subagents of the last answer that used any, and all that are still running")}>
+              {t("Latest turn")} ({turnCount})
+            </button>
             <button type="button" className={`map-fbtn ${filter === "active" ? "on" : ""} ${runningSubs > 0 ? "live" : ""}`}
               onClick={() => setFilter("active")}>
               {t("Active")} ({runningSubs})
@@ -294,11 +295,6 @@ export function AgentMapView({
             <button type="button" className={`map-fbtn ${filter === "all" ? "on" : ""}`} onClick={() => setFilter("all")}>
               {t("All")} ({subs.length})
             </button>
-            {summary.waves.length > 1 && (
-              <button type="button" className={`map-fbtn ${filter === "latest" ? "on" : ""}`} onClick={() => setFilter("latest")}>
-                {t("Latest wave")}
-              </button>
-            )}
             {summary.subagentTokens > 0 && (
               <button type="button" className={`map-fbtn ${filter === "expensive" ? "on" : ""}`} onClick={() => setFilter("expensive")}>
                 {t("Most expensive")}
@@ -333,7 +329,7 @@ export function AgentMapView({
                   <div className="map-root-top">
                     <strong>{rootNode.role || t("Main agent")}</strong>
                     <span className={`map-state ${rTone}`}>{rTone === "run" && <span className="lv-dot run" />}{stateLabel(rootNode.state)}</span>
-                    {rootNode.model && <span className="map-chip">{rootNode.model.replace(/^gemini-/i, "")}</span>}
+                    {rootNode.model && <span className="map-chip">{rootNode.model.replace(/^(gemini|claude)-/i, "")}</span>}
                   </div>
                   <div className="map-root-act">{plain(currentActivity(rootNode)) || t("Main agent")}</div>
                 </div>
@@ -391,7 +387,7 @@ export function AgentMapView({
                                 <span className="map-node-role">{n.role}</span>
                               </HoverInfo>
                               <span className={`map-state ${tone}`}>{tone === "run" && <span className="lv-dot run" />}{stateLabel(n.state)}</span>
-                              {n.model && <span className="map-chip" title={n.model}>{n.model.replace(/^gemini-/i, "")}</span>}
+                              {n.model && <span className="map-chip" title={n.model}>{n.model.replace(/^(gemini|claude)-/i, "")}</span>}
                             </div>
                             <div className="map-trow-act" title={currentActivity(n)}>
                               {plain(currentActivity(n)) || <span className="lv-muted">{n.typeName}</span>}
@@ -433,7 +429,7 @@ export function AgentMapView({
           {nodes.length === 0 && (
             <div className="map-empty">
               <Icon name="agents" size={30} />
-              <p>{t("No agents yet. When agy starts subagents, they appear here live.")}</p>
+              <p>{t("No agents yet. When the main agent starts subagents, they appear here live.")}</p>
             </div>
           )}
           <div className="map-world" style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.k})` }}>
@@ -473,7 +469,7 @@ export function AgentMapView({
                   <div className="map-node-act" title={currentActivity(n)}>{plain(currentActivity(n)) || <span className="lv-muted">{n.typeName}</span>}</div>
                   <div className="map-node-foot" title={`${n.stepCount} ${t("steps")}`}>
                     <span className={`map-state ${tone}`}>{tone === "run" && <span className="lv-dot run" />}{stateLabel(n.state)}</span>
-                    {n.model && <span className="map-chip" title={n.model}>{n.model.replace(/^gemini-/i, "")}</span>}
+                    {n.model && <span className="map-chip" title={n.model}>{n.model.replace(/^(gemini|claude)-/i, "")}</span>}
                     <span className="map-foot-meta">
                       {time && <span>{time}</span>}
                       {tok > 0 && <span>{tokens(tok)}</span>}

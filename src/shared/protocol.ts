@@ -41,9 +41,9 @@ export interface ToolCall {
 export interface AvailableCommand { name: string; description?: string; input?: { hint?: string } | null }
 
 export type SessionUpdate =
-  | { sessionUpdate: "agent_message_chunk"; content: { type: string; text?: string } }
+  | { sessionUpdate: "agent_message_chunk"; content: { type: string; text?: string }; messageId?: string }
   | { sessionUpdate: "agent_thought_chunk"; content: { type: string; text?: string } }
-  | { sessionUpdate: "user_message_chunk"; content: { type: string; text?: string } }
+  | { sessionUpdate: "user_message_chunk"; content: { type: string; text?: string; data?: string; mimeType?: string }; messageId?: string }
   | ({ sessionUpdate: "tool_call" } & ToolCall)
   | ({ sessionUpdate: "tool_call_update" } & ToolCall)
   | { sessionUpdate: "plan"; entries: { content: string; status: string; priority?: string }[] }
@@ -60,6 +60,8 @@ export interface PromptUsage {
   inputTokens?: number;
   outputTokens?: number;
   cachedReadTokens?: number;
+  /** Claude only: new tokens written to the cache. They are not part of inputTokens. */
+  cachedWriteTokens?: number;
   thoughtTokens?: number;
   totalTokens?: number;
 }
@@ -107,9 +109,11 @@ export interface AgentNode {
   prompt?: string; // Auftrag vom Elternagenten
   startedAt?: string;
   lastActivityAt?: string;
+  turnAt?: string; // nur Hauptagent: Beginn der letzten Antwort, in der Unteragenten starteten
   model?: string; // tatsächlich genutztes Modell (aus dem Transcript)
   requestedModel?: string; // Model-Wert des invoke_subagent-Aufrufs (inherit/flash_lite/flash/pro)
   workspaceMode?: string; // Workspace-Wert des invoke_subagent-Aufrufs (inherit/branch/share)
+  noRestart?: boolean; // Neustart mit anderem Modell gibt es nur bei Antigravity
   replacedBy?: { id: string; model: string }; // durch Levity mit anderem Modell neu gestartet
   tokens: { input: number; output: number; cache: number };
   stepCount: number;
@@ -124,6 +128,8 @@ export interface TurnReceipt {
   agents: { id: string; role: string; main: boolean; model?: string; tokens: number; share: number }[];
   totalTokens: number;
   ms: number;
+  /** Consumption could not be measured (e.g. own API key), so "no change" would be wrong. */
+  quotaUnknown?: boolean;
   cache?: {
     hitRate: number;
     cachedTokens: number;
@@ -298,6 +304,8 @@ export interface PromptExtras {
   selection?: boolean;
   problems?: boolean;
   images?: ImageAttachment[];
+  /** Von Gemini (Web) übernommene Dateien, von denen der Agent noch nichts weiß. */
+  geminiEdits?: string[];
 }
 
 export interface ChangedFile {
@@ -313,7 +321,9 @@ export interface ChangeSet { id: string; files: ChangedFile[] }
 // ---------- Gemini-Übergabe (src/handoff) ----------
 
 export type HandoffLevel = "question" | "normal" | "large";
-export type HandoffMode = "chat" | "review" | "edit";
+export type HandoffMode = "chat" | "plan" | "grill" | "review" | "opinion" | "edit";
+/** Freies Gespräch in Gemini (Web), erst /handoff liefert den Block für Levity. */
+export const isTalkMode = (m: HandoffMode): boolean => m === "chat" || m === "plan" || m === "grill";
 export interface HandoffMirror {
   summary?: string;
   thoughts?: string;
@@ -322,6 +332,8 @@ export interface HandoffMirror {
   toolErrors?: string;
   rels?: string[];
   sinceItemId?: string;
+  /** Erstes Paket dieses Chats: Gemini kennt noch nichts, also normal vorstellen. */
+  first?: boolean;
 }
 export interface HandoffPartView {
   key: string;
@@ -378,7 +390,7 @@ export interface HandoffEditView {
   isNew?: boolean;
   added?: number;
   removed?: number;
-  state?: "applied" | "rejected" | "failed";
+  state?: "applied" | "rejected" | "failed" | "undone";
 }
 export interface HandoffAnswerView {
   answerId: string;
@@ -390,6 +402,8 @@ export interface HandoffAnswerView {
   /** Zweite Nachforderung: lieber agy fragen. */
   suggestAgy: boolean;
   needRound: number;
+  /** Arbeitsweise des Pakets, auf das geantwortet wurde. */
+  mode?: HandoffMode;
 }
 
 // ---------- Chat-Webview ----------
@@ -444,7 +458,7 @@ export type HostToChat =
   | { type: "autoFallback"; available: boolean; reserve?: ReserveState; inReserve?: boolean }
   | { type: "budgetHit"; used: number; budget: number; autoStopped?: boolean }
   | { type: "dailyGuard"; usedPct: number; limitPct: number }
-  | { type: "ecoSettings"; compactHintTokens: number; ecoContext: boolean }
+  | { type: "ecoSettings"; compactHintTokens: number; claudeCacheTtlMs: number; ecoContext: boolean }
   | { type: "defaultConfigs"; defaults: Record<string, string> }
   | { type: "supportBanner"; reason: "subagents" | "watchdog" | "replay"; count?: number }
   | { type: "sendPrompt"; text: string; mentions?: Mention[]; extras?: PromptExtras } // wie vom Nutzer abgeschickt (z. B. „Mit agy beheben“)
@@ -454,7 +468,7 @@ export type HostToChat =
   | { type: "handoffSent"; id: string; how: HandoffOpenResult; mac: boolean; followUp: boolean }
   | { type: "handoffAnswer"; answer: HandoffAnswerView }
   | { type: "handoffNotice"; kind: "empty" | "package" | "foreign"; id?: string }
-  | { type: "handoffEditState"; answerId: string; path: string; state: "applied" | "rejected" | "failed"; reason?: string }
+  | { type: "handoffEditState"; answerId: string; path: string; state: "applied" | "rejected" | "failed" | "undone"; reason?: string }
   | { type: "handoffNotebookState"; status: HandoffNotebookStatus | null; error?: string }
   /** Befehl levity.sendToGemini: Text im Eingabefeld an die Übergabe geben. */
   | { type: "handoffRequest" }
@@ -532,6 +546,7 @@ export type ChatToHost =
   | { type: "handoffNeed"; answerId: string }
   | { type: "handoffApply"; answerId: string; path: string }
   | { type: "handoffApplyAll"; answerId: string }
+  | { type: "handoffUndoAll"; answerId: string }
   | { type: "handoffNotebookStatus" }
   | { type: "handoffNotebookExport" }
   | { type: "handoffNotebookReveal" }

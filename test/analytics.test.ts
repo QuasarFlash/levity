@@ -121,14 +121,15 @@ test("estimateReserveUsd: pricing tiers ordering, Gemini 4 rates, thought tokens
   assert.equal(cached, 0.37);
   assert.ok(cached < flash);
 
-  // Neon cacheRead uses 10% input rate ($0.30/1M)
+  // Neon cacheRead uses 5% input rate ($0.15/1M)
   const neonCached = estimateReserveUsd("gemini-4-neon", {
     input: 200_000,
     output: 100_000,
     cacheRead: 800_000,
   });
-  // uncached = 200k * 3.00 = 0.60; cache = 800k * 0.30 = 0.24; output = 1.50 => 2.34
-  assert.equal(neonCached, 2.34);
+  // uncached = 200k * 3.00 = 0.60; cache = 800k * 0.15 = 0.12; output = 1.50 => 2.22
+  assert.equal(neonCached, 2.22);
+  assert.equal(estimateReserveUsd("gemini-helium", tokens), hydrogen);
 
   // Zero tokens -> 0
   assert.equal(estimateReserveUsd("gemini-4-neon", { input: 0, output: 0, cacheRead: 0 }), 0);

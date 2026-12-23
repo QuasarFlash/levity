@@ -65,5 +65,5 @@ export function findReplacement(nodes: AgentNode[], p: PendingRestart, taken: Se
 
 /** Darf dieser Knoten neu gestartet werden? (nur direkte Kinder des Hauptagenten, nicht beendet/ersetzt) */
 export function canRestart(node: AgentNode, rootId: string | undefined): boolean {
-  return !!rootId && node.parentId === rootId && node.state !== "killed" && !node.replacedBy && !!node.prompt;
+  return !node.noRestart && !!rootId && node.parentId === rootId && node.state !== "killed" && !node.replacedBy && !!node.prompt;
 }

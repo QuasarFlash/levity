@@ -4,12 +4,12 @@
 import { createHash, randomBytes } from "node:crypto";
 import { redactSecrets, scanSecrets, type SecretFinding } from "./secrets";
 
-import type { HandoffLevel, HandoffMode } from "../shared/protocol";
+import { isTalkMode, type HandoffLevel, type HandoffMode } from "../shared/protocol";
 export type { HandoffLevel, HandoffMode };
 
 export type PartKind =
   | "question" | "selection" | "chat" | "summary" | "thoughts" | "plan" | "changes" | "toolErrors"
-  | "openFile" | "mention" | "import" | "problems" | "diff" | "knowledge" | "map" | "large" | "need";
+  | "openFile" | "mention" | "import" | "related" | "problems" | "diff" | "knowledge" | "map" | "large" | "need";
 
 /** Ein Baustein des Pakets, wie ihn context.ts liefert. */
 export interface SourcePart {
@@ -87,7 +87,7 @@ function inLevel(kind: PartKind, level: HandoffLevel): boolean {
 }
 
 /** Kürzungsreihenfolge (zuerst gekürzt → zuletzt). Frage, Auswahl, Probleme, Ergebnis und NEED-Dateien werden nie still gekürzt. */
-export const CUT_ORDER: PartKind[] = ["map", "thoughts", "import", "chat", "diff", "knowledge", "openFile", "mention"];
+export const CUT_ORDER: PartKind[] = ["map", "thoughts", "related", "import", "chat", "diff", "knowledge", "openFile", "mention"];
 const MIN_KEEP = 400; // darunter lieber ganz weglassen
 
 const TRUNC_NOTE = "[… truncated by Levity to fit the size limit]";
@@ -110,6 +110,46 @@ export function fenceFor(content: string): string {
 /** Kopfzeile, an der Levity ein Paket erkennt (z. B. wenn es noch in der Zwischenablage liegt). */
 export const PACKAGE_HEADER = "LEVITY HANDOFF";
 
+/** Arbeitsweise im Gespräch; ohne Eintrag: freie Unterhaltung. */
+/** Befehle, die der Nutzer mitten im Gemini-Gespräch tippen kann. Levity liest dort nichts mit: Gemini selbst folgt ihnen. */
+export const CHAT_COMMANDS = ["/plan", "/grill-me", "/review", "/ask", "/handoff"] as const;
+
+const CHAT_COMMAND_RULES = [
+  "Commands: at any point in this conversation the user may start a message with one of these commands. Switch at once, apply it to the rest of that message (or to the current topic if there is none), and stay in that way of working until the next command. Accept small variations such as `/grill me`.",
+  "- `/plan`: do not implement. Propose a plan with goal, assumptions, numbered steps with affected files, risks, and how to verify it. Revise it with the user.",
+  "- `/grill-me`: do not solve it yet. Ask exactly one question per message, the most important first, each with your recommended answer, until nothing important is open. Then summarize the decisions.",
+  "- `/review`: review the code or idea at hand for bugs, edge cases, regressions, security issues, and missing tests, sorted by severity.",
+  "- `/ask`: back to a normal conversation.",
+  "- `/handoff`: reply with the Levity block described here, covering everything agreed so far. After `/plan` or `/grill-me`, put the agreed plan or specification into @@ANSWER and leave out @@EDIT.",
+];
+
+/** Auftrag für Antworten, die sofort als Block kommen. */
+const BLOCK_FOCUS: Partial<Record<HandoffMode, string>> = {
+  review: "Focus on bugs, edge cases, regressions, security issues, and missing tests. Sort findings by severity; keep praise brief.",
+  opinion: [
+    "Give a SECOND OPINION: another AI coding agent just made the changes below, and the user decides now whether to keep them. Judge independently; do not trust the agent's own summary.",
+    "Check against what the user asked for (the \"User:\" messages): is it solved, is anything broken, missing, or unnecessary? Also check the touched functions against the project rules given below and report violations, even if the change did not cause them. Base findings on the diff and files shown, and say so when you cannot judge something from them.",
+    "In @@ANSWER start with a bold verdict on its own line (keep, keep after fixes, or undo) and leave an empty line after it. Then list at most five findings by severity, each with file, problem, and consequence. If there are no real problems, say so in one sentence and invent none.",
+    "Add @@EDIT only for small, certain fixes of real problems. Answer in the language of the user's messages.",
+  ].join("\n"),
+};
+
+const TALK_FOCUS: Partial<Record<HandoffMode, string>> = {
+  plan: [
+    "Work in PLAN mode: do not write the implementation yet. Read the project data, then propose a plan the user can review:",
+    "goal, assumptions, numbered steps with the affected files, risks, and how to verify the result. Name real alternatives briefly and recommend one.",
+    "If something essential is unclear, ask at most three questions first. Revise the plan with the user until they agree.",
+    "In the `/handoff` block put the agreed plan into @@ANSWER so a coding agent can carry it out step by step, and leave out @@EDIT.",
+  ].join("\n"),
+  grill: [
+    "Work in GRILL ME mode: do not solve the task yet. Interview the user until the task is really clear.",
+    "Ask exactly ONE question per message, the most important open one first. Give your recommended answer with it, so the user can just agree. Never ask what the project data already answers.",
+    "Challenge vague goals, hidden assumptions, edge cases, and scope. When nothing important is open, say so, summarize the decisions, and suggest typing `/handoff`.",
+    "In the `/handoff` block put the agreed specification into @@ANSWER (goal, decisions, out of scope, acceptance criteria), and leave out @@EDIT.",
+  ].join("\n"),
+};
+
+/** Zaun aus Tilden: In einem Backtick-Block verschluckt die Gemini-Web-App Zeilenumbrüche zwischen zwei Backticks im Code (Template-Strings). */
 export function answerFormat(id: string, mode: HandoffMode = "edit"): string {
   const checkpoint = [
     `@@LEVITY ${id}`,
@@ -125,6 +165,7 @@ export function answerFormat(id: string, mode: HandoffMode = "edit"): string {
   ];
   const coreRules = [
     "- Answer in the same language as the Question.",
+    "- @@ANSWER holds only the finished answer, short and clear: no thinking aloud and no options you rejected.",
     "- Do NOT copy `[REDACTED ...]` placeholders into @@REPLACE blocks.",
     "- Never omit code with placeholders like `// ... existing code ...`; preserve exact indentation.",
     "- @@EDIT and @@NEED are optional and may repeat. Each @@EDIT is followed by @@SEARCH and @@REPLACE.",
@@ -134,12 +175,13 @@ export function answerFormat(id: string, mode: HandoffMode = "edit"): string {
     "- If a line in your answer or code starts with @@, write @@@ instead; Levity removes the extra @.",
     "- Levity shows every change to the user for approval and never runs commands.",
   ];
-  if (mode === "chat") {
+  if (isTalkMode(mode)) {
     return [
+      ...(TALK_FOCUS[mode] ? [TALK_FOCUS[mode], ""] : []),
       "Chat naturally in normal Markdown (no code-block wrapper needed for regular replies) so the user can think through the problem with you over multiple rounds.",
       "Answer in the same language as the Question.",
       "",
-      `ONLY when the user writes \`/handoff\` (or explicitly asks for a Levity handoff package), reply with exactly ONE code block fenced with four backticks (\`\`\`\`) containing:`,
+      `ONLY when the user writes \`/handoff\` (or explicitly asks for a Levity handoff package), reply with exactly ONE code block fenced with four tildes and the language tag "text" containing the following. Open it with a line ~~~~text and close it with a line ~~~~ (never use backticks for this fence: they break code that contains backticks):`,
       "",
       ...checkpoint,
       "",
@@ -147,20 +189,23 @@ export function answerFormat(id: string, mode: HandoffMode = "edit"): string {
       `- Start with "@@LEVITY ${id}" and finish with "@@END". Every marker stands alone at the start of its line.`,
       "- Keep @@ANSWER crisp and actionable so Levity's local agent (or the user) can execute right away: goal, decisions made, affected files, acceptance criteria, open questions.",
       ...coreRules.slice(1),
+      "",
+      ...CHAT_COMMAND_RULES,
     ].join("\n");
   }
-  const focus = mode === "review"
-    ? "Focus on bugs, edge cases, regressions, security issues, and missing tests. Sort findings by severity; keep praise brief."
-    : undefined;
+  const focus = BLOCK_FOCUS[mode];
   return [
     ...(focus ? [focus, ""] : []),
-    "Reply with exactly ONE code block fenced with four backticks (````). Put this inside it:",
+    "Reply with exactly ONE code block fenced with four tildes and the language tag `text`. Open it with a line ~~~~text and close it with a line ~~~~ (never use backticks for this fence: they break code that contains backticks). Put this inside it:",
     "",
     ...checkpoint,
     "",
     "Rules:",
     `- Start with "@@LEVITY ${id}" and finish with "@@END". Every marker stands alone at the start of its line.`,
-    ...coreRules,
+    ...(mode === "opinion" ? coreRules.slice(1) : coreRules),
+    "",
+    "This format is required for your reply to THIS message. If the user keeps chatting afterwards, answer in normal Markdown and use the block again only for `/handoff`.",
+    ...CHAT_COMMAND_RULES,
   ].join("\n");
 }
 
@@ -168,7 +213,7 @@ const LABEL_FOR: Partial<Record<PartKind, string>> = {
   selection: "Selected code", chat: "Recent chat context",
   summary: "Levity execution result", thoughts: "Levity thoughts & reasoning", plan: "Levity plan status",
   changes: "Files changed by Levity", toolErrors: "Failed tool/test output",
-  openFile: "Open file", mention: "File", import: "Imported file", problems: "Problems",
+  openFile: "Open file", mention: "File", import: "Imported file", related: "File that seems to match the question", problems: "Problems",
   diff: "Current changes (git diff)", knowledge: "Project knowledge", map: "Project map", large: "File", need: "Requested file",
 };
 
@@ -206,6 +251,8 @@ export function buildPackage(question: string, sources: SourcePart[], o: BuildOp
 
   const render = (): string => {
     const mode: HandoffMode = o.mode ?? "edit";
+    // Nachgereichte Dateien: Gemini steckte schon mitten in der Übergabe, also sofort der Block statt noch einmal /handoff
+    const talk = isTalkMode(mode) && !o.needRound;
     const lines: string[] = [];
     lines.push(`${PACKAGE_HEADER} ${o.id}`);
     lines.push(o.isMirror
@@ -213,17 +260,18 @@ export function buildPackage(question: string, sources: SourcePart[], o: BuildOp
       : "This message was put together by the user with Levity, a VS Code extension, so you can answer a question about their software project. The user copies your reply back into VS Code.");
     lines.push("");
     lines.push("## Question");
-    lines.push(qText.trim() || (o.isMirror ? "(mirror update – review what Levity did and suggest the next step)" : "(no question text – explain the selected code)"));
+    lines.push(qText.trim() || (mode === "opinion" ? "(second opinion – should the user keep the latest changes?)" : o.isMirror ? "(mirror update – review what Levity did and suggest the next step)" : "(no question text – explain the selected code)"));
     if (o.needRound) {
       lines.push("");
-      lines.push("The files you asked for with @@NEED are included below. Now answer the question above.");
+      lines.push("The files you asked for with @@NEED are included below, together with the current state of files you already suggested changes for. The user may have applied those changes: compare with the files below, use their current text in @@SEARCH, and do not repeat changes that are already there. Now finish the task and reply with the complete Levity block right away, without waiting for `/handoff`.");
+      if (mode === "plan" || mode === "grill") lines.push("Put the agreed plan or specification into @@ANSWER and leave out @@EDIT.");
     } else if (slimActive) {
       lines.push("");
       lines.push("Slim handoff: static project knowledge and project map are omitted because the Levity Notebook Pack is attached to this Gemini Notebook. Always rely on the live files below for exact @@SEARCH / @@REPLACE blocks.");
     }
     lines.push("");
-    lines.push(mode === "chat" ? "## Conversation & /handoff format" : "## Answer format (required)");
-    lines.push(answerFormat(o.id, mode));
+    lines.push(talk ? "## Conversation & /handoff format" : "## Answer format (required)");
+    lines.push(answerFormat(o.id, isTalkMode(mode) && !talk ? "edit" : mode));
     const data = work.filter((w) => w.src.kind !== "question" && !w.excluded && !w.known && !w.dropped);
     const hasSel = data.some((w) => w.src.kind === "selection" && w.src.rel);
     const selRel = hasSel ? data.find((w) => w.src.kind === "selection")?.src.rel : undefined;
@@ -244,9 +292,9 @@ export function buildPackage(question: string, sources: SourcePart[], o: BuildOp
       lines.push(`Already shared earlier in this conversation and unchanged (not repeated): ${knownParts.map((w) => w.src.rel ?? w.src.label).join(", ")}.`);
     }
     lines.push("");
-    lines.push(mode === "chat"
-      ? `Reminder: answer normally in Markdown. When the user writes \`/handoff\`, respond with one four-backtick block from "@@LEVITY ${o.id}" to "@@END".`
-      : `Reminder: answer with one block fenced with four backticks, from "@@LEVITY ${o.id}" to "@@END", as described above.`);
+    lines.push(talk
+      ? `Reminder: answer normally in Markdown. When the user writes \`/handoff\`, respond with one block fenced with ~~~~text and ~~~~, from "@@LEVITY ${o.id}" to "@@END".`
+      : `Reminder: answer with one block fenced with ~~~~text and ~~~~, from "@@LEVITY ${o.id}" to "@@END", as described above.`);
     return lines.join("\n");
   };
 
@@ -254,7 +302,9 @@ export function buildPackage(question: string, sources: SourcePart[], o: BuildOp
   let total = estimateTokens(text);
   // Budget nur für "Normal"; "Groß" warnt nur, "Nur Frage" ist ohnehin klein
   if (o.level === "normal" && total > budget) {
-    for (const kind of CUT_ORDER) {
+    // Zweite Meinung: Der Diff ist die Hauptsache und wird zuletzt gekürzt
+    const order = o.mode === "opinion" ? [...CUT_ORDER.filter((k) => k !== "diff"), "diff" as const] : CUT_ORDER;
+    for (const kind of order) {
       for (const w of [...work].reverse()) {
         if (total <= budget) break;
         if (w.src.kind !== kind || w.excluded || w.known || w.dropped) continue;

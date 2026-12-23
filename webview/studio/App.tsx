@@ -230,7 +230,7 @@ function AgentsTab({ agents, drafts, open, onChange, onDiscard, onSave, hasWs, s
             <span className="st-unsaved">{t("Unsaved changes")}</span>
           </button>
         ))}
-        {agents.length === 0 && <p className="lv-muted st-empty">{t("No custom agents yet. Create one – agy can then delegate work to it.")}</p>}
+        {agents.length === 0 && <p className="lv-muted st-empty">{t("No custom agents yet. Create one – Antigravity can then delegate work to it.")}</p>}
         {agents.map((x) => (
           <button key={x.path} className={`st-item ${edit?.path === x.path ? "on" : ""}`} aria-current={edit?.path === x.path} onClick={() => open(fileDraft(x))}>
             <span className="st-item-name"><span className="st-dot" style={{ ["--tr-hue" as string]: String(agentHue(x.name)) }} />{x.name}</span>
@@ -246,7 +246,7 @@ function AgentsTab({ agents, drafts, open, onChange, onDiscard, onSave, hasWs, s
       {!a ? (
         <div className="st-placeholder lv-muted">
           <Icon name="bot" size={28} />
-          <p>{t("Custom agents are Markdown files agy reads from .agents/agents (this workspace) or ~/.gemini/config/agents (all projects). Pick one or create a new agent.")}</p>
+          <p>{t("Custom agents are Markdown files Antigravity reads from .agents/agents (this workspace) or ~/.gemini/config/agents (all projects). Pick one or create a new agent.")}</p>
           <div className="st-starters">
             <div className="st-starters-title">{t("1-click starter templates")}</div>
             <div className="st-starters-grid">
@@ -275,7 +275,7 @@ function AgentsTab({ agents, drafts, open, onChange, onDiscard, onSave, hasWs, s
               </select>
             </label>
           </div>
-          <label><span>{t("Description")} <span className="lv-muted">– {t("agy reads it to decide when to delegate")}</span></span>
+          <label><span>{t("Description")} <span className="lv-muted">– {t("Antigravity reads it to decide when to delegate")}</span></span>
             <textarea rows={2} value={a.description} onChange={(e) => set({ description: e.target.value })} required />
           </label>
           <div className="st-field">
@@ -289,7 +289,7 @@ function AgentsTab({ agents, drafts, open, onChange, onDiscard, onSave, hasWs, s
             </div>
           </div>
           <div className="st-field">
-            <span>{t("Allowed tools")} <span className="lv-muted">– {t("none selected: agy decides")}</span></span>
+            <span>{t("Allowed tools")} <span className="lv-muted">– {t("none selected: Antigravity decides")}</span></span>
             <div className="st-chips">
               {[...new Set([...KNOWN_TOOLS, ...a.tools])].map((tool) => (
                 <button type="button" key={tool} className={`st-chip ${a.tools.includes(tool) ? "on" : ""}`} aria-pressed={a.tools.includes(tool)}
@@ -310,7 +310,7 @@ function AgentsTab({ agents, drafts, open, onChange, onDiscard, onSave, hasWs, s
               </select>
             </label>
             <div className="st-checks">
-              <label className="st-check"><input type="checkbox" checked={a.subagent} onChange={(e) => set({ subagent: e.target.checked })} /> {t("agy may start it as a subagent")}</label>
+              <label className="st-check"><input type="checkbox" checked={a.subagent} onChange={(e) => set({ subagent: e.target.checked })} /> {t("Antigravity may start it as a subagent")}</label>
               <label className="st-check"><input type="checkbox" checked={a.mainAgent} onChange={(e) => set({ mainAgent: e.target.checked })} /> {t("Selectable as main agent (/agents)")}</label>
             </div>
           </div>

@@ -131,7 +131,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider, vscode.Dispo
       case "toolAdd": {
         const items = [
           { label: `$(add) ${tr("Add your own MCP server, plugin or skill")}`, run: async () => this.manager.openCatalog("custom") },
-          { label: `$(watch) ${tr("New schedule (agy guides you)")}`, run: () => this.manager.scheduleNew() },
+          { label: `$(watch) ${tr("New schedule (Antigravity guides you)")}`, run: () => this.manager.scheduleNew() },
           { label: `$(star-empty) ${tr("Discover plugins & MCP servers")}`, run: async () => this.manager.openCatalog() },
         ];
         const pick = await vscode.window.showQuickPick(items, { title: tr("Levity – MCP & plugins") });

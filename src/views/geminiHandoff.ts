@@ -156,9 +156,9 @@ function spawnDetached(cmd: string, args: string[]): Promise<boolean> {
   });
 }
 
-function runDrawerScript(focusOnly: boolean, waitMs?: number): Promise<boolean> {
+function runDrawerScript(focusOnly: boolean, waitMs?: number, newWindow = false): Promise<boolean> {
   if (process.platform === "win32") {
-    const script = buildWindowsDrawerScript({ focusOnly, waitMs });
+    const script = buildWindowsDrawerScript({ focusOnly, waitMs, newWindow });
     return new Promise((resolve) => {
       execFile(
         "powershell.exe",
@@ -181,12 +181,11 @@ function runDrawerScript(focusOnly: boolean, waitMs?: number): Promise<boolean> 
 
 async function launchGeminiApp(url: string): Promise<boolean> {
   if (url !== GEMINI_URL) return false;
-  // If a Gemini app window is already open, dock it as a right drawer & focus it instead of spawning a duplicate.
-  if (await runDrawerScript(false, 0)) return true;
+  // Neuer Gemini-Chat = neues Fenster: In einem schon offenen läuft vielleicht ein ganz anderes Gespräch.
   for (const c of appLaunchCandidates(GEMINI_URL, process.platform, process.env)) {
     if (c.checkPath && !fs.existsSync(c.checkPath)) continue;
     if (await spawnDetached(c.cmd, c.args)) {
-      void runDrawerScript(false, 4500);
+      void runDrawerScript(false, 4500, true);
       return true;
     }
   }
@@ -378,6 +377,8 @@ export class GeminiHandoff {
   private allowProblems = true;
   /** Im Editor eingefügt, aber nicht gespeichert (Text danach): beim nächsten Versuch nur noch speichern. */
   private readonly unsaved = new Map<string, string>();
+  /** Stand vor und nach jeder übernommenen Änderung (before fehlt = neue Datei). */
+  private readonly undo = new Map<string, { abs: string; before?: string; after: string }>();
 
   /**
    * Planen gegen den Text, wie VS Code ihn liest (Kodierung, BOM): Die Datei wird dafür geöffnet.
@@ -475,6 +476,8 @@ export class GeminiHandoff {
         return this.apply(m.answerId, m.path);
       case "handoffApplyAll":
         return this.applyAll(m.answerId);
+      case "handoffUndoAll":
+        return this.undoAll(m.answerId);
       case "handoffNotebookStatus": {
         const res = getNotebookPackStatus();
         this.panel.post({ type: "handoffNotebookState", status: res.status, error: res.error });
@@ -517,7 +520,7 @@ export class GeminiHandoff {
     const useSel = !!(m.extras?.selection && ctx?.selection);
     let question = (m.question ?? "").trim();
     if (!question && !useSel && !m.mirror) {
-      question = (await vscode.window.showInputBox({ title: tr("Ask Gemini (Web)"), prompt: tr("What should Gemini answer? Levity adds the project context.") }))?.trim() ?? "";
+      question = (await vscode.window.showInputBox({ title: "Levity Relay", prompt: tr("What should Gemini answer? Levity adds the project context.") }))?.trim() ?? "";
       if (!question) return;
     }
     this.allowProblems = m.extras ? m.extras.problems !== false : true;
@@ -567,24 +570,71 @@ export class GeminiHandoff {
         const now = await this.planFresh(answerId, rel);
         if (!now.plan || now.plan.before !== shown.before || now.plan.after !== shown.after) { fail(tr("the file changed in the meantime – review the diff again")); return; }
         const uri = vscode.Uri.file(now.abs!);
-        const edit = new vscode.WorkspaceEdit();
-        if (now.plan.isNew) {
-          edit.createFile(uri, { ignoreIfExists: false, contents: Buffer.from(now.plan.after, "utf8") });
-        } else {
-          const doc = await vscode.workspace.openTextDocument(uri);
-          edit.replace(uri, new vscode.Range(doc.positionAt(0), doc.positionAt(doc.getText().length)), now.plan.after);
-        }
-        const ok = await vscode.workspace.applyEdit(edit);
-        if (!ok) { fail(tr("the change could not be applied")); return; }
-        this.markDecided(answerId, rel);
-        this.panel.post({ type: "handoffEditState", answerId, path: rel, state: "applied" });
+        const error = await this.write(answerId, rel, now.abs!, now.plan);
+        if (error) { fail(error); return; }
         const targetCol = geminiTabOpen() ? this.panel.viewColumn() : vscode.ViewColumn.Beside;
         await vscode.window.showTextDocument(uri, { preview: true, preserveFocus: true, viewColumn: targetCol });
       })().catch((e) => fail(String((e as Error)?.message ?? e)));
     });
   }
 
-  /** Alle noch offenen Änderungen frisch gegen den aktuellen Stand planen, einmal bestätigen, anwenden und speichern. */
+  /** Geplante Änderung schreiben und speichern; Rückgabe = Fehlertext. Merkt sich den Stand davor für "Rückgängig". */
+  private async write(answerId: string, rel: string, abs: string, plan: { isNew: boolean; after: string }): Promise<string | undefined> {
+    const uri = vscode.Uri.file(abs);
+    const key = `${answerId}\n${rel}`;
+    const edit = new vscode.WorkspaceEdit();
+    let before: string | undefined;
+    if (plan.isNew) {
+      edit.createFile(uri, { ignoreIfExists: false, contents: Buffer.from(plan.after, "utf8") });
+    } else {
+      const doc = await vscode.workspace.openTextDocument(uri);
+      before = doc.getText();
+      edit.replace(uri, new vscode.Range(doc.positionAt(0), doc.positionAt(before.length)), plan.after);
+    }
+    if (!(await vscode.workspace.applyEdit(edit))) return tr("the change could not be applied");
+    const doc = await vscode.workspace.openTextDocument(uri);
+    while (this.undo.size >= 200) this.undo.delete(this.undo.keys().next().value!);
+    this.undo.set(key, { abs, before, after: doc.getText() });
+    if (doc.isDirty && !(await doc.save())) {
+      this.unsaved.set(key, doc.getText());
+      return tr("the change could not be saved");
+    }
+    // Formatieren beim Speichern gehört zur Änderung
+    this.undo.set(key, { abs, before, after: doc.getText() });
+    this.markDecided(answerId, rel);
+    this.panel.post({ type: "handoffEditState", answerId, path: rel, state: "applied" });
+    return undefined;
+  }
+
+  /** Übernommene Änderungen dieser Antwort zurücknehmen – nur Dateien, die seitdem niemand verändert hat. */
+  private async undoAll(answerId: string): Promise<void> {
+    const kept: string[] = [];
+    for (const [key, u] of [...this.undo]) {
+      if (!key.startsWith(`${answerId}\n`)) continue;
+      const rel = key.slice(answerId.length + 1);
+      try {
+        const uri = vscode.Uri.file(u.abs);
+        const doc = await vscode.workspace.openTextDocument(uri);
+        if (doc.getText() !== u.after) { kept.push(rel); continue; }
+        if (u.before === undefined) {
+          await vscode.workspace.fs.delete(uri, { useTrash: true });
+        } else {
+          const edit = new vscode.WorkspaceEdit();
+          edit.replace(uri, new vscode.Range(doc.positionAt(0), doc.positionAt(doc.getText().length)), u.before);
+          if (!(await vscode.workspace.applyEdit(edit)) || !(await doc.save())) { kept.push(rel); continue; }
+        }
+        this.undo.delete(key);
+        this.unsaved.delete(key);
+        this.decidedEdits.get(answerId)?.delete(rel);
+        this.panel.post({ type: "handoffEditState", answerId, path: rel, state: "undone" });
+      } catch {
+        kept.push(rel);
+      }
+    }
+    if (kept.length) void vscode.window.showWarningMessage(tr("Not undone, because these files changed in the meantime: {0}", kept.join(", ")));
+  }
+
+  /** Alle noch offenen Änderungen frisch gegen den aktuellen Stand planen, anwenden und speichern. Der Klick ist die Zustimmung. */
   private async applyAll(answerId: string): Promise<void> {
     const decided = this.decidedEdits.get(answerId);
     const rels = this.session.applicablePaths(answerId).filter((rel) => !decided?.has(rel));
@@ -592,18 +642,6 @@ export class GeminiHandoff {
       void vscode.window.showInformationMessage(tr("No suggested changes are left to apply."));
       return;
     }
-    const confirm = tr("Apply & save all");
-    const detail = [
-      rels.map((rel) => `• ${rel}`).join("\n"),
-      tr("All listed files will be updated and saved directly on disk (undoable via Ctrl+Z or Git)."),
-    ].join("\n\n");
-    const picked = await vscode.window.showWarningMessage(
-      tr("Apply and save {0} suggested changes?", rels.length),
-      { modal: true, detail },
-      confirm,
-    );
-    if (picked !== confirm) return;
-
     for (const rel of rels) {
       const fail = (reason: string) => this.panel.post({ type: "handoffEditState", answerId, path: rel, state: "failed", reason });
       try {
@@ -631,28 +669,8 @@ export class GeminiHandoff {
           fail(reasonText(now.reason ?? "nothing to change"));
           continue;
         }
-        const uri = vscode.Uri.file(now.abs);
-        const edit = new vscode.WorkspaceEdit();
-        if (now.plan.isNew) {
-          edit.createFile(uri, { ignoreIfExists: false, contents: Buffer.from(now.plan.after, "utf8") });
-        } else {
-          const doc = await vscode.workspace.openTextDocument(uri);
-          edit.replace(uri, new vscode.Range(doc.positionAt(0), doc.positionAt(doc.getText().length)), now.plan.after);
-        }
-        const ok = await vscode.workspace.applyEdit(edit);
-        if (!ok) {
-          fail(tr("the change could not be applied"));
-          continue;
-        }
-        const doc = await vscode.workspace.openTextDocument(uri);
-        const saved = await doc.save();
-        if (!saved) {
-          this.unsaved.set(key, doc.getText());
-          fail(tr("the change could not be saved"));
-          continue;
-        }
-        this.markDecided(answerId, rel);
-        this.panel.post({ type: "handoffEditState", answerId, path: rel, state: "applied" });
+        const error = await this.write(answerId, rel, now.abs, now.plan);
+        if (error) fail(error);
       } catch (e) {
         fail(String((e as Error)?.message ?? e));
       }

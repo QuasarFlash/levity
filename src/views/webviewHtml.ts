@@ -7,8 +7,28 @@ function escapeHtml(s: string): string {
   return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 }
 
-/** Baut das HTML-Gerüst für eine Webview mit strenger CSP. `entry` = "sidebar" | "chat" | ... */
-export function webviewHtml(webview: vscode.Webview, extensionUri: vscode.Uri, entry: string, title: string): string {
+let loaderParts: { css: string; logo: string } | undefined;
+
+/** Ladebildschirm als fertiges HTML: steht ab dem ersten Bild da, lange bevor das Skript des Chats läuft. */
+function loaderHtml(base: vscode.Uri, text: string): string {
+  try {
+    loaderParts ??= {
+      css: fs.readFileSync(vscode.Uri.joinPath(base, "loader.css").fsPath, "utf8"),
+      logo: fs.readFileSync(vscode.Uri.joinPath(base, "logo.png").fsPath).toString("base64"),
+    };
+  } catch { return ""; }
+  return `<style>${loaderParts.css}</style>
+<div id="lv-loader" class="lv-loader" role="status">
+<div class="sp-stage" aria-hidden="true"><div class="sp-ring"></div><div class="sp-glow"></div><img class="sp-logo" src="data:image/png;base64,${loaderParts.logo}" alt=""></div>
+<div class="lv-loader-text">${escapeHtml(text)}</div>
+</div>`;
+}
+
+/**
+ * Baut das HTML-Gerüst für eine Webview mit strenger CSP. `entry` = "sidebar" | "chat" | ...
+ * Mit `loading` zeigt die Seite sofort den Ladebildschirm; die Oberfläche nimmt ihn selbst wieder weg.
+ */
+export function webviewHtml(webview: vscode.Webview, extensionUri: vscode.Uri, entry: string, title: string, loading?: string): string {
   const base = vscode.Uri.joinPath(extensionUri, "dist", "webview");
   const script = webview.asWebviewUri(vscode.Uri.joinPath(base, `${entry}.js`));
   const cssPath = vscode.Uri.joinPath(base, `${entry}.css`);
@@ -28,6 +48,12 @@ export function webviewHtml(webview: vscode.Webview, extensionUri: vscode.Uri, e
     `font-src ${webview.cspSource}`,
     imgSrc,
   ].join("; ");
+  const styles = css ? `<link rel="stylesheet" href="${css}">` : "";
+  const loader = loading ? loaderHtml(base, loading) : "";
+  // Ein <link> hält das erste Bild auf, bis die Datei da ist; per Skript eingefügt tut er das nicht
+  const lateStyles = css
+    ? `<script nonce="${nonce}">{const l=document.createElement("link");l.rel="stylesheet";l.href=${JSON.stringify(String(css)).replace(/</g, "\\u003c")};document.head.append(l)}</script>`
+    : "";
   return `<!DOCTYPE html>
 <html lang="${uiLanguage()}">
 <head>
@@ -35,10 +61,10 @@ export function webviewHtml(webview: vscode.Webview, extensionUri: vscode.Uri, e
 <meta http-equiv="Content-Security-Policy" content="${csp}">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>${escapeHtml(title)}</title>
-${css ? `<link rel="stylesheet" href="${css}">` : ""}
+${loader ? "" : styles}
 </head>
 <body>
-<div id="root"></div>
+${loader ? `${loader}\n${lateStyles}\n` : ""}<div id="root"></div>
 <script nonce="${nonce}">${i18nScript()}</script>
 <script type="module" nonce="${nonce}" src="${script}"></script>
 </body>

@@ -21,10 +21,11 @@ export interface TurnAnalyticsEvent {
   workspace?: string; // basename only
   model?: string;
   source: "plan" | "reserve";
+  provider?: "claude"; // Claude's own plan, not Antigravity quota
   durationMs: number;
   stopReason?: string;
   tokens: {
-    input: number;
+    input: number; // uncached, including what is newly written to the cache
     output: number;
     cacheRead: number;
     thought: number;
@@ -141,11 +142,12 @@ interface ModelRates {
   output: number;
 }
 
-// Listenpreise der Gemini API in $ pro 1 M Tokens (Stand Dezember 2026, ai.google.dev/pricing).
-// Cache-Lesen rechnen wir mit 10 % des Eingabepreises – lieber etwas zu hoch als zu niedrig.
-const RATES_CARBON: ModelRates = { input: 4.0, cacheRead: 0.4, output: 20.0 };
-const RATES_NEON: ModelRates = { input: 3.0, cacheRead: 0.3, output: 15.0 };
-const RATES_HYDROGEN: ModelRates = { input: 1.5, cacheRead: 0.15, output: 7.5 };
+// Listenpreise der Gemini API in $ pro 1 M Tokens (Stand Dezember 2026, aistudio.google.com/docs/pricing).
+// Gemini 4 berechnet gelesenen Cache mit 5 % des Eingabepreises.
+// Ab 12. Januar 2027 kostet Cache-Schreiben das 1,25-Fache; dafür fehlt in den Nutzungsdaten noch eine Zahl.
+const RATES_CARBON: ModelRates = { input: 4.0, cacheRead: 0.2, output: 20.0 };
+const RATES_NEON: ModelRates = { input: 3.0, cacheRead: 0.15, output: 15.0 };
+const RATES_HYDROGEN: ModelRates = { input: 1.5, cacheRead: 0.075, output: 7.5 };
 const RATES_FLASH_LITE: ModelRates = { input: 0.1, cacheRead: 0.025, output: 0.4 };
 const RATES_FLASH: ModelRates = { input: 0.3, cacheRead: 0.075, output: 2.5 };
 const RATES_PRO: ModelRates = { input: 1.25, cacheRead: 0.31, output: 10.0 };
@@ -206,7 +208,7 @@ function ratesForModel(model: string | undefined): ModelRates {
   if (!model) return RATES_DEFAULT;
   if (/carbon/i.test(model)) return RATES_CARBON;
   if (/neon/i.test(model)) return RATES_NEON;
-  if (/hydrogen/i.test(model)) return RATES_HYDROGEN;
+  if (/hydrogen|helium/i.test(model)) return RATES_HYDROGEN;
   if (/flash[-_ ]?lite/i.test(model)) return RATES_FLASH_LITE;
   if (/flash/i.test(model)) return RATES_FLASH;
   if (/pro/i.test(model)) return RATES_PRO;

@@ -1,4 +1,6 @@
 // Brücke zur Webview-API von VS Code (darf nur einmal geholt werden).
+import { ACCENTS } from "../../src/shared/theme";
+
 declare function acquireVsCodeApi(): { postMessage(msg: unknown): void; getState(): unknown; setState(s: unknown): void };
 
 const api = acquireVsCodeApi();
@@ -15,6 +17,8 @@ function applyTheme(data: unknown): boolean {
   const root = document.documentElement.style;
   root.setProperty("--lv-brand", d.brand);
   root.setProperty("--lv-brand-2", d.brand2);
+  // Nur mit der Standardfarbe färbt der Anbieter die Oberfläche ein; eine selbst gewählte Farbe bleibt
+  document.documentElement.toggleAttribute("data-accent-custom", d.brand !== ACCENTS.feather.brand);
   return true;
 }
 

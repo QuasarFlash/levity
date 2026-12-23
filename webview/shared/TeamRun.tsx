@@ -18,7 +18,7 @@ export function agentHue(name: string): number {
 
 export function MemberCard({ m, stage }: { m: TeamMember; stage?: number }) {
   const self = m.agent === "self";
-  const name = self ? t("Helper (agy itself)") : m.agent;
+  const name = self ? t("Helper (Antigravity itself)") : m.agent;
   return (
     <div className="tr-card" style={{ ["--tr-hue" as string]: String(agentHue(m.agent)) }}>
       <span className="tr-avatar" aria-hidden="true"><Icon name={self ? "bot" : "user"} size={13} /></span>
@@ -28,7 +28,7 @@ export function MemberCard({ m, stage }: { m: TeamMember; stage?: number }) {
           <span className="tr-chip">{MODEL[m.model] ?? t("Same as parent")}</span>
           {stage !== undefined && <span className="tr-chip tr-stage">{t("Stage")} {stage + 1}</span>}
         </div>
-        <div className="tr-card-brief">{m.brief || t("No brief – agy decides what this member does.")}</div>
+        <div className="tr-card-brief">{m.brief || t("No brief – Antigravity decides what this member does.")}</div>
       </div>
     </div>
   );
@@ -72,7 +72,7 @@ export function TeamRunDialog({ team, onRun, onClose, onEdit }: { team: Runnable
         </header>
 
         <div className="tr-flow" aria-label={t("Members")}>
-          <div className="tr-lead"><Icon name="message" size={11} /> {t("Your task")} <span className="tr-arrow">→</span> agy <span className="tr-arrow">→</span> {team.crew.length} {t(team.crew.length === 1 ? "member" : "members")}
+          <div className="tr-lead"><Icon name="message" size={11} /> {t("Your task")} <span className="tr-arrow">→</span> Antigravity <span className="tr-arrow">→</span> {team.crew.length} {t(team.crew.length === 1 ? "member" : "members")}
             {staged && <> · {Math.max(...stages) + 1} {t("stages")}</>}</div>
           <div className="tr-crew">{team.crew.map((m, i) => <MemberCard key={i} m={m} stage={staged ? stages[i] : undefined} />)}</div>
         </div>
@@ -83,7 +83,7 @@ export function TeamRunDialog({ team, onRun, onClose, onEdit }: { team: Runnable
             onChange={(e) => setTask(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); run(); } }} />
         </label>
-        <p className="tr-note">{staged ? t("agy starts the members stage by stage in a new chat – each stage in parallel, with the results of the stage before – and combines everything at the end.") : t("agy starts the members as subagents in parallel in a new chat and collects their results.")}</p>
+        <p className="tr-note">{staged ? t("Antigravity starts the members stage by stage in a new chat – each stage in parallel, with the results of the stage before – and combines everything at the end.") : t("Antigravity starts the members as subagents in parallel in a new chat and collects their results.")}</p>
 
         <footer className="tr-foot">
           {onEdit && <button className="sb-link tr-edit" onClick={() => { onEdit(); onClose(); }}><Icon name="edit" size={11} /> {t("Edit team")}</button>}

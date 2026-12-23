@@ -1,6 +1,7 @@
 // Baut den Extension-Host (Node/CommonJS) mit esbuild.
 // Mit --replay: die Replay-Oberfläche als EINE Datei (IIFE + CSS) – so lässt sie sich in einen HTML-Export einbetten.
 import * as esbuild from "esbuild";
+import fs from "node:fs";
 
 const watch = process.argv.includes("--watch");
 const replay = process.argv.includes("--replay");
@@ -37,3 +38,5 @@ if (watch) {
 } else {
   await esbuild.build(options);
 }
+// Ladebildschirm: Der Host setzt beides direkt in die Chat-Seite (läuft nach Vite, das den Ordner leert)
+if (replay) for (const f of ["loader.css", "logo.png"]) fs.copyFileSync(`webview/shared/${f}`, `dist/webview/${f}`);

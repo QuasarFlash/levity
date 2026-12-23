@@ -125,3 +125,40 @@ test("a key changed in another window reaches Claude with the next message", asy
   assert.deepEqual(answers(p), ["answer to k1", "answer to k2"]);
   p.panel.dispose();
 });
+
+test("sidebar, quota and new sessions follow the opened chat without touching the setting", async () => {
+  config.defaultProvider = "agy";
+  mgr.followedProvider = undefined;
+  const claude = mgr.addPanel("c", false, "claude");
+  assert.equal(mgr.sidebarState().defaultProvider, "claude", "opening a chat switches");
+  const agy = mgr.addPanel("a", false, "agy");
+  assert.equal(mgr.sidebarState().defaultProvider, "agy");
+  claude.panel.focus();
+  assert.equal(mgr.sidebarState().defaultProvider, "claude", "focusing a chat switches");
+  await mgr.setDefaultProvider("agy");
+  assert.equal(mgr.defaultProvider(), "agy", "a manual switch wins until another chat is opened");
+  assert.equal(config.defaultProvider, "agy");
+  claude.panel.dispose();
+  agy.panel.dispose();
+});
+
+test("chat tabs come back after a reload, unused or broken ones are closed", async () => {
+  const p = await mgr.newSession("claude");
+  assert.equal(await mgr.prompt(p, "/grill-me login"), true);
+  const id = p.sessionId;
+  p.panel.dispose();
+  const tab = () => { const t = vs.require("vscode").window.createWebviewPanel(); let closed = false; t.onDidDispose(() => { closed = true; }); return { t, closed: () => closed }; };
+  const a = tab();
+  await mgr.restoreChat(a.t, { sessionId: id, provider: "claude", title: "T" });
+  assert.equal(a.closed(), false);
+  const back = mgr.bySession.get(id);
+  assert.equal(back.panel, a.t);
+  await until(() => messages(back).some((m) => m.type === "replayDone"));
+  assert.ok(messages(back).some((m) => m.update?.sessionUpdate === "user_message_chunk" && m.update.content.text.includes("levity-command")));
+  for (const bad of [undefined, { sessionId: "../x" }, { sessionId: id, provider: "claude" }]) {
+    const b = tab();
+    await mgr.restoreChat(b.t, bad);
+    assert.equal(b.closed(), true);
+  }
+  back.panel.dispose();
+});

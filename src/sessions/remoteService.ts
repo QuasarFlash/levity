@@ -43,7 +43,7 @@ export class RemoteControlService {
     if (!agy) return;
     if (action === "start") {
       const ok = tr("Connect");
-      const detail = tr("agy starts a background service that connects this computer to Antigravity Remote Control. Then open antigravity.google.com in any browser – also on your phone –, sign in with the same Google account as agy and pick this computer. The service keeps running when you close VS Code, until you click Stop here or sign out of your computer.");
+      const detail = tr("Antigravity starts a background service that connects this computer to Antigravity Remote Control. Then open antigravity.google.com in any browser – also on your phone –, sign in with the same Google account as Antigravity and pick this computer. The service keeps running when you close VS Code, until you click Stop here or sign out of your computer.");
       if (await vscode.window.showInformationMessage(tr("Continue your sessions in the browser?"), { modal: true, detail }, ok) !== ok) return;
     }
     this.state = { ...(this.state ?? { status: "unknown" }), busy: true, error: undefined };

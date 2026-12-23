@@ -5,7 +5,8 @@ import os from "node:os";
 import path from "node:path";
 import { forecastExhaustion, windowElapsedFraction } from "../src/shared/forecast";
 import { buildQuotaBucketView, prepareQuotaGroups, selectCompactBuckets, summarizeQuotaHealth, visibleQuotaGroups } from "../src/shared/sidebarQuota";
-import { agentShares, maxUsed, quotaDelta, tokenSnapshot } from "../src/shared/receipt";
+import { AnalyticsStore } from "../src/features/analyticsStore";
+import { agentShares, maxUsed, newInputTokens, quotaDelta, tokenSnapshot } from "../src/shared/receipt";
 import { Watchdog, detectLoop, isStalled } from "../src/agents/watchdog";
 import { eligibilityIssue } from "../src/shared/eligibility";
 import { changedLines } from "../src/editor/lineChanges";
@@ -291,4 +292,20 @@ test("visibleQuotaGroups: hides groups by part of their name, case-insensitive; 
   assert.equal(visibleQuotaGroups(undefined, ["claude"]), undefined);
   assert.deepEqual(visibleQuotaGroups(all, ["CLAUDE"])?.map((x) => x.name), ["Gemini Models", "Other"]);
   assert.deepEqual(visibleQuotaGroups(all, ["gpt", " ", "other"])?.map((x) => x.name), ["Gemini Models"]);
+});
+
+test("Claude usage: tokens written to the cache count as new input, also for turns stored before 0.11", () => {
+  assert.equal(newInputTokens({ inputTokens: 34, cachedWriteTokens: 102_501, cachedReadTokens: 2_816_109 }), 102_535);
+  assert.equal(newInputTokens(undefined), 0);
+
+  const dir = mkTmp("levity-cw-");
+  fs.mkdirSync(path.join(dir, "analytics"));
+  const turn = (model: string, tokens: object, extra = {}) => JSON.stringify({ v: 1, type: "turn", at: "2026-12-23T09:33:12.204Z", sessionId: "s", model, source: "plan", durationMs: 1, tokens, quotaDeltas: [], agents: [], ...extra });
+  fs.writeFileSync(path.join(dir, "analytics", "events.jsonl"), [
+    turn("claude-opus", { input: 34, output: 26_825, cacheRead: 2_816_109, thought: 0, total: 2_945_469 }),
+    turn("gemini-4-neon", { input: 10, output: 5, cacheRead: 100, thought: 0, total: 999 }),
+    turn("claude-opus", { input: 7, output: 5, cacheRead: 100, thought: 0, total: 999 }, { provider: "claude" }),
+  ].join("\n") + "\n");
+  const inputs = new AnalyticsStore(dir).readAll().map((e) => (e.type === "turn" ? e.tokens.input : -1));
+  assert.deepEqual(inputs, [102_535, 10, 7]);
 });

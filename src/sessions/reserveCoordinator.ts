@@ -325,7 +325,7 @@ export class ReserveCoordinator implements vscode.Disposable {
     const note = this.deps.context.globalState.get<Record<string, string>>(RESERVE_HANDOVER_KEY, {})[sessionId];
     if (!note) return;
     this.pendingHandover.set(panel, note);
-    panel.post({ type: "hint", message: tr("Part of this chat ran in the Gemini reserve. Levity passes a summary of it to agy with your next message.") });
+    panel.post({ type: "hint", message: tr("Part of this chat ran in the Gemini reserve. Levity passes a summary of it to Antigravity with your next message.") });
   }
 
   async forgetHandover(sessionId: string): Promise<void> {
@@ -358,11 +358,11 @@ export class ReserveCoordinator implements vscode.Disposable {
   /** Befehl „Gemini-Reserve einrichten“: erklärt Kosten und Risiken, prüft den Schlüssel einmal, speichert ihn im SecretStorage. */
   async setup(): Promise<void> {
     const detail = [
-      tr("When every quota of your plan is used up, Levity continues the chat in a second agy process that signs in with your own Gemini API key. As soon as your plan has quota again, the chat switches back."),
+      tr("When every quota of your plan is used up, Levity continues the chat in a second Antigravity process that signs in with your own Gemini API key. As soon as your plan has quota again, the chat switches back."),
       tr("• Costs: requests are billed to your own Google Cloud project and can cost money."),
       tr("• Credits: Google AI Pro subscribers can claim monthly Google Cloud credits in AI Studio. Set a spending limit there."),
       tr("• Terms: Google's Gemini API terms apply to your key (for example, you must be 18 or older). In the EEA, Switzerland and the UK, use a key from a Cloud project with billing enabled."),
-      tr("• Security: commands that agy runs (terminal, scripts) can read the key from their environment."),
+      tr("• Security: commands that Antigravity runs (terminal, scripts) can read the key from their environment."),
       tr("• Levity keeps the key in VS Code's secret storage and passes it only to the reserve process."),
     ].join("\n\n");
     const open = tr("Open AI Studio");

@@ -29,7 +29,6 @@ export function App() {
       nodes={nodes}
       title={title}
       support={support}
-      defaultFilter="active"
       onDockBeside={() => send({ type: "dockBeside" })}
       onOpenDefinition={(path) => send({ type: "openDefinition", path })}
       onOpenFile={(path, line) => send({ type: "openFile", path, line })}

@@ -61,9 +61,67 @@ export interface MirrorTimelineItem {
   id?: string;
   text?: string;
   entries?: ReadonlyArray<{ content: string; status: string }>;
-  set?: { files: ReadonlyArray<{ rel: string; status: string; added: number; removed: number }> };
+  set?: { files: ReadonlyArray<{ rel: string; path?: string; status: string; added: number; removed: number }> };
   undone?: ReadonlyArray<string>;
+  edits?: Readonly<Record<string, { state: string }>>;
   call?: { title?: string; status?: string; content?: ReadonlyArray<{ type?: string; text?: string; content?: { type?: string; text?: string } }>; rawOutput?: unknown };
+}
+
+/** Läuft bei jedem Textstück mit: einmal gezählte Bearbeitungen nicht erneut vergleichen. */
+const statsCache = new WeakMap<object, { added: number; removed: number }>();
+
+/** Grobe Zeilenzahl einer Änderung: gemeinsamer Anfang und gemeinsames Ende zählen nicht. */
+function roughStats(before: string | null | undefined, after: string): { added: number; removed: number } {
+  const a = before ? before.split("\n") : [];
+  const b = after ? after.split("\n") : [];
+  let s = 0;
+  while (s < a.length && s < b.length && a[s] === b[s]) s += 1;
+  let e = 0;
+  while (e < a.length - s && e < b.length - s && a[a.length - 1 - e] === b[b.length - 1 - e]) e += 1;
+  return { added: b.length - s - e, removed: a.length - s - e };
+}
+
+export interface RestoredChanges { kind: "changes"; id: string; restored: true; set: { files: Array<{ rel: string; path: string; status: "added" | "modified"; added: number; removed: number }> }; undone: string[] }
+
+/**
+ * Nach dem Wiederöffnen eines Chats fehlen die Änderungskarten (es gibt sie nur live). Damit Gemini (Web) die
+ * Änderungen des Agenten trotzdem bekommt, werden sie je Antwort aus den gespeicherten Bearbeitungen abgeleitet.
+ * `rel` liefert den Pfad im Projekt oder undefined, wenn die Datei nicht dazugehört.
+ */
+export function withRestoredChanges<T extends { kind: string; id?: string }>(items: ReadonlyArray<T>, rel: (path: string) => string | undefined): Array<T | RestoredChanges> {
+  const out: Array<T | RestoredChanges> = [];
+  let files = new Map<string, RestoredChanges["set"]["files"][number]>();
+  let tracked = false;
+  let first = "";
+  const close = () => {
+    if (files.size && !tracked) out.push({ kind: "changes", id: `restored:${first}`, restored: true, set: { files: [...files.values()] }, undone: [] });
+    files = new Map();
+    tracked = false;
+  };
+  for (const it of items) {
+    // Eine Übergabe enthält alles davor
+    if (it.kind === "user" || it.kind === "handoff") close();
+    if (it.kind === "changes") tracked = true;
+    const call = it.kind === "tool" ? (it as unknown as MirrorTimelineItem).call : undefined;
+    if (call?.status === "completed") {
+      for (const c of (call.content ?? []) as ReadonlyArray<{ type?: string; path?: string; oldText?: string | null; newText?: string }>) {
+        if (c.type !== "diff" || typeof c.path !== "string" || typeof c.newText !== "string") continue;
+        const r = rel(c.path);
+        if (!r) continue;
+        if (!files.size) first = it.id ?? r;
+        const stats = statsCache.get(c) ?? roughStats(c.oldText, c.newText);
+        statsCache.set(c, stats);
+        const had = files.get(r);
+        files.set(r, {
+          rel: r, path: c.path, status: had?.status ?? (typeof c.oldText === "string" ? "modified" : "added"),
+          added: (had?.added ?? 0) + stats.added, removed: (had?.removed ?? 0) + stats.removed,
+        });
+      }
+    }
+    out.push(it);
+  }
+  close();
+  return out;
 }
 
 export interface ExecutionMirrorData {
@@ -112,14 +170,16 @@ function toolOutputText(call: NonNullable<MirrorTimelineItem["call"]>): string {
  */
 export function extractExecutionMirror(
   items: ReadonlyArray<MirrorTimelineItem>,
-  opts: { sinceItemId?: string; maxSummaryChars?: number; maxThoughtChars?: number; maxErrorChars?: number } = {},
+  opts: { sinceItemId?: string; fromIndex?: number; maxSummaryChars?: number; maxThoughtChars?: number; maxErrorChars?: number } = {},
 ): ExecutionMirrorData {
   const maxSummary = opts.maxSummaryChars ?? 4500;
   const maxThoughts = opts.maxThoughtChars ?? 2500;
   const maxErrors = opts.maxErrorChars ?? 2500;
 
   let startIdx = 0;
-  if (opts.sinceItemId) {
+  if (opts.fromIndex !== undefined) {
+    startIdx = opts.fromIndex;
+  } else if (opts.sinceItemId) {
     const found = items.findIndex((it) => it.id === opts.sinceItemId);
     if (found >= 0) startIdx = found + 1;
   } else {
@@ -138,6 +198,7 @@ export function extractExecutionMirror(
   let latestPlan: ReadonlyArray<{ content: string; status: string }> | undefined;
   const changeMap = new Map<string, { rel: string; status: string; added: number; removed: number; undone: boolean }>();
   const errParts: string[] = [];
+  const decided: string[] = [];
   let turnCount = 0;
 
   for (const it of slice) {
@@ -153,8 +214,10 @@ export function extractExecutionMirror(
     } else if (it.kind === "changes" && it.set?.files?.length) {
       const undone = new Set(it.undone ?? []);
       for (const f of it.set.files) {
-        changeMap.set(f.rel, { rel: f.rel, status: f.status, added: f.added, removed: f.removed, undone: undone.has(f.rel) });
+        changeMap.set(f.rel, { rel: f.rel, status: f.status, added: f.added, removed: f.removed, undone: undone.has(f.path ?? f.rel) || undone.has(f.rel) });
       }
+    } else if (it.kind === "handoffAnswer" && it.edits) {
+      for (const [rel, e] of Object.entries(it.edits)) decided.push(`- ${rel} (your suggestion: ${e.state === "failed" ? "could not be applied" : e.state})`);
     } else if (it.kind === "tool" && it.call && (it.call.status === "failed" || it.call.status === "error")) {
       const title = (it.call.title ?? "tool").trim();
       const out = toolOutputText(it.call);
@@ -166,11 +229,8 @@ export function extractExecutionMirror(
   const plan = latestPlan
     ? latestPlan.map((e) => `- [${e.status === "completed" ? "x" : e.status === "in_progress" ? "~" : " "}] ${e.content}`).join("\n")
     : undefined;
-  const changes = changeMap.size
-    ? [...changeMap.values()]
-        .map((c) => `- ${c.rel} (${c.status}${c.undone ? ", undone" : ""}: +${c.added} -${c.removed})`)
-        .join("\n")
-    : undefined;
+  const changeLines = [...changeMap.values()].map((c) => `- ${c.rel} (${c.status}${c.undone ? ", undone" : ""}: +${c.added} -${c.removed})`);
+  const changes = [...decided, ...changeLines].join("\n") || undefined;
 
   const lastItemId = items.length ? items[items.length - 1].id : undefined;
   return {

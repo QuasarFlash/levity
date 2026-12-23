@@ -80,11 +80,11 @@ export class SetupAuthService implements vscode.Disposable {
       this.outdatedAgy = undefined;
       if (!loc) {
         this.agy = undefined;
-        this.agyErrorMsg = tr("agy was not found. Install the Antigravity CLI or set 'levity.agyPath'.");
+        this.agyErrorMsg = tr("Antigravity CLI was not found. Install the Antigravity CLI or set 'levity.agyPath'.");
       } else if (!versionAtLeast(loc.version, MIN_AGY)) {
         this.agy = undefined;
         this.outdatedAgy = loc;
-        this.agyErrorMsg = tr("agy {0} is too old – Levity needs {1} or newer.", loc.version ?? "?", MIN_AGY);
+        this.agyErrorMsg = tr("Antigravity CLI {0} is too old – Levity needs {1} or newer.", loc.version ?? "?", MIN_AGY);
       } else {
         this.agy = loc;
         this.agyErrorMsg = undefined;
@@ -130,7 +130,7 @@ export class SetupAuthService implements vscode.Disposable {
       this.deps.output.info(`agy ${kind} finished`);
       await this.resolveAgy(true);
       if (this.disposed) return;
-      if (!this.agy) throw new Error(tr("agy was installed, but Levity can't find it yet. Restart VS Code or set 'levity.agyPath'."));
+      if (!this.agy) throw new Error(tr("Antigravity CLI was installed, but Levity can't find it yet. Restart VS Code or set 'levity.agyPath'."));
       this.jobState = undefined;
       this.setupJob = undefined;
       await this.deps.refreshAll();
@@ -156,7 +156,7 @@ export class SetupAuthService implements vscode.Disposable {
   /** Ausweichweg: das offizielle Skript sichtbar im Terminal ausführen. */
   async installInTerminal(): Promise<void> {
     this.jobState = undefined;
-    const term = this.openSetupTerminal(tr("Levity – install agy"));
+    const term = this.openSetupTerminal(tr("Levity – install Antigravity CLI"));
     term.sendText(installCommand());
     this.waitForSetup("install");
   }
@@ -207,7 +207,7 @@ export class SetupAuthService implements vscode.Disposable {
     if (this.disposed || this.signingIn) return;
     const agy = await this.resolveAgy(true);
     if (this.disposed) return;
-    if (!agy) { void vscode.window.showErrorMessage(this.agyErrorMsg ?? tr("agy was not found. Set it up in the Levity sidebar.")); return; }
+    if (!agy) { void vscode.window.showErrorMessage(this.agyErrorMsg ?? tr("Antigravity CLI was not found. Set it up in the Levity sidebar.")); return; }
     void vscode.commands.executeCommand("levity.sidebar.focus");
     let conn: AcpConnection;
     try { conn = await this.deps.connection(); }
@@ -271,10 +271,10 @@ export class SetupAuthService implements vscode.Disposable {
     const busy = this.deps.hasBusyPanels();
     const ok = switchAccount ? tr("Switch account") : tr("Sign out");
     const detail = [
-      tr("agy forgets your sign-in on this computer – also for agy in the terminal."),
+      tr("Antigravity forgets your sign-in on this computer – also for Antigravity in the terminal."),
       busy ? tr("Running chats are stopped.") : "",
     ].filter(Boolean).join(" ");
-    const title = switchAccount ? tr("Switch to another account?") : tr("Sign out of agy?");
+    const title = switchAccount ? tr("Switch to another account?") : tr("Sign out of Antigravity?");
     if (await vscode.window.showWarningMessage(title, { modal: true, detail }, ok) !== ok) return;
     if (this.disposed) return;
     try {
@@ -309,7 +309,7 @@ export class SetupAuthService implements vscode.Disposable {
     if (this.disposed) return;
     const agy = await this.resolveAgy(true);
     if (this.disposed) return;
-    if (!agy) { void vscode.window.showErrorMessage(this.agyErrorMsg ?? tr("agy was not found. Set it up in the Levity sidebar.")); return; }
+    if (!agy) { void vscode.window.showErrorMessage(this.agyErrorMsg ?? tr("Antigravity CLI was not found. Set it up in the Levity sidebar.")); return; }
     this.setupTerminal?.dispose();
     const term = vscode.window.createTerminal({
       name: "Levity – agy login",

@@ -13,7 +13,7 @@
 :root{--bg:#101116;--panel:#181a21;--line:#2b2e39;--fg:#eceaf4;--mut:#a5a5b6;--vio:#a99cff;--cy:#5ec8e5;--or:#ff9a5c;--mono:ui-monospace,"Cascadia Code",Consolas,Menlo,monospace}
 *{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:20px}
 body{margin:0;background:var(--bg);color:var(--fg);font:17px/1.6 system-ui,"Segoe UI",sans-serif}
-a{color:var(--cy)}img,iframe{display:block;width:100%;height:auto;border:1px solid var(--line);border-radius:10px;background:#1f1f1f}
+a{color:var(--cy)}img,iframe,video{display:block;width:100%;height:auto;border:1px solid var(--line);border-radius:10px;background:#1f1f1f}
 :focus-visible{outline:2px solid var(--vio);outline-offset:3px}
 .w{width:min(1120px,100% - 40px);margin:auto}
 nav{display:flex;align-items:center;gap:26px;padding:20px 0;font-size:15px}nav a{color:var(--mut);text-decoration:none}nav a:hover{color:var(--fg)}
@@ -43,7 +43,7 @@ footer{margin-top:96px;border-top:1px solid var(--line);padding:28px 0 48px;font
 </head>
 <body>
 <div class="w">
-<nav aria-label="Main"><a class="logo" href="#top"><img src="img/icon.png" alt="">Levity</a><a href="#replay">Live demo</a><a href="#quota">Quota</a><a href="#install">Install</a><a class="k" href="https://github.com/YoutscheenDerEchte/levity">GitHub</a></nav>
+<nav aria-label="Main"><a class="logo" href="#top"><img src="img/icon.png" alt="">Levity</a><a href="#relay">Relay</a><a href="#replay">Live demo</a><a href="#quota">Quota</a><a href="#install">Install</a><a class="k" href="https://github.com/YoutscheenDerEchte/levity">GitHub</a></nav>
 <main id="top">
 <header>
 <h1>Your agents are busy. See&nbsp;what&nbsp;they&nbsp;do.</h1>
@@ -51,6 +51,21 @@ footer{margin-top:96px;border-top:1px solid var(--line);padding:28px 0 48px;font
 <div class="btns"><a class="b p" href="https://marketplace.visualstudio.com/items?itemName=Levity.levity">Install for VS Code</a><a class="b" href="https://open-vsx.org/extension/Levity/levity">Get it on Open VSX</a></div>
 <picture><source media="(prefers-reduced-motion:reduce)" srcset="img/map.png"><img src="img/hero.gif" width="1100" height="680" alt="Levity in VS Code: three subagents work in parallel in the chat, then the changed files and the quota receipt appear"></picture>
 </header>
+
+<section id="relay" style="--c:var(--or)">
+<div class="lane">levity relay</div>
+<h2>Out of quota? Ask Gemini in your browser</h2>
+<p>Levity packs your question with the right files. You paste it into the Gemini web app, and bring the changes back with one click. It uses no Antigravity quota.</p>
+<video class="shot" controls preload="none" playsinline poster="img/relay-poster.jpg" width="1920" height="1080" aria-label="Video: a question goes from VS Code to Gemini and comes back as a code change"><source src="img/relay.mp4" type="video/mp4"><a href="img/relay.mp4">Watch the video</a></video>
+<div class="pair shot">
+<div><h3>Ask or plan</h3><p>Talk about your code, or let Gemini work out a plan that your agent then builds.</p></div>
+<div><h3>Grill me</h3><p>Gemini asks you one question at a time until the task is clear.</p></div>
+<div><h3>Review</h3><p>Bugs, edge cases and missing tests, most important first. Fixes apply with one click.</p></div>
+<div><h3>Second opinion</h3><p>Your agent changed the code. Gemini tells you whether to keep it, fix it or undo it.</p></div>
+</div>
+<p><strong>Keys are blacked out before you copy.</strong> Levity hides the keys and passwords it finds. Still have a look yourself, no scanner finds everything. You send everything yourself, and Levity never reads or controls the Gemini page.</p>
+<img class="shot" src="img/relay-secrets.gif" width="960" height="540" loading="lazy" alt="Levity finds an API key, hides it from Gemini, and applies the change with a new config file">
+</section>
 
 <section id="replay" style="--c:var(--vio)">
 <div class="lane">swarm replay</div>
@@ -72,13 +87,6 @@ footer{margin-top:96px;border-top:1px solid var(--line);padding:28px 0 48px;font
 </ul></div>
 <img src="img/quota.png" width="660" height="1240" loading="lazy" alt="Levity sidebar with quota bars, reset times, sessions and agents"></div>
 <img class="shot" src="img/analytics.png" width="2200" height="1520" loading="lazy" alt="Usage Analytics: quota used, tokens, cache hit rate and a chart of daily activity">
-</section>
-
-<section style="--c:var(--or)">
-<div class="lane">gemini (web)</div>
-<h2>Ask Gemini in the browser, with the right files</h2>
-<p>Levity packs your question with the code it needs and hides possible secrets. You paste it into the Gemini app yourself. Changes from the answer are applied only after you accept them.</p>
-<img class="shot" src="img/gemini.png" width="1520" height="1120" loading="lazy" alt="Gemini (Web) package: every part with its token estimate, and a redacted API key">
 </section>
 
 <section style="--c:var(--cy)">

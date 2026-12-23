@@ -1,12 +1,13 @@
-import { Fragment, useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
+import { newInputTokens } from "../../src/shared/receipt";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { chatMarkdown, formatTokens } from "./exportMarkdown";
 import { commandResult, duration, toolSummary } from "./toolSummary";
 import { buildPrSummaryFromChat, extractChatWorkflowDraft, type PrCommandInfo } from "../../src/shared/prSummary";
 import { playChime } from "../shared/sound";
 import { buildSlashItems, resolveArg } from "./slash";
 import { currentGoal, goalText, stripGoalMarkers, type GoalInfo } from "../../src/shared/goal";
-import type { ChatToHost, HostToChat, MarkdownOverlayDoc, Mention, PromptExtras } from "../../src/shared/protocol";
-import { onHostMessage, post } from "../shared/vscode";
+import type { ChatToHost, HandoffMode, HostToChat, MarkdownOverlayDoc, Mention, PromptExtras } from "../../src/shared/protocol";
+import { onHostMessage, post, setState as setSaved } from "../shared/vscode";
 import { getLocale, formatReset, setLocale, t } from "../shared/i18n";
 import { Icon } from "../shared/Icon";
 import logo from "../shared/logo.png?inline";
@@ -15,21 +16,38 @@ import { ChangesCard } from "./ChangesCard";
 import { QuotaCard } from "./QuotaCard";
 import { BudgetCard, DailyLimitCard, QuotaWaitBar, ReceiptCard, WatchCard } from "./TurnCards";
 import { localDateKey } from "../../src/shared/analytics";
-import { extractExecutionMirror, extractRecentChatContext } from "../../src/shared/contextText";
+import { extractExecutionMirror, extractRecentChatContext, withRestoredChanges } from "../../src/shared/contextText";
+import { handoffSync, syncStart, untoldEdits } from "../../src/shared/handoffSync";
 import { AGE_HELP_URL, eligibilityIssue } from "../../src/shared/eligibility";
 import { checkModelQuota, isQuotaError, resetTime, type QuotaCheck } from "../../src/shared/quota";
 import { Markdown } from "./Markdown";
 import { MarkdownOverlay } from "./MarkdownOverlay";
 import { PermissionCard, PlanBlock, ThoughtBlock, ToolBlock, Working, Bullet, type PermissionBadge } from "./Blocks";
-import { setWorkspaceRoot } from "../shared/paths";
+import { relPath, setWorkspaceRoot } from "../shared/paths";
 import { Composer } from "./Composer";
-import { HandoffAnswerCard, HandoffNotice, HandoffPreviewCard } from "./HandoffCards";
+import { HandoffAnswerCard, HandoffNotice, HandoffPreviewCard, HandoffSyncBar } from "./HandoffCards";
 import { AgentsIndicator, SubagentCard } from "./SubagentCard";
 import { AgentMapView } from "../agents/AgentMapView";
 import { subagentModelLabel, unavailableText } from "../shared/agentKit";
 import { parseRestartPrompt } from "../../src/shared/restart";
 
 const send = (m: ChatToHost) => post(m);
+
+/** Erster Text des Agenten seit der letzten Nachricht oder Gemini-Übergabe → Absender zeigen. */
+function startsReply(items: ReadonlyArray<{ kind: string }>, idx: number): boolean {
+  for (let i = idx - 1; i >= 0; i--) {
+    const k = items[i].kind;
+    if (k === "text") return false;
+    if (k === "user" || k === "handoff" || k === "handoffAnswer") return true;
+  }
+  return true;
+}
+
+/** Pfad im Projekt; undefined für Dateien außerhalb. */
+const inProject = (p: string): string | undefined => {
+  const r = relPath(p);
+  return /^([A-Za-z]:|\/|\.\.\/)/.test(r) ? undefined : r;
+};
 
 export function App() {
   const [state, dispatch] = useReducer(reducer, initialState);
@@ -43,31 +61,39 @@ export function App() {
   const [hostSend, setHostSend] = useState<{ p: QueuedPrompt; n: number } | null>(null);
   const itemsRef = useRef(state.items);
   itemsRef.current = state.items;
-  const lastHandoffItemIdRef = useRef<string | undefined>(undefined);
-  useEffect(() => {
-    for (let i = state.items.length - 1; i >= 0; i--) {
-      const it = state.items[i];
-      if (it.kind === "handoff" || it.kind === "handoffAnswer") {
-        lastHandoffItemIdRef.current = it.id;
-        break;
-      }
-    }
-  }, [state.items]);
+  const [syncHidden, setSyncHidden] = useState<string | null>(null);
 
-  function mirrorToGemini(question = "") {
-    const mirror = extractExecutionMirror(itemsRef.current, { sinceItemId: lastHandoffItemIdRef.current });
-    const hasData = !!(mirror.summary || mirror.thoughts || mirror.plan || mirror.changes || mirror.toolErrors);
+  /** Übergabe vorbereiten: Fehlt Gemini etwas aus diesem Chat, geht es immer automatisch mit. */
+  function prepareHandoff(p: { question: string; mentions?: Mention[]; extras?: PromptExtras; quickCopy?: boolean; newChat?: boolean; mode?: HandoffMode }) {
+    const items = withRestoredChanges(itemsRef.current, inProject);
+    const start = syncStart(items);
+    // Ein neuer Gemini-Chat kennt nichts: alles von vorn mitgeben
+    const first = start.first || !!p.newChat;
+    let index = first ? 0 : start.index;
+    if (p.mode === "opinion") {
+      // Zweite Meinung: Auftrag und jüngste Änderungen gehören immer dazu, auch wenn Gemini sie schon kennt
+      const changed = items.findLastIndex((i) => i.kind === "changes");
+      const asked = items.findLastIndex((i, n) => n < changed && i.kind === "user");
+      index = Math.min(index, Math.max(0, asked));
+    }
+    const { lastItemId: _last, turnCount: _turns, ...mirror } = extractExecutionMirror(items, { fromIndex: index });
+    // Beim ersten Mal reicht ohne Änderungen der jüngste Gesprächsverlauf
+    const useMirror = start.first ? !!mirror.changes : !!(mirror.summary || mirror.thoughts || mirror.plan || mirror.changes || mirror.toolErrors);
     send({
-      type: "handoffPrepare",
-      question,
-      mode: "chat",
-      level: "normal",
-      mirror: hasData ? mirror : undefined,
-      chatContext: hasData ? undefined : (extractRecentChatContext(itemsRef.current) || undefined),
+      type: "handoffPrepare", ...p, newChat: first, mode: p.mode ?? "chat",
+      mirror: useMirror ? { ...mirror, first: first || undefined } : undefined,
+      chatContext: useMirror ? undefined : (extractRecentChatContext(items) || undefined),
     });
   }
 
-  const lastHandoffRef = useRef<{ text: string; mentions?: Mention[] } | null>(null);
+  /** Dieselbe Übergabe noch einmal, aber für einen neuen bzw. den laufenden Gemini-Chat. */
+  function redoHandoff(id: string, question: string, newChat: boolean, mode: HandoffMode) {
+    const last = lastHandoffRef.current?.text === question.trim() ? lastHandoffRef.current : undefined;
+    dispatch({ type: "dismissHandoff", id });
+    prepareHandoff({ question, mentions: last?.mentions, extras: last?.extras, newChat, mode });
+  }
+
+  const lastHandoffRef = useRef<{ text: string; mentions?: Mention[]; extras?: PromptExtras } | null>(null);
   function dismissHandoff(id: string, question?: string) {
     dispatch({ type: "dismissHandoff", id });
     if (question?.trim()) {
@@ -90,6 +116,10 @@ export function App() {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const stick = useRef(true);
   const prioritizedRef = useRef(false);
+  const loadBuffer = useRef<HostToChat[] | null>(null);
+  // Der Ladebildschirm steht schon im HTML der Seite (webviewHtml.ts), hier wird er nur wieder weggenommen
+  const loader = useRef(document.getElementById("lv-loader"));
+  const [loadPhase, setLoadPhase] = useState<"off" | "loading" | "settling" | "leaving">(loader.current ? "loading" : "off");
 
   useEffect(() => {
     const off = onHostMessage<HostToChat>((msg) => {
@@ -106,11 +136,46 @@ export function App() {
           return [...cur.slice(-11), msg.doc];
         });
       }
-      dispatch({ type: "host", msg });
+      // Gespeicherter Verlauf: erst sammeln, dann in einem Zug zeichnen – sonst springt die Ansicht hunderte Male
+      if (msg.type === "init" && msg.init.resumed) { loadBuffer.current = []; setLoadPhase("loading"); }
+      const buffer = loadBuffer.current;
+      if (!buffer) { dispatch({ type: "host", msg }); return; }
+      buffer.push(msg);
+      if (msg.type !== "replayDone" && msg.type !== "error") return;
+      loadBuffer.current = null;
+      dispatch({ type: "hostBatch", msgs: buffer });
+      setLoadPhase("settling");
     });
     send({ type: "ready" });
     return off;
   }, []);
+
+  // Ladebildschirm erst wegnehmen, wenn der Verlauf unten steht und sich seine Höhe nicht mehr ändert
+  useEffect(() => {
+    if (loadPhase === "off") { loader.current?.remove(); loader.current = null; }
+    if (loadPhase === "leaving") {
+      loader.current?.classList.add("leave");
+      const timer = window.setTimeout(() => setLoadPhase("off"), 300);
+      return () => window.clearTimeout(timer);
+    }
+    if (loadPhase !== "settling") return;
+    const began = performance.now();
+    let height = -1, calm = 0, frame = 0;
+    const tick = () => {
+      const el = scroller.current;
+      if (el) {
+        stick.current = true;
+        el.scrollTop = el.scrollHeight;
+        calm = el.scrollHeight === height ? calm + 1 : 0;
+        height = el.scrollHeight;
+      }
+      const now = performance.now();
+      if ((calm >= 3 || now - began > 1500) && now > 700) { setLoadPhase("leaving"); return; }
+      frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [loadPhase]);
 
   // Eingereihte Nachrichten nach Turn-Ende einzeln abschicken (nie mehrere gleichzeitig, nicht nach Fehler oder manuellem Stopp)
   useEffect(() => {
@@ -129,6 +194,12 @@ export function App() {
     if (hostSend && state.sessionId) { onSend(hostSend.p); setHostSend(null); }
   }, [hostSend, state.sessionId]);
 
+  // Für das Wiederöffnen nach einem Neuladen von VS Code merken; leere Chats lohnen sich nicht
+  const hasMessages = state.items.some((i) => i.kind === "user" || i.kind === "compact");
+  useEffect(() => {
+    if (state.sessionId && hasMessages) setSaved({ sessionId: state.sessionId, provider: state.provider ?? "agy", title: state.title });
+  }, [state.sessionId, state.provider, state.title, hasMessages]);
+
   // Am Ende kleben, solange der Nutzer nicht hochgescrollt hat
   useLayoutEffect(() => {
     const el = scroller.current;
@@ -139,9 +210,38 @@ export function App() {
     }
   }, [state.items, state.busy]);
 
+  // Wird der Chat schmaler (Gemini geht daneben auf), bricht der Text neu um: am Ende bleiben statt mitten im Verlauf landen
+  const boxSize = useRef("");
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const obs = new ResizeObserver(() => {
+      boxSize.current = `${el.clientWidth}x${el.clientHeight}`;
+      if (stick.current) el.scrollTop = el.scrollHeight;
+    });
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, []);
+
+  // Übergabe und eingefügte Antwort sind Folge eines Klicks: immer ins Bild holen, lange Antworten ab ihrem Anfang
+  const newest = state.items[state.items.length - 1];
+  const relayItem = newest?.kind === "handoff" || newest?.kind === "handoffAnswer" ? newest.id : undefined;
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!el || !relayItem || state.replaying) return;
+    stick.current = true;
+    el.scrollTop = el.scrollHeight;
+    const card = newest?.kind === "handoffAnswer" ? [...el.querySelectorAll<HTMLElement>(".gemini-reply")].at(-1) : undefined;
+    if (!card) return;
+    const hidden = el.getBoundingClientRect().top + 72 - card.getBoundingClientRect().top;
+    if (hidden > 0) { stick.current = false; el.scrollTop -= hidden; }
+  }, [relayItem]);
+
   function onScroll() {
     const el = scroller.current;
     if (!el) return;
+    // Nur neu umgebrochen, nicht gescrollt: Der ResizeObserver hält das Ende fest
+    if (stick.current && boxSize.current !== `${el.clientWidth}x${el.clientHeight}`) return;
     const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
     stick.current = atBottom;
     if (atBottom !== !scrolledUp) setScrolledUp(!atBottom);
@@ -179,13 +279,20 @@ export function App() {
     el?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
-  const agentName = state.provider === "claude" ? "Claude" : "agy";
+  const sync = useMemo(() => handoffSync(withRestoredChanges(state.items, inProject)), [state.items]);
+  // Claude: Der Aufruf heißt wie die Aufgabe, erkennbar ist er nur am gefundenen Unteragenten
+  const isSubagentCall = (c: Extract<(typeof state.items)[number], { kind: "tool" }>["call"]) => /invoke_subagent/.test(`${c.name ?? ""} ${c.title ?? ""}`)
+    || (state.provider === "claude" && !!c.toolCallId && state.agents.some((a) => a.toolCallId === c.toolCallId));
+  const relay = state.provider !== "claude"; // Levity Relay nur in Antigravity-Chats
+  const agentName = state.provider === "claude" ? "Claude" : "Antigravity";
   const modelOption = state.configOptions.find((o) => o.id === "model" || o.category === "model");
 
   function dispatchPrompt(p: QueuedPrompt, switchModel?: { configId: string; value: string }) {
     const images = p.extras?.images?.map((i) => `data:${i.mimeType};base64,${i.data}`);
-    dispatch({ type: "localPrompt", text: p.text, attachments: p.attachments, images });
-    send({ type: "prompt", text: p.text, mentions: p.mentions, extras: p.extras, switchModel });
+    // Übernommene Gemini-Änderungen meldet Levity dem Agenten einmal mit; Slash-Befehle bleiben unverändert
+    const edited = p.text.trimStart().startsWith("/") ? [] : untoldEdits(itemsRef.current);
+    dispatch({ type: "localPrompt", text: p.text, attachments: p.attachments, images, toldEdits: edited });
+    send({ type: "prompt", text: p.text, mentions: p.mentions, extras: edited.length ? { ...p.extras, geminiEdits: edited } : p.extras, switchModel });
   }
 
   const dailyExceeded = () =>
@@ -219,8 +326,7 @@ export function App() {
       return;
     }
     if (mode === "toGemini") {
-      const chatContext = extractRecentChatContext(itemsRef.current) || undefined;
-      send({ type: "handoffPrepare", question: hold.text, mentions: hold.mentions, extras: hold.extras, mode: "chat", chatContext });
+      prepareHandoff({ question: hold.text, mentions: hold.mentions, extras: hold.extras });
       return;
     }
     setDailyOverrideDate(localDateKey());
@@ -262,6 +368,11 @@ export function App() {
     });
   }
 
+  /** Jüngste Änderungen, die nicht schon ganz rückgängig gemacht sind (für die zweite Meinung). */
+  const allChanges = useMemo(() => withRestoredChanges(state.items, inProject), [state.items]);
+  const lastChanges = allChanges.findLast((i) => i.kind === "changes");
+  const lastOpenChanges = lastChanges?.kind === "changes" && lastChanges.set.files.some((f) => !lastChanges.undone.includes(f.path)) ? lastChanges.id : undefined;
+
   /** Levity-Befehle aus dem Slash-Menü. false = nicht ausgeführt (Text bleibt stehen). */
   function runLocal(name: string, arg: string): boolean {
     setHint(null);
@@ -279,13 +390,21 @@ export function App() {
       case "stop": if (!state.busy) return fail(t("No answer is running right now.")); send({ type: "cancel" }); return true;
       case "usage": dispatch({ type: "quotaLoading" }); send({ type: "runCommand", command: "levity.showUsage" }); return true;
       case "analytics": send({ type: "runCommand", command: "levity.openAnalytics" }); return true;
+      case "relay-plan": prepareHandoff({ question: arg.trim(), mode: "plan" }); return true;
+      case "relay-grill": prepareHandoff({ question: arg.trim(), mode: "grill" }); return true;
+      case "relay-review": prepareHandoff({ question: arg.trim(), mode: "review" }); return true;
+      case "relay-opinion":
+        if (state.busy) return fail(t("Wait until the answer is finished."));
+        if (!lastOpenChanges) return fail(t("There are no changes to check yet."));
+        prepareHandoff({ question: arg.trim(), mode: "opinion" });
+        return true;
+      case "relay":
       case "gemini": {
-        const chatContext = extractRecentChatContext(itemsRef.current) || undefined;
-        send({ type: "handoffPrepare", question: arg.trim(), mode: "chat", chatContext });
+        prepareHandoff({ question: arg.trim() });
         return true;
       }
       case "mirror": {
-        mirrorToGemini(arg.trim());
+        prepareHandoff({ question: arg.trim() });
         return true;
       }
       case "mcp": send({ type: "runCommand", command: "levity.manageMcp" }); return true;
@@ -390,7 +509,7 @@ export function App() {
     const runningTool = [...state.items].reverse().find(
       (i): i is Extract<typeof i, { kind: "tool" }> => i.kind === "tool" && !i.endedAt,
     );
-    if (runningTool && runningSubs > 0 && /invoke_subagent/.test(`${runningTool.call.name ?? ""} ${runningTool.call.title ?? ""}`)) {
+    if (runningTool && runningSubs > 0 && isSubagentCall(runningTool.call)) {
       return t(runningSubs === 1 ? "1 subagent active…" : "{0} subagents active…", runningSubs);
     }
     if (runningTool) {
@@ -420,7 +539,7 @@ export function App() {
   const starting = !state.sessionId && !state.items.some((i) => i.kind === "notice");
 
   return (
-    <div className="chat">
+    <div className={`chat prov-${state.provider ?? "agy"} ${state.provider ? "" : "booting"}`}>
       {!empty && !state.replaying && (
         <div className="chat-tools" role="toolbar" aria-label={t("Session tools")}>
           <span className="cb-spacer" />
@@ -479,13 +598,13 @@ export function App() {
       )}
       <div className="chat-scroll" ref={scroller} onScroll={onScroll}>
         <div className="chat-inner">
-          {empty && !state.replaying && (
+          {empty && !state.replaying && state.provider && loadPhase === "off" && (
             <div className="hero">
               <img className="hero-mark" src={logo} alt="" />
               <h1>{t("What should we build?")}</h1>
               <p className="lv-muted">{state.provider === "claude"
                 ? t("Levity talks to Claude on your computer. Files, commands and diffs show up right here.")
-                : t("Levity talks to the Antigravity CLI (agy). Files, commands and diffs show up right here.")}</p>
+                : t("Levity talks to the Antigravity CLI. Files, commands and diffs show up right here.")}</p>
               {!starting && (
                 <>
                   <div className="hero-starters">
@@ -514,7 +633,6 @@ export function App() {
               {starting && <p className="hero-status"><span className="lv-dot run" /> {t("Starting session…")}</p>}
             </div>
           )}
-          {state.replaying && empty && <p className="hero-status center"><span className="lv-dot run" /> {t("Loading conversation…")}</p>}
 
           {state.items.map((it, itemIdx) => {
             switch (it.kind) {
@@ -569,6 +687,7 @@ export function App() {
                 const { text, marker } = stripGoalMarkers(it.text);
                 return (
                   <div key={it.id} className="msg-agent">
+                    {text.trim() && startsReply(state.items, itemIdx) && <div className="msg-sender"><Icon name="bot" size={12} /> {agentName}</div>}
                     <Markdown text={text} />
                     {text.trim() && (
                       <div className="msg-agent-actions">
@@ -589,7 +708,7 @@ export function App() {
               case "thought":
                 return <ThoughtBlock key={it.id} text={it.text} startedAt={it.startedAt} endedAt={it.endedAt} />;
               case "tool":
-                if (it.call.name === "invoke_subagent" || /invoke_subagent/.test(it.call.title ?? ""))
+                if (isSubagentCall(it.call))
                   return <SubagentCard key={it.id} call={it.call} agents={state.agents} onOpenAgentMap={() => setMapOpen(true)} />;
                 return <ToolBlock key={it.id} call={it.call} startedAt={it.startedAt} endedAt={it.endedAt}
                   permission={it.call.toolCallId ? permBadges.get(it.call.toolCallId) : undefined} />;
@@ -622,12 +741,11 @@ export function App() {
                               {t("Switch to")} {quotaAlternative.name}
                             </button>
                           )}
-                          <button className={`lv-btn ${quotaAlternative && modelOption ? "secondary" : "primary"}`} onClick={() => {
-                            const chatContext = extractRecentChatContext(itemsRef.current) || undefined;
-                            send({ type: "handoffPrepare", question: lastUserText() ?? "", mode: "chat", chatContext });
+                          {relay && <button className={`lv-btn ${quotaAlternative && modelOption ? "secondary" : "primary"}`} onClick={() => {
+                            prepareHandoff({ question: lastUserText() ?? "" });
                           }}>
                             <Icon name="sparkles" size={11} /> {t("Gemini (Web · 0 quota)")}
-                          </button>
+                          </button>}
                           {state.provider !== "claude" && <button className="lv-btn secondary" onClick={() => {
                             send({ type: "continueInClaude", pendingPrompt: lastUserText(), recentContext: extractRecentChatContext(itemsRef.current) || undefined });
                           }}>
@@ -644,8 +762,15 @@ export function App() {
                     </div>
                   </div>
                 );
+              case "compact":
+                return (
+                  <details key={it.id} className="compact-mark">
+                    <summary title={t("Show what the agent still knows from the earlier conversation")}>{t("Earlier conversation summarized automatically")}</summary>
+                    <div className="compact-body"><Markdown text={it.text} /></div>
+                  </details>
+                );
               case "changes":
-                return <ChangesCard key={it.id} set={it.set} undone={it.undone} onCopyPr={copyPrSummary} onMirrorToGemini={() => mirrorToGemini()} />;
+                return <ChangesCard key={it.id} set={it.set} undone={it.undone} onCopyPr={copyPrSummary} onSecondOpinion={relay && it.id === lastOpenChanges && !state.busy ? () => prepareHandoff({ question: "", mode: "opinion" }) : undefined} />;
               case "quota":
                 return <QuotaCard key={it.id} groups={it.groups} error={it.error} loading={it.loading} />;
               case "receipt":
@@ -655,7 +780,10 @@ export function App() {
               case "budget":
                 return <BudgetCard key={it.id} used={it.used} budget={it.budget} busy={state.busy} autoStopped={it.autoStopped} />;
               case "handoff":
-                return it.dismissed ? null : <HandoffPreviewCard key={it.id} preview={it.preview} sent={it.sent} notebookState={state.notebookState} onDismiss={() => dismissHandoff(it.id, it.sent ? undefined : it.preview.question)} />;
+                return it.dismissed ? null : <HandoffPreviewCard key={it.id} preview={it.preview} sent={it.sent} notebookState={state.notebookState} 
+                  answered={state.items.slice(itemIdx + 1).some((x) => x.kind === "handoffAnswer" && !x.discarded)}
+                  onChat={(newChat) => redoHandoff(it.id, it.preview.question, newChat, it.preview.mode)}
+                  onDismiss={() => dismissHandoff(it.id, it.preview.question)} />;
               case "handoffAnswer":
                 return (
                   <HandoffAnswerCard
@@ -663,6 +791,8 @@ export function App() {
                     answer={it.answer}
                     edits={it.edits}
                     provider={state.provider}
+                    discarded={!!it.discarded}
+                    onToggle={() => dispatch({ type: "toggleAnswer", id: it.id })}
                     onAskAgy={(updateAgents) => {
                       send({ type: "handoffToAgy", answerId: it.answer.answerId, updateAgents });
                       setHint(t("Inserted into the input field – review and press Enter to send."));
@@ -677,8 +807,8 @@ export function App() {
                 return <HandoffNotice key={it.id} notice={it.notice} packageId={it.packageId} />;
               case "usage":
                 return (
-                  <div key={it.id} className="usage-line" title={`${t("Input")}: ${(it.usage.inputTokens ?? 0).toLocaleString(getLocale())} · ${t("Output")}: ${(it.usage.outputTokens ?? 0).toLocaleString(getLocale())} · ${t("Cache")}: ${(it.usage.cachedReadTokens ?? 0).toLocaleString(getLocale())}${it.usage.thoughtTokens ? ` · ${t("Thought tokens")}: ${it.usage.thoughtTokens.toLocaleString(getLocale())}` : ""}`}>
-                    <span>↑ {formatTokens(it.usage.inputTokens)}</span>
+                  <div key={it.id} className="usage-line" title={`${t("Input")}: ${newInputTokens(it.usage).toLocaleString(getLocale())} · ${t("Output")}: ${(it.usage.outputTokens ?? 0).toLocaleString(getLocale())} · ${t("Cache")}: ${(it.usage.cachedReadTokens ?? 0).toLocaleString(getLocale())}${it.usage.thoughtTokens ? ` · ${t("Thought tokens")}: ${it.usage.thoughtTokens.toLocaleString(getLocale())}` : ""}`}>
+                    <span>↑ {formatTokens(newInputTokens(it.usage))}</span>
                     <span>↓ {formatTokens(it.usage.outputTokens)}</span>
                     {!!it.usage.cachedReadTokens && <span>{t("Cache")} {formatTokens(it.usage.cachedReadTokens)}</span>}
                     {!!it.usage.thoughtTokens && <span>{t("Thought tokens")} {formatTokens(it.usage.thoughtTokens)}</span>}
@@ -700,7 +830,7 @@ export function App() {
             <div key={q.id} className="msg-user queued">
               <div className="queued-head">
                 <Icon name="clock" size={12} />
-                <span>{t("Queued")} · {i > 0 ? `#${i + 1}` : !state.busy ? t("paused") : state.provider === "claude" ? t("sent when Claude is done") : t("sent when agy is done")}</span>
+                <span>{t("Queued")} · {i > 0 ? `#${i + 1}` : !state.busy ? t("paused") : state.provider === "claude" ? t("sent when Claude is done") : t("sent when Antigravity is done")}</span>
                 <span className="cb-spacer" />
                 {state.busy && (
                   <button type="button" className="lv-btn cb-icon" title={t("Cancel current answer and send this now")}
@@ -741,7 +871,7 @@ export function App() {
             <span>{t("The last answer ended with an error.")}</span>
             <span className="cb-spacer" />
             <button type="button" className="lv-btn secondary" onClick={() => send({ type: "reconnect" })}>
-              <Icon name="refresh" size={11} /> {state.provider === "claude" ? t("Reconnect Claude") : t("Reconnect agy")}
+              <Icon name="refresh" size={11} /> {state.provider === "claude" ? t("Reconnect Claude") : t("Reconnect Antigravity")}
             </button>
             {lastUserText() && (
               <button type="button" className={`lv-btn ${lastErrorIsQuota ? "secondary" : "primary"}`} onClick={() => onSend({ text: lastUserText()! })}>
@@ -755,10 +885,10 @@ export function App() {
             <Icon name="heart" size={12} />
             <span>
               {state.supportBanner.reason === "watchdog"
-                ? t("Swarm watchdog caught an issue early. Levity stays 100% free & zero-telemetry – keep agy compatibility funded?")
+                ? t("Swarm watchdog caught an issue early. Levity stays 100% free & zero-telemetry – keep Antigravity compatibility funded?")
                 : state.supportBanner.reason === "replay"
-                  ? t("Swarm Replay exported! Levity stays 100% free & zero-telemetry – keep agy compatibility funded?")
-                  : t("Levity helped inspect {0} subagent sessions – 100% free & zero-telemetry. Keep agy compatibility funded?", state.supportBanner.count ?? 10)}
+                  ? t("Swarm Replay exported! Levity stays 100% free & zero-telemetry – keep Antigravity compatibility funded?")
+                  : t("Levity helped inspect {0} subagent sessions – 100% free & zero-telemetry. Keep Antigravity compatibility funded?", state.supportBanner.count ?? 10)}
             </span>
             <button type="button" className="lv-btn primary" onClick={() => { send({ type: "openSponsor" }); send({ type: "dismissSupport" }); dispatch({ type: "dismissSupport" }); }}>
               {t("Support on Ko-fi")}
@@ -771,7 +901,7 @@ export function App() {
         {state.agentSupport?.status === "unavailable" && !supportHidden && (
           <div className="support-note" title={unavailableText(state.agentSupport)}>
             <Icon name="warn" size={12} />
-            <span>{t("Subagent views are not available with agy {0}.").replace("{0}", state.agentSupport.agyVersion ?? "?")}</span>
+            <span>{t("Subagent views are not available with Antigravity CLI {0}.").replace("{0}", state.agentSupport.agyVersion ?? "?")}</span>
             <button className="lv-btn cb-icon" title={t("Hide")} onClick={() => setSupportHidden(true)}><Icon name="x" size={11} /></button>
           </div>
         )}
@@ -781,11 +911,8 @@ export function App() {
           onContinue={() => sendGoalPrompt(t("Continue working on the goal."))}
           onEnd={() => sendGoalPrompt(t("Cancel the goal. Stop working on it."))} />}
         {state.quotaWait && <QuotaWaitBar wait={state.quotaWait} />}
-        {state.provider === "claude" && (
-          <div className="provider-bar claude" title={t("Connected directly via local Claude ACP (uses your Claude login or API key, zero Antigravity quota).")}>
-            <Icon name="bot" size={12} />
-            <span><strong>Claude</strong> <span className="lv-muted">· {t("local ACP · 0 agy quota")}</span></span>
-          </div>
+        {relay && sync && sync.sentId !== syncHidden && (
+          <HandoffSyncBar sync={sync} busy={state.busy} onUpdate={() => prepareHandoff({ question: "" })} onHide={() => setSyncHidden(sync.sentId)} />
         )}
         {state.inReserve && (
           <div className="reserve-bar" title={t("Your plan's quota is used up. This chat runs on your own Gemini API key and switches back by itself as soon as your plan has quota again.")}>
@@ -823,8 +950,7 @@ export function App() {
               <button className="lv-btn secondary" onClick={() => {
                 const hold = quotaHold;
                 setQuotaHold(null);
-                const chatContext = extractRecentChatContext(itemsRef.current) || undefined;
-                send({ type: "handoffPrepare", question: hold.prompt.text, mentions: hold.prompt.mentions, extras: hold.prompt.extras, mode: "chat", chatContext });
+                prepareHandoff({ question: hold.prompt.text, mentions: hold.prompt.mentions, extras: hold.prompt.extras });
               }}>
                 <Icon name="sparkles" size={11} /> {t("Gemini (Web · 0 quota)")}
               </button>
@@ -864,10 +990,10 @@ export function App() {
           queued={state.queue.length}
           insert={insert}
           onSend={onSend}
+          canSecondOpinion={!!lastOpenChanges && !state.busy}
           onHandoff={(h) => {
-            const chatContext = extractRecentChatContext(itemsRef.current) || undefined;
-            lastHandoffRef.current = { text: h.text, mentions: h.mentions };
-            send({ type: "handoffPrepare", question: h.text, mentions: h.mentions, extras: h.extras, chatContext, mode: "chat", quickCopy: h.quickCopy });
+            lastHandoffRef.current = { text: h.text, mentions: h.mentions, extras: h.extras };
+            prepareHandoff({ question: h.text, mentions: h.mentions, extras: h.extras, quickCopy: h.quickCopy, mode: h.mode });
           }}
           editorContext={state.editorContext}
           onFork={() => send({ type: "forkSession" })}
@@ -898,7 +1024,6 @@ export function App() {
             title={state.title}
             support={state.agentSupport ?? null}
             isOverlay
-            defaultFilter="active"
             onClose={() => setMapOpen(false)}
             onOpenDefinition={(path) => send({ type: "openDefinition", path })}
             onOpenFile={(path, line) => send({ type: "openLink", href: line ? `${path}#L${line}` : path })}

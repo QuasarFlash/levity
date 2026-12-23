@@ -17,6 +17,7 @@ A chat for the Antigravity CLI (`agy`) and local Claude, inside VS Code. It show
 
 - **See inside:** live cards, a map and a replay for every subagent.
 - **Keep your quota:** usage, forecast, a receipt per answer, and a stop for runaway loops.
+- **Ask Gemini in the browser:** Levity Relay hands a question to the Gemini web app and brings the changes back, without Antigravity quota.
 - **Build teams:** give agents their own model, tools and instructions, then start them with one click.
 - **Stay private:** no telemetry, no server, open source (MIT).
 
@@ -49,9 +50,50 @@ Levity doesn't give you more quota. It shows where it goes, helps you spend less
 
 ![Usage Analytics: quota used, tokens, cache hit rate and daily activity](media/screenshots/analytics.png)
 
-**Ask Gemini (Web) without using agy quota.** Levity packs your question with the right files and hides possible secrets. You paste it into the Gemini app yourself and bring the answer back; changes are applied only after you accept them.
+## Levity Relay: ask Gemini in your browser
 
-![Gemini (Web) package: every part with its token estimate, and a redacted API key](media/screenshots/gemini.png)
+Out of quota, or saving it for later? Hand the question to the Gemini web app. It uses **no Antigravity quota**.
+
+[![Levity Relay: ask a question in VS Code, paste it into Gemini, paste the answer back and apply the change](media/screenshots/relay-ask.gif)](https://youtscheenderechte.github.io/levity/#relay)
+
+**[▶ Watch the video (1:22)](https://youtscheenderechte.github.io/levity/#relay)**
+
+1. **Copy.** Click **Levity Relay**. Levity packs your question with the files that match it.
+2. **Ask.** Paste it into Gemini and send. Talk as long as you like, then type `/handoff`.
+3. **Paste back.** Copy Gemini's block and click **Paste answer**. Look at the changes, apply them with one click, undo them with another.
+
+You send everything yourself. Levity never reads or controls the Gemini page.
+
+| Way to work | What it does | Command |
+| --- | --- | --- |
+| **Ask** | Talk about your code | `/relay` |
+| **Plan** | Gemini plans, your agent builds it | `/relay-plan` |
+| **Grill me** | Gemini asks you questions until the task is clear | `/relay-grill` |
+| **Review** | Bugs, edge cases and missing tests | `/relay-review` |
+| **Second opinion** | Should you keep what your agent just changed? | `/relay-opinion` |
+
+Inside the Gemini chat you can switch at any time with `/ask`, `/plan`, `/grill-me`, `/review` and `/handoff`.
+
+**Keys are blacked out before you copy.** Levity looks for keys and passwords and hides the ones it finds. Check the package yourself too, no scanner finds everything.
+
+![Levity finds an API key, hides it from Gemini, and applies the change with the new config file](media/screenshots/relay-secrets.gif)
+
+<details>
+<summary><strong>What do the @@ lines in Gemini's block mean?</strong></summary>
+
+Gemini writes them for Levity. You only copy the block.
+
+| Line | Meaning |
+| --- | --- |
+| `@@LEVITY 14fdd9fd` | The number of your question |
+| `@@ANSWER` | The answer you read in the chat |
+| `@@EDIT src/discount.ts` | A change to this file |
+| `@@SEARCH` | Find this code. If it is empty, a new file is created |
+| `@@REPLACE` | Put this in its place, once you click **Apply** |
+| `@@NEED test/cart.test.ts` | Gemini wants to see another file. One click adds it |
+| `@@END` | The block is complete. If it is missing, you copied too early, and Levity tells you |
+
+</details>
 
 ## Build your own team
 
@@ -61,9 +103,9 @@ Create agents with a form, connect them on a board and run them in parallel or i
 
 ## A chat made for code
 
-![Chat: agy fixes a bug in cart.ts, with a side-by-side diff, the test result, the changed files and the quota receipt](media/screenshots/chat.png)
+![Chat: Antigravity fixes a bug in cart.ts, with a side-by-side diff, the test result, the changed files and the quota receipt](media/screenshots/chat.png)
 
-Side-by-side diffs, undo for every changed file, **Fix with agy** from the light bulb, and full-text search across your sessions.
+Side-by-side diffs, undo for every changed file, **Fix with Antigravity** from the light bulb, and full-text search across your sessions.
 
 ![Plugins and MCP servers: recommended servers, added with one click](media/screenshots/catalog.png)
 
@@ -76,7 +118,7 @@ Add plugins and MCP servers with one click, or bring your own.
 ## FAQ
 
 **Does Levity lift Antigravity's quota limits?**
-No. Levity uses your own plan exactly as agy does. It shows where your quota goes, helps you spend less of it, and
+No. Levity uses your own plan exactly as Antigravity does. It shows where your quota goes, helps you spend less of it, and
 continues on another model of **your** plan or – if you set it up – on **your own** Gemini API key.
 
 **Is this allowed by Google's terms?**
@@ -131,11 +173,12 @@ the clipboard", **you** paste the package into the Gemini app yourself – see [
   enforce a per-answer budget (`levity.answerBudget`, `levity.answerBudgetAction`), and set an optional daily weekly-quota
   self-limit (`levity.dailyQuotaLimit`) with 1-click handoff or override.
 - **Eco-Context & smart compact guard**: avoids re-sending unchanged active editor files in the same chat (`levity.ecoContext`)
-  and suggests `/compact` once context crosses `levity.compactHintTokens` (default `120000`) on 1M-token windows.
-- **Ask Gemini via the clipboard** (**Gemini (Web)** next to the input field): simple questions go with project context – and
+  and calm `/compact` hints that follow the prompt cache: nothing below `levity.compactHintTokens` (default `200000`)
+  while it is warm, and a new session first once it has expired.
+- **Levity Relay** (button next to the input field): simple questions go with project context – and
   optionally the last 2 chat turns (redacted by the secret scanner) – to the Gemini web app you use yourself with zero
-  agy quota used. A card walks you through the three
-  steps – paste, copy the answer, **Paste answer** – and suggested changes are applied only after you accept the diff.
+  Antigravity quota used. A card walks you through the three
+  steps – paste, copy the answer, **Paste answer** – and one click applies and saves all suggested changes.
 - **Restart a subagent on Flash Lite** in one click, and **compact** a long conversation from the context meter.
 
 **Keep working**
@@ -145,8 +188,8 @@ the clipboard", **you** paste the package into the Gemini app yourself – see [
   once your model has quota again.
 - **Local Claude ACP Backend (Multi-ACP)**: switch the sidebar to **Claude** (`Antigravity | Claude`) or run
   `Levity: New Claude Session (ACP)` to chat directly with Claude via `@agentclientprotocol/claude-agent-acp` using your
-  own Anthropic API key or an existing Claude Code sign-in (**0 agy quota**) – no Claude Code extension and no `agy` needed, with live 5h/weekly quota bars, model/mode/effort pickers,
-  1-click adapter installation, and a **Continue in Claude** button right on exhausted `agy` quota cards.
+  own Anthropic API key or an existing Claude Code sign-in (**no Antigravity quota**) – no Claude Code extension and no `agy` needed, with live 5h/weekly quota bars, model/mode/effort pickers,
+  1-click adapter installation, and a **Continue in Claude** button right on exhausted Antigravity quota cards.
 - **Gemini reserve** (opt-in): when **every** quota of your plan is used up, the chat continues on **your own Gemini
   API key** and moves back once your plan has quota again (syncing the reserve conversation back cleanly). Enter your
   AI Studio prepaid balance in the sidebar to track estimated spend on a progress bar with a draggable stop-limit slider.
@@ -177,8 +220,8 @@ the clipboard", **you** paste the package into the Gemini app yourself – see [
   Compact terminal blocks (folded when they succeed, exit-code badge, no filler lines); paths shown relative to the
   workspace. The running prompt stays pinned at the top while the answer scrolls.
 - **Composer**: model, mode and thinking level; `@` files; the active file, selection and problems as context chips;
-  paste or drop images; queued messages shown while agy works.
-- **Slash menu** with search and Tab completion: all agy commands plus Levity commands such as
+  paste or drop images; queued messages shown while Antigravity works.
+- **Slash menu** with search and Tab completion: all Antigravity commands plus Levity commands such as
   `/model`, `/export`, `/log`, `/changes`, `/prompts`.
 - **Side-by-side diffs in the chat**: old left, new right, changed words highlighted. "Show diff" opens the whole file
   in VS Code's diff view; optionally also with **Accept** / **Reject** when agy asks for permission.
@@ -190,23 +233,22 @@ the clipboard", **you** paste the package into the Gemini app yourself – see [
   stays on your plan. Enter your prepaid AI Studio balance in the sidebar to track estimated spend on a progress bar
   with a draggable stop-limit slider (defaults to 90%). The sidebar shows the reserve's state under the account;
   `Levity: Remove Gemini reserve` deletes the key.
-- **Ask Gemini via the clipboard – details** (**Gemini (Web)**, `Levity: Ask Gemini (via clipboard)`, or the editor context
-  menu): Levity builds a package locally – question, selection, open file, `@` files, their direct imports, problems,
+- **Levity Relay – details** (the **Levity Relay** button, or the editor context menu): Levity builds a package locally – question, selection, open file, `@` files, their direct imports, problems,
   git diff, a short project map and `AGENTS.md` / `GEMINI.md` / README – and shows it first: level (*Question only*,
   *Normal*, *Large*), every part with its token estimate and a checkbox, and possible secrets it redacted.
-  **Copy & open Gemini** copies the package and opens the Gemini web app beside the editor (VS Code's built-in
-  browser, or your normal browser). You paste and send it there yourself, copy the answer (after a longer chat, type
-  `/handoff` there first and copy the summary block) and click **Paste answer**. Suggested changes are only offered as diffs, one file at a time, and applied after you accept
-  (undo works as usual). If Gemini asks for more files, one click packs just those. Follow-up questions in the same
-  Gemini chat only send what is new or changed. **Pass question & answer to agy** puts both into the input field.
+  **Copy & open Gemini** copies the package and opens the Gemini web app beside the editor (its own window by
+  default; VS Code's built-in browser or your normal browser if you prefer). You paste and send it there yourself, copy the answer (after a longer chat, type
+  `/handoff` there first and copy the summary block) and click **Paste answer**. One click applies and saves all suggested
+  changes, another one undoes them; you can view each diff first. If Gemini asks for more files, one click packs just those. Follow-up questions in the same
+  Gemini chat only send what is new or changed. **Pass question & answer to Antigravity** puts both into the input field.
   Levity never controls, reads or changes the Gemini page, and the handoff never calls agy.
 - **Fits your layout**: works in narrow sidebars and split editors, with the keyboard, and in high contrast themes; numbers
   and dates follow your language.
 - **Quota warning** before you send when every quota is used up (or switching is off); new sessions switch to a model
   that still has quota.
 - **Context meter**: click it to compact the conversation (`/compact`); it turns orange from 80 %.
-- **Editor markers** for lines agy changed (gutter and scrollbar) and a **Fix with agy** quick fix on problems.
-- **Remote Control**: continue your agy sessions in the browser at [antigravity.google.com](https://antigravity.google.com) –
+- **Editor markers** for lines Antigravity changed (gutter and scrollbar) and a **Fix with Antigravity** quick fix on problems.
+- **Remote Control**: continue your Antigravity sessions in the browser at [antigravity.google.com](https://antigravity.google.com) –
   also on your phone – with the same Google account (`agy remote-control`). Started and stopped from the sidebar.
 - **Account help**: when Google rejects an account ("Eligibility check failed"), Levity explains why and links to Google's fix.
 - Export as Markdown, command log, prompt library, tokens per answer, notifications, accent colours,
@@ -299,7 +341,7 @@ In VS Code they are sorted into five groups: *General*, *Chat*, *Quota & context
 | `levity.claude.acpPath` | – | Optional path to `@agentclientprotocol/claude-agent-acp` (`dist/index.js`) |
 | `levity.claude.executablePath` | – | Optional path to the native `claude` / `claude.exe` binary |
 | `levity.defaultModel` / `levity.defaultMode` | – / `default` | Model and mode for new sessions |
-| `levity.defaultThinking` | – | Thinking level for new sessions (low, medium, high), also for team presets and "Fix with agy" |
+| `levity.defaultThinking` | – | Thinking level for new sessions (low, medium, high), also for team presets and "Fix with Antigravity" |
 | `levity.openDiffOnEdit` | `false` | Also open whole-file diffs in editor tabs: Accept / Reject when agy asks to change a file, Undo after files agy changed without asking |
 | `levity.notifications` | `true` | Notify when a longer answer finishes or permission is needed while VS Code is in the background |
 | `levity.notificationSound` | `false` | Play a gentle chime when a longer answer finishes or permission is needed |
@@ -312,16 +354,16 @@ In VS Code they are sorted into five groups: *General*, *Chat*, *Quota & context
 | `levity.fallbackModel` | – | Preferred model to continue with (ID such as `claude-sonnet-5-5`, or its name); empty = first model with quota |
 | `levity.sidebar.hiddenQuotaGroups` | `[]` | Hide quota groups in the sidebar and status bar by part of their name, e.g. `["claude", "gpt"]`. Model switching is not affected |
 | `levity.gemini.maxTokens` | `15000` | Size limit of a "Gemini (Web)" package at level *Normal* (tokens estimated as characters / 4). Shortened in this order: project map, thoughts, imports, recent chat context, diff, project knowledge, open file; never the question or the selection. *Large* only warns |
-| `levity.gemini.openIn` | `app` | Where "Copy & open Gemini" opens the Gemini web app: `app` (a separate Chrome/Edge app window), `integrated` (VS Code's built-in browser beside the editor), or `external` (your normal browser) |
+| `levity.gemini.openIn` | `app` | Where "Copy & open Gemini" opens the Gemini web app: `app` (a separate Chrome/Edge app window), `integrated` (VS Code's built-in browser beside the editor; sign in to Gemini there once), or `external` (your normal browser) |
 | `levity.gemini.slimHandoff` | `false` | Leave out project knowledge and project map when a Levity Notebook Pack is attached to your Gemini Notebook |
 | `levity.gemini.notebookPath` | – | Output file or folder for the Notebook Pack; empty = `.levity/notebook-context.md` |
 | `levity.watchdog` | `true` | Watch subagents for loops, stalls, or rapid token burn |
 | `levity.watchdogAction` | `autoStopLoops` | Watchdog enforcement: `autoStopLoops`, `autoStopAll`, or `warn` |
 | `levity.watchdogSensitivity` | `balanced` | Watchdog thresholds: `strict`, `balanced`, or `relaxed` |
-| `levity.compactHintTokens` | `120000` | Suggest `/compact` or a new session once context reaches this many tokens (0 = % threshold only) |
+| `levity.compactHintTokens` | `200000` | Calm hint about `/compact` once context reaches this many tokens (0 = only when the window is nearly full) |
 | `levity.ecoContext` | `true` | Avoid re-sending the active editor file when it was already shared unchanged in the same chat |
-| `levity.highlightAgentChanges` | `true` | Mark lines agy changed in the editor gutter and scrollbar |
-| `levity.fixWithAgy` | `true` | Offer "Fix with agy" as a quick fix on problems |
+| `levity.highlightAgentChanges` | `true` | Mark lines Antigravity changed in the editor gutter and scrollbar |
+| `levity.fixWithAgy` | `true` | Offer "Fix with Antigravity" as a quick fix on problems |
 | `levity.language` | `auto` | Language of the Levity interface: auto (VS Code), en, de, es, zh-cn |
 | `levity.startAnimation` | `true` | Show the logo animation when the sidebar opens for the first time |
 

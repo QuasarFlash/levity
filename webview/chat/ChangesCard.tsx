@@ -8,8 +8,8 @@ import { Bullet } from "./Blocks";
 
 const send = (m: ChatToHost) => post(m);
 
-export function ChangesCard({ set, undone, onCopyPr, onMirrorToGemini }: {
-  set: ChangeSet; undone: string[]; onCopyPr?: () => void; onMirrorToGemini?: () => void;
+export function ChangesCard({ set, undone, onCopyPr, onSecondOpinion }: {
+  set: ChangeSet; undone: string[]; onCopyPr?: () => void; onSecondOpinion?: () => void;
 }) {
   const [reviewIdx, setReviewIdx] = useState<number | null>(null);
   const [reviewed, setReviewed] = useState<string[]>([]);
@@ -57,9 +57,10 @@ export function ChangesCard({ set, undone, onCopyPr, onMirrorToGemini }: {
                 <Icon name="eye" size={12} /> {reviewIdx !== null ? t("Done reviewing") : t("Review changes")}
               </button>
             )}
-            {onMirrorToGemini && (
-              <button type="button" className="lv-btn changes-mirror-btn" title={t("Mirror results, thoughts, and changes back to your Gemini (Web) chat")} aria-label={t("Mirror to Gemini (Web)")} onClick={onMirrorToGemini}>
-                <Icon name="sparkles" size={12} /> <span>{t("Mirror to Gemini (Web)")}</span>
+            {onSecondOpinion && (
+              <button type="button" className="lv-btn changes-opinion-btn" onClick={onSecondOpinion}
+                title={t("Let Gemini (Web) check these changes before you keep them. Uses no Antigravity quota.")}>
+                <Icon name="sparkles" size={12} /> <span>{t("Second opinion")}</span>
               </button>
             )}
             {onCopyPr && (

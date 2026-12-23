@@ -10,6 +10,7 @@ import { insideRoot, realRelPath } from "../util/security";
 import { checkEditPath } from "./edits";
 import { pathKey } from "../util/paths";
 import { directImports, languageOf, projectKnowledge, renderProjectMap, scanProject, type ProjectScan } from "./project";
+import { relatedFiles } from "./related";
 import type { HandoffMirror } from "../shared/protocol";
 import type { SourcePart } from "./pack";
 
@@ -46,6 +47,9 @@ export interface Skipped { label: string; reason: string }
 /** Größere Dateien werden nicht mitgeschickt (auch nicht in "Groß"). */
 export const MAX_FILE_CHARS = 400_000;
 const MAX_IMPORTS = 8;
+/** Selbst gefundene Dateien zur Frage: ohne offene Datei mehr als mit. */
+const MAX_RELATED = 4;
+const MAX_RELATED_WITH_OPEN = 2;
 const MAX_SYMBOL_FILES = 8;
 const MAX_PROBLEMS = 40;
 
@@ -182,6 +186,14 @@ export async function collectSources(req: CollectRequest, deps: ContextDeps): Pr
     for (const rel of imports.slice(0, MAX_IMPORTS)) {
       const g = addFile(gateFile(root, path.join(root, ...rel.split("/")), deps.readText, scan.ignore), "import");
       if (g) involved.push(g);
+    }
+    // Hat der Nutzer nichts Bestimmtes gewählt, passende Dateien zur Frage suchen – sonst sähe Gemini keinen Code
+    if (!req.mirror && !req.mentions?.length && !req.selection?.text.trim() && !req.largeFiles?.length) {
+      const readScanned = (rel: string) => deps.readText(path.join(root, ...rel.split("/")));
+      for (const rel of relatedFiles(req.question, scan.files, readScanned, involved.length ? MAX_RELATED_WITH_OPEN : MAX_RELATED)) {
+        const g = addFile(gateFile(root, path.join(root, ...rel.split("/")), deps.readText, scan.ignore), "related");
+        if (g) involved.push(g);
+      }
     }
   }
 

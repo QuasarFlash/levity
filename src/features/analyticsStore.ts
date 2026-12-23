@@ -78,6 +78,7 @@ function parseAnalyticsLine(line: string): AnalyticsEvent | undefined {
       !isFiniteNumber(parsed.durationMs) ||
       !isOptionalString(parsed.workspace) ||
       !isOptionalString(parsed.model) ||
+      !isOptionalString(parsed.provider) ||
       !isOptionalString(parsed.stopReason) ||
       !isOptionalFiniteNumber(parsed.estimatedUsd) ||
       !isRecord(parsed.tokens) ||
@@ -92,6 +93,11 @@ function parseAnalyticsLine(line: string): AnalyticsEvent | undefined {
       !parsed.agents.every(isValidAgentEntry)
     ) {
       return undefined;
+    }
+    // Before 0.11, Claude turns were stored without the tokens newly written to the cache
+    if (parsed.provider === undefined && parsed.source === "plan" && parsed.model?.startsWith("claude-") && parsed.tokens.thought === 0) {
+      const { output, cacheRead, total } = parsed.tokens;
+      parsed.tokens.input = Math.max(parsed.tokens.input, total - output - cacheRead);
     }
     return parsed as unknown as AnalyticsEvent;
   }

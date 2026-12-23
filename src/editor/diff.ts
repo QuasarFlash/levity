@@ -119,7 +119,7 @@ export class DiffContentProvider implements vscode.TextDocumentContentProvider, 
       const right = this.put(after, name, PROPOSED_SCHEME);
       this.proposals.set(right.toString(), { key, leftKey: left.query, rightKey: right.query, decide });
       await vscode.commands.executeCommand("vscode.diff", left, right,
-        tr("{0} – agy's proposed change", name), { preview: false, viewColumn });
+        tr("{0} – Antigravity's proposed change", name), { preview: false, viewColumn });
     }
   }
 
@@ -146,7 +146,7 @@ export class DiffContentProvider implements vscode.TextDocumentContentProvider, 
     const right = this.put(after, name, APPLIED_SCHEME);
     this.applied.set(right.toString(), { owner, leftKey: left.query, rightKey: right.query, undo });
     await vscode.commands.executeCommand("vscode.diff", left, right,
-      tr("{0} – changed by agy", name), { preview: false, preserveFocus: true, viewColumn });
+      tr("{0} – changed by Antigravity", name), { preview: false, preserveFocus: true, viewColumn });
   }
 
   /** Knopf „Rückgängig“: Datei zurücksetzen und den Vergleich schließen. */

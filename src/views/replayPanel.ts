@@ -146,7 +146,7 @@ export class ReplayPanel {
             this.safePost({ type: "compareData", data: loaded });
           } else {
             this.activeCompare = undefined;
-            this.safePost({ type: "compareData", data: null, error: tr("agy has no recorded activity for this session yet.") });
+            this.safePost({ type: "compareData", data: null, error: tr("Antigravity has no recorded activity for this session yet.") });
           }
         } catch (e) {
           this.activeCompare = undefined;

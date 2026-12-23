@@ -17,6 +17,8 @@ export interface TurnMeterDeps {
   /** Budget je Antwort in Prozent eines Wochenkontingents (0 = aus). */
   budget: () => number;
   onBudget: (key: object, usedPercent: number, budget: number) => void;
+  /** Always return a receipt, also without measurable consumption. */
+  always?: boolean;
 }
 
 export class TurnMeter {
@@ -60,8 +62,8 @@ export class TurnMeter {
     const buckets = quotaDelta(before, after);
     const { agents, totalTokens } = agentShares(run.tokens, this.deps.nodes(sessionId));
     // Ohne messbaren Verbrauch und ohne Unteragenten zeigt die Token-Zeile schon alles
-    if (!buckets.length && !agents.some((a) => !a.main)) return undefined;
-    return { buckets, agents, totalTokens, ms: Date.now() - run.started };
+    if (!this.deps.always && !buckets.length && !agents.some((a) => !a.main)) return undefined;
+    return { buckets, agents, totalTokens, ms: Date.now() - run.started, ...(before && after ? {} : { quotaUnknown: true }) };
   }
 
   stop(key: object): void {

@@ -21,7 +21,6 @@ body { background: var(--lv-bg); overflow: hidden; }
 .hero h1 { font-size: 20px; font-weight: 600; margin: 0 0 6px; }
 .hero p { margin: 0; }
 .hero-status { display: inline-flex; align-items: center; gap: 8px; margin-top: 18px !important; color: var(--lv-muted); }
-.hero-status.center { align-self: center; }
 
 /* ---------- Nachrichten ---------- */
 .msg-user {
@@ -193,6 +192,7 @@ body { background: var(--lv-bg); overflow: hidden; }
   box-shadow: 0 2px 12px rgba(0,0,0,.12);
   transition: border-color .15s, box-shadow .15s;
 }
+:where(body:not(.vscode-high-contrast):not(.vscode-high-contrast-light) .chat) .composer { border-color: color-mix(in srgb, var(--lv-prov) 38%, var(--vscode-input-border, var(--lv-border))); }
 .composer:focus-within {
   border-color: color-mix(in srgb, var(--lv-brand) 70%, transparent);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--lv-brand) 15%, transparent), 0 2px 12px rgba(0,0,0,.12);
@@ -824,6 +824,13 @@ button.sub-head:focus-visible { outline: 2px solid var(--lv-accent); outline-off
   background: color-mix(in srgb, var(--vscode-editorWarning-foreground, #cca700) 12%, transparent);
   border: 1px solid color-mix(in srgb, var(--vscode-editorWarning-foreground, #cca700) 35%, transparent);
 }
+.ctx-meter-text { flex: 1 1 200px; min-width: 0; }
+.ctx-meter-actions { display: inline-flex; align-items: center; justify-content: flex-end; gap: 6px; flex-wrap: wrap; margin-left: auto; }
+.ctx-meter-warn.calm {
+  color: var(--vscode-descriptionForeground);
+  background: color-mix(in srgb, var(--vscode-foreground) 5%, transparent);
+  border-color: color-mix(in srgb, var(--vscode-foreground) 14%, transparent);
+}
 .mention-chip { display: inline-flex; align-items: center; gap: 4px; }
 .mention-chip-x {
   display: inline-flex; align-items: center; justify-content: center;
@@ -845,10 +852,24 @@ button.sub-head:focus-visible { outline: 2px solid var(--lv-accent); outline-off
 .reserve-bar > svg { color: var(--lv-brand-text); flex: none; }
 
 /* Gemini-Übergabe (Zwischenablage) */
-.cb-gemini { display: inline-flex; align-items: center; gap: 4px; font-size: var(--lv-fs-s); padding: 3px 7px; margin-right: 4px; }
-.cb-gemini:disabled { opacity: .45; cursor: default; }
+/* Absender: Gemini = blauer Balken, Agent = Name über dem Text, Levity = kleines Schild */
+:root { --lv-gemini: #4c8df6; }
+.cb-gemini { display: inline-flex; align-items: center; gap: 5px; font-size: var(--lv-fs-s); font-weight: 600; padding: 4px 11px; margin-right: 4px; border-radius: 999px; color: var(--lv-fg); border: 1px solid color-mix(in srgb, var(--lv-gemini) 70%, transparent); background: color-mix(in srgb, var(--lv-gemini) 20%, transparent); }
+.cb-gemini:hover { background: color-mix(in srgb, var(--lv-gemini) 34%, transparent); }
+.cb-gemini svg, .gemini-reply .handoff-head svg { color: var(--lv-gemini); }
+.cb-relay { display: inline-flex; margin-right: 4px; }
+.cb-relay .cb-gemini { margin-right: 0; border-radius: 999px 0 0 999px; white-space: nowrap; }
+.cb-relay .cb-relay-more { padding: 4px 7px 4px 5px; border-left: 0; border-radius: 0 999px 999px 0; }
+.popover.relay-pop { left: auto; right: 0; max-height: min(460px, calc(100vh - 120px)); width: min(320px, calc(100vw - 40px)); display: flex; flex-direction: column; gap: 1px; padding: 4px; }
+.relay-item { display: flex; flex-direction: column; gap: 1px; padding: 6px 9px; border: 0; border-radius: 5px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.relay-item:hover, .relay-item:focus-visible { background: var(--vscode-list-hoverBackground); outline: 1px solid var(--lv-accent); outline-offset: -1px; }
+.handoff-answer { margin: 0 0 10px; }
+.handoff-answer .handoff-card { margin: 0; border-top-left-radius: 0; border-top-right-radius: 0; border-top: 0; }
+.gemini-reply { padding: 9px 13px 10px; border: 1px solid color-mix(in srgb, var(--lv-gemini) 40%, var(--lv-border)); border-left: 4px solid var(--lv-gemini); border-radius: var(--lv-radius) var(--lv-radius) 0 0; background: color-mix(in srgb, var(--lv-gemini) 8%, transparent); }
+.gemini-reply .handoff-head { margin-bottom: 6px; }
+.msg-sender { display: flex; align-items: center; gap: 5px; margin: 4px 0 2px; font-size: var(--lv-fs-xs); font-weight: 600; color: var(--lv-brand-text); }
+.levity-tag { align-self: flex-start; flex: none; padding: 0 6px; border: 1px solid var(--lv-border); border-radius: 4px; font-size: var(--lv-fs-xs); font-weight: 600; color: var(--lv-muted); }
 .handoff-card { margin: 0 0 10px; padding: 9px 11px; border: 1px solid var(--lv-border); border-radius: var(--lv-radius); display: flex; flex-direction: column; gap: 7px; font-size: var(--lv-fs-m); background: var(--lv-subtle); }
-.handoff-card.answer { background: transparent; border-color: color-mix(in srgb, var(--lv-accent) 35%, var(--lv-border)); }
 .handoff-head { display: flex; align-items: center; gap: 6px; }
 .handoff-title { font-weight: 600; }
 .handoff-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
@@ -880,6 +901,12 @@ button.sub-head:focus-visible { outline: 2px solid var(--lv-accent); outline-off
 .handoff-agents-opt { font-size: var(--lv-fs-s); color: var(--lv-muted); }
 .handoff-newchat { display: flex; align-items: center; gap: 6px; font-size: var(--lv-fs-s); cursor: pointer; }
 .handoff-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.handoff-more { display: flex; flex-direction: column; gap: 7px; padding-top: 7px; border-top: 1px solid var(--lv-border); }
+.handoff-question { font-weight: 600; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 6em; overflow-y: auto; }
+.handoff-sync { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; margin: 0 0 6px; padding: 5px 10px; border: 1px solid color-mix(in srgb, var(--lv-accent) 35%, var(--lv-border)); border-radius: var(--lv-radius); background: var(--lv-subtle); font-size: var(--lv-fs-s); }
+.handoff-sync.synced { border-color: var(--lv-border); color: var(--lv-muted); }
+.handoff-sync svg { flex: none; }
+.handoff-sync-text { flex: 1 1 160px; min-width: 0; }
 .handoff-privacy { font-size: var(--lv-fs-xs); }
 .handoff-text { font-size: var(--lv-fs-m); }
 .handoff-badge { font-size: var(--lv-fs-xs); padding: 0 6px; border-radius: 8px; border: 1px solid var(--lv-border); color: var(--lv-muted); }
@@ -904,14 +931,15 @@ button.sub-head:focus-visible { outline: 2px solid var(--lv-accent); outline-off
 .handoff-budget-bar > span { display: block; height: 100%; background: var(--lv-accent, var(--lv-brand)); transition: width .15s ease; }
 .handoff-budget-bar.over > span { background: var(--lv-warn); }
 .handoff-notice { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; padding: 6px 10px; border-radius: var(--lv-radius); border: 1px dashed var(--lv-border); font-size: var(--lv-fs-s); color: var(--lv-muted); }
-.handoff-notice span { flex: 1; }
+.handoff-notice .levity-tag { align-self: center; }
+.handoff-notice-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 @media (max-width: 520px) {
   .handoff-controls { flex-direction: column; align-items: stretch; }
   .handoff-levels { width: 100%; display: flex; }
   .handoff-level { flex: 1; text-align: center; padding: 4px 6px; font-size: var(--lv-fs-xs); }
   .handoff-edit-path { max-width: 100%; }
   .handoff-actions .lv-btn { flex: 1 1 auto; justify-content: center; }
-  .cb-gemini { padding: 3px 5px; font-size: var(--lv-fs-xs); }
+  .cb-gemini { padding: 3px 8px; font-size: var(--lv-fs-xs); }
 }
 
 /* Cache-Gesundheit, Cache-Warmth-Timer & Eco-Context */
@@ -961,15 +989,6 @@ button.sub-head:focus-visible { outline: 2px solid var(--lv-accent); outline-off
 
 .ctx-chip.eco-shared { opacity: .68; border-style: dashed; }
 .ctx-eco-tag { font-size: 9.5px; opacity: .85; margin-left: 2px; }
-
-.provider-bar.claude {
-  display: flex; align-items: center; gap: 6px;
-  padding: 5px 10px; border-radius: 7px; font-size: var(--lv-fs-s);
-  border: 1px solid color-mix(in srgb, #d97757 38%, var(--lv-border));
-  background: color-mix(in srgb, #d97757 10%, var(--lv-subtle));
-  color: var(--lv-fg);
-}
-.provider-bar.claude svg { color: #d97757; flex: none; }
 
 /* ---------- Markdown Lese-Overlay (natives <dialog>) ---------- */
 dialog.md-overlay {
@@ -1085,7 +1104,7 @@ dialog.md-overlay::backdrop {
   .receipt-head { flex-wrap: wrap; row-gap: 2px; }
   .receipt-row { grid-template-columns: 1fr auto auto; }
   .receipt-row .receipt-label { grid-column: 1 / -1; }
-  .changes-mirror-btn span, .changes-pr-btn span { display: none; }
+  .changes-opinion-btn span, .changes-pr-btn span { display: none; }
   .goal-bar { flex-wrap: wrap; }
   .goal-text { flex-basis: 100%; order: 5; }
   .sub-head { flex-wrap: wrap; }
@@ -1094,6 +1113,8 @@ dialog.md-overlay::backdrop {
   /* alt und neu untereinander statt in zwei zu schmalen Spalten */
   .sbs:not(.single) { grid-template-columns: 18px minmax(0, 1fr); }
   .sbs-row > .sbs-gut:nth-child(3) { border-left: 0; }
+  /* Untereinander steht eine unveränderte Zeile sonst zweimal da (links und rechts) */
+  .sbs:not(.single) .sbs-row > .ctx:nth-child(-n + 2) { display: none; }
 }
 @media (max-width: 380px) {
   .chat-tool-btn span { display: none; }
@@ -1103,3 +1124,17 @@ dialog.md-overlay::backdrop {
 .diff-open { white-space: nowrap; flex: none; }
 .diff-head { flex-wrap: wrap; }
 .sub-foot { flex-wrap: wrap; }
+
+.changes-opinion-btn { color: color-mix(in srgb, var(--lv-gemini) 65%, var(--lv-fg)); }
+.handoff-cmd { margin-right: 5px; padding: 0 5px; border-radius: 4px; background: var(--lv-subtle-2); color: var(--lv-fg); font-family: var(--lv-mono); font-size: var(--lv-fs-xs); white-space: nowrap; }
+
+/* Automatische Zusammenfassung: unauffällige Trennlinie, Inhalt auf Wunsch */
+.compact-mark { margin: 10px 0; color: var(--lv-muted); font-size: var(--lv-fs-s); }
+.compact-mark summary { display: flex; align-items: center; gap: 8px; cursor: pointer; list-style: none; }
+.compact-mark summary::-webkit-details-marker { display: none; }
+.compact-mark summary::before, .compact-mark summary::after { content: ""; flex: 1; height: 1px; background: var(--lv-border); }
+.compact-mark summary:hover { color: var(--lv-fg); }
+.compact-mark summary:focus-visible { outline: 1px solid var(--lv-accent); outline-offset: 2px; border-radius: 4px; }
+.compact-body { margin-top: 8px; padding: 8px 12px; max-height: 50vh; overflow: auto; border: 1px solid var(--lv-border); border-radius: var(--lv-radius); }
+/* Bis der Chat seinen Anbieter kennt, nichts Falsches aufblitzen lassen (opacity, damit der Fokus im Eingabefeld bleibt) */
+.chat.booting { opacity: 0; }
